@@ -11,8 +11,8 @@ is refused.
 Claude Code keeps one file per live session, `~/.claude/sessions/<pid>.json`,
 with `sessionId`, `name` (the name SendMessage takes), `pid` and `startedAt`.
 greenbelay reads it best-effort, and only when `peerProtocol` is `1`: it is
-the host's undocumented store, read under a recorded exception to the
-decisions corpus's ADR-0039. A `*.key` file beside it holds peer tokens and is
+the host's undocumented store, read under the host-store limits of the
+decisions corpus's `harness.cross-tool-reads` (ADR-0088). A `*.key` file beside it holds peer tokens and is
 never opened. `GREENBELAY_HOST_SESSIONS_DIR` points the reader elsewhere.
 
 The calling session is the nearest ancestor of the hook (at most four
