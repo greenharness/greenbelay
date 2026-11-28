@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v6.18.4
+
+greenbelay 6.18.4: `publish-without-skill` reads a subagent's own transcript (#353), and `heavy-build-unqueued` advice names the gate that is here (#352).
+
 - **Fixed: `heavy-build-unqueued` advice names the gate that is here**
   (follow-ups t07). A host with only `greengate` already confirmed the rule;
   its bare-command advice still said `amont slot run`. It now names the gate
