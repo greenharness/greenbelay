@@ -563,7 +563,8 @@ fn a_missing_agent_file_is_named_and_not_answered_with_a_re_run() {
     assert!(matches!(said, Said::Deny(_)), "{said:?}");
     let expected = parent
         .with_extension("")
-        .join(format!("subagents/agent-{AGENT}.jsonl"));
+        .join("subagents")
+        .join(format!("agent-{AGENT}.jsonl"));
     let text = said.text();
     assert!(
         text.contains(&format!(
@@ -590,7 +591,8 @@ fn a_directory_at_the_agent_path_counts_as_missing() {
     let parent = w.transcript("session", &[human("go")]);
     let dir = parent
         .with_extension("")
-        .join(format!("subagents/agent-{AGENT}.jsonl"));
+        .join("subagents")
+        .join(format!("agent-{AGENT}.jsonl"));
     std::fs::create_dir_all(&dir).unwrap();
     assert!(matches!(
         w.run_in_agent(MERGE, &parent, AGENT),
