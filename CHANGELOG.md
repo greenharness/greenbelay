@@ -7,6 +7,15 @@
   its bare-command advice still said `amont slot run`. It now names the gate
   found on `PATH`, mentions `--now` only when that gate is 5.0 or newer, and
   ends a command cut at eight words with `…`.
+- **Fixed: `publish-without-skill` sees a subagent's own Skill call**
+  (follow-ups f131). Inside a subagent, Claude Code sends `agent_id` and the
+  parent's `transcript_path` on `PreToolUse`, never `agent_transcript_path`,
+  so only the parent's transcript was read and ticket agents were refused
+  even with `merge-when-green` called in the same turn. The hook now reads
+  `<session>/subagents/agent-<agent_id>.jsonl`. A pass journals who called
+  the skill (`…_by_this_agent` or `…_by_the_parent`). The refusal names the
+  window ("this turn or the one human prompt before it") and every
+  transcript it read, and says so when the agent's own file was not there.
 
 ## v6.18.3
 

@@ -270,7 +270,7 @@ mod tests {
             timeout_ms,
             tool_use_id: "",
             transcript: None,
-            agent_transcript: None,
+            agent_transcript: crate::rules::AgentTranscript::Main,
             command,
             output: None,
             session: "",

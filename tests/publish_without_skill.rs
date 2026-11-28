@@ -76,6 +76,33 @@ impl World {
     }
 
     fn run(&self, cmd: &str, cwd: &Path, transcript: Option<&Path>, agent: Option<&Path>) -> Said {
+        self.send(cmd, cwd, transcript, agent, None)
+    }
+
+    /// A subagent's Bash call as Claude Code sends it: `agent_id`, and the
+    /// parent's `transcript_path`, with no `agent_transcript_path`.
+    fn run_in_agent(&self, cmd: &str, parent: &Path, agent_id: &str) -> Said {
+        self.send(cmd, &self.work(), Some(parent), None, Some(agent_id))
+    }
+
+    /// Where Claude Code keeps the transcript of the subagent `agent_id` of
+    /// the session whose transcript is `parent`.
+    fn agent_file(&self, parent: &Path, agent_id: &str, lines: &[String]) -> PathBuf {
+        let dir = parent.with_extension("").join("subagents");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join(format!("agent-{agent_id}.jsonl"));
+        std::fs::write(&p, lines.join("\n") + "\n").unwrap();
+        p
+    }
+
+    fn send(
+        &self,
+        cmd: &str,
+        cwd: &Path,
+        transcript: Option<&Path>,
+        agent: Option<&Path>,
+        agent_id: Option<&str>,
+    ) -> Said {
         let mut payload = serde_json::json!({
             "hook_event_name": "PreToolUse", "tool_name": "Bash",
             "cwd": cwd, "session_id": "s1", "prompt_id": "p1",
@@ -88,6 +115,10 @@ impl World {
         if let Some(a) = agent {
             payload["agent_transcript_path"] = serde_json::json!(a);
             payload["agent_id"] = serde_json::json!("a1");
+        }
+        if let Some(id) = agent_id {
+            payload["agent_id"] = serde_json::json!(id);
+            payload["agent_type"] = serde_json::json!("general-purpose");
         }
         let mut child = Command::new(env!("CARGO_BIN_EXE_greenbelay"))
             .arg("hook")
@@ -230,7 +261,8 @@ fn one_reply_passes_two_prompts_do_not() {
     let said = w.publish(MERGE, &t);
     assert!(matches!(said, Said::Deny(_)), "{said:?}");
     assert!(
-        said.text().contains("this turn or the one before"),
+        said.text()
+            .contains("this turn or the one human prompt before it"),
         "{said:?}"
     );
     assert!(w.journal().contains("window=outside"), "{}", w.journal());
@@ -357,6 +389,10 @@ fn observe_turns_it_off() {
     );
 }
 
+/// With `agent_transcript_path` sent. Claude Code 2.1.332 sends it only on
+/// `SubagentStop`, never on `PreToolUse` (which is why this test stayed
+/// green while f118 and f120 were refused); it is kept for the day it does.
+/// The shape Claude Code sends today is `run_in_agent`'s.
 #[test]
 fn a_subagent_counts_its_own_call_and_its_parents() {
     let w = World::new("agent");
@@ -390,6 +426,287 @@ fn a_subagent_counts_its_own_call_and_its_parents() {
         w.run(MERGE, &w.work(), Some(&parent), Some(&bare)),
         Said::Deny(_)
     ));
+}
+
+/// A subagent's opening line: its brief, with no human origin.
+fn brief() -> String {
+    serde_json::json!({"type":"user","isSidechain":true,
+        "message":{"role":"user","content":"merge PR 23 when green"}})
+    .to_string()
+}
+
+/// A second Skill call of an already loaded skill, as captured 2026-11-28
+/// (f120): the same `tool_use` and "Launching skill" result, then an isMeta
+/// string line instead of the body.
+fn skill_again(name: &str) -> Vec<String> {
+    let mut v = skill(name);
+    v[2] = serde_json::json!({"type":"user","isMeta":true,"isSidechain":true,
+        "message":{"role":"user","content":format!(
+            "Skill /{name} is already loaded above; instructions unchanged. Arguments: PR 23")}})
+    .to_string();
+    v
+}
+
+const AGENT: &str = "a15c508234fe36e21";
+
+#[test]
+fn a_subagent_payload_without_its_own_path_still_reads_its_file() {
+    // f120, 2026-11-28: PreToolUse inside a subagent carries `agent_id` and
+    // the parent's `transcript_path`; `agent_transcript_path` is a
+    // SubagentStop field. The agent's own Skill call is in its own file.
+    let w = World::new("agent-id");
+    let parent = w.transcript("session", &[human("drive the follow-ups")]);
+    w.agent_file(
+        &parent,
+        AGENT,
+        &lines(&[
+            vec![brief()],
+            skill("merge-when-green"),
+            skill_again("merge-when-green"),
+        ]),
+    );
+    let said = w.run_in_agent(CURL, &parent, AGENT);
+    assert!(!said.ours(), "{said:?}");
+    assert!(
+        w.journal()
+            .contains("unconfirmed skill_called_in_this_turn_by_this_agent"),
+        "{}",
+        w.journal()
+    );
+}
+
+#[test]
+fn an_already_loaded_skill_call_alone_counts() {
+    let w = World::new("again");
+    let parent = w.transcript("session", &[human("go")]);
+    w.agent_file(
+        &parent,
+        AGENT,
+        &lines(&[vec![brief()], skill_again("merge-when-green")]),
+    );
+    let said = w.run_in_agent(MERGE, &parent, AGENT);
+    assert!(!said.ours(), "{said:?}");
+}
+
+#[test]
+fn a_subagent_with_no_call_anywhere_is_refused_naming_what_was_read() {
+    // The derived file is read, and found without a call: a refusal, not
+    // the "cannot be told" advice a wrong path would give.
+    let w = World::new("agent-none");
+    let parent = w.transcript("session", &[human("go")]);
+    let own = w.agent_file(&parent, AGENT, &[brief()]);
+    let said = w.run_in_agent(MERGE, &parent, AGENT);
+    assert!(matches!(said, Said::Deny(_)), "{said:?}");
+    let text = said.text();
+    assert!(
+        text.contains("this turn or the one human prompt before it"),
+        "{text}"
+    );
+    assert!(text.contains(&own.display().to_string()), "{text}");
+    assert!(text.contains(&parent.display().to_string()), "{text}");
+    assert!(w.journal().contains("read=agent+parent"), "{}", w.journal());
+}
+
+#[test]
+fn a_sibling_agents_call_does_not_cover_this_agent() {
+    let w = World::new("sibling");
+    let parent = w.transcript("session", &[human("go")]);
+    w.agent_file(&parent, AGENT, &[brief()]);
+    w.agent_file(
+        &parent,
+        "a0000000000000001",
+        &lines(&[vec![brief()], skill("merge-when-green")]),
+    );
+    assert!(matches!(
+        w.run_in_agent(MERGE, &parent, AGENT),
+        Said::Deny(_)
+    ));
+}
+
+#[test]
+fn the_main_session_never_reads_a_subagent_file() {
+    let w = World::new("main-only");
+    let parent = w.transcript("session", &[human("go")]);
+    w.agent_file(
+        &parent,
+        AGENT,
+        &lines(&[vec![brief()], skill("merge-when-green")]),
+    );
+    let said = w.publish(MERGE, &parent);
+    assert!(matches!(said, Said::Deny(_)), "{said:?}");
+    assert!(w.journal().contains("read=parent"), "{}", w.journal());
+}
+
+#[test]
+fn an_agent_id_that_could_leave_the_folder_is_not_followed() {
+    let w = World::new("agent-bad-id");
+    let parent = w.transcript("session", &[human("go")]);
+    // A file a `../` id would reach, holding a call.
+    let escape = parent.with_extension("").join("x.jsonl");
+    std::fs::create_dir_all(escape.parent().unwrap()).unwrap();
+    std::fs::write(
+        &escape,
+        lines(&[skill("merge-when-green")]).join("\n") + "\n",
+    )
+    .unwrap();
+    assert!(matches!(
+        w.run_in_agent(MERGE, &parent, "../x"),
+        Said::Deny(_)
+    ));
+}
+
+#[test]
+fn a_missing_agent_file_is_named_and_not_answered_with_a_re_run() {
+    let w = World::new("agent-missing");
+    let parent = w.transcript("session", &[human("go")]);
+    let said = w.run_in_agent(MERGE, &parent, AGENT);
+    assert!(matches!(said, Said::Deny(_)), "{said:?}");
+    let expected = parent
+        .with_extension("")
+        .join("subagents")
+        .join(format!("agent-{AGENT}.jsonl"));
+    let text = said.text();
+    assert!(
+        text.contains(&format!(
+            "not found or could not be read at `{}`",
+            expected.display()
+        )),
+        "{text}"
+    );
+    assert!(text.contains("will not help"), "{text}");
+    assert!(
+        !text.contains("then re-run this command"),
+        "no re-run advice: {text}"
+    );
+    assert!(
+        w.journal().contains("read=parent:agent-missing"),
+        "{}",
+        w.journal()
+    );
+}
+
+#[test]
+fn a_directory_at_the_agent_path_counts_as_missing() {
+    let w = World::new("agent-dir");
+    let parent = w.transcript("session", &[human("go")]);
+    let dir = parent
+        .with_extension("")
+        .join("subagents")
+        .join(format!("agent-{AGENT}.jsonl"));
+    std::fs::create_dir_all(&dir).unwrap();
+    assert!(matches!(
+        w.run_in_agent(MERGE, &parent, AGENT),
+        Said::Deny(_)
+    ));
+    assert!(
+        w.journal().contains("read=parent:agent-missing"),
+        "{}",
+        w.journal()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_agent_file_counts_as_missing() {
+    use std::os::unix::fs::PermissionsExt;
+    // Root reads a mode-000 file anyway; the case means nothing there.
+    let euid = Command::new("id").arg("-u").output().unwrap();
+    if String::from_utf8_lossy(&euid.stdout).trim() == "0" {
+        return;
+    }
+    let w = World::new("agent-000");
+    let parent = w.transcript("session", &[human("go")]);
+    let own = w.agent_file(
+        &parent,
+        AGENT,
+        &lines(&[vec![brief()], skill("merge-when-green")]),
+    );
+    std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let said = w.run_in_agent(MERGE, &parent, AGENT);
+    std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(matches!(said, Said::Deny(_)), "{said:?}");
+    assert!(
+        w.journal().contains("read=parent:agent-missing"),
+        "{}",
+        w.journal()
+    );
+}
+
+#[test]
+fn an_agent_file_still_being_written_only_advises() {
+    // A half-written last line is a subagent writing right now: what it says
+    // cannot be known, so the rule advises, as it does for the parent.
+    let w = World::new("agent-cut");
+    let parent = w.transcript("session", &[human("go")]);
+    let own = w.agent_file(&parent, AGENT, &[brief()]);
+    let call = skill("merge-when-green")[0].clone();
+    let mut text = std::fs::read_to_string(&own).unwrap();
+    text.push_str(&call[..call.len() / 2]);
+    std::fs::write(&own, text).unwrap();
+    let said = w.run_in_agent(MERGE, &parent, AGENT);
+    assert!(matches!(said, Said::Advise(_)), "{said:?}");
+    // The parent's call still covers it.
+    let parent = w.transcript(
+        "session2",
+        &lines(&[vec![human("go")], skill("merge-when-green")]),
+    );
+    let own2 = w.agent_file(&parent, AGENT, &[brief()]);
+    std::fs::write(&own2, std::fs::read_to_string(&own).unwrap()).unwrap();
+    assert!(!w.run_in_agent(MERGE, &parent, AGENT).ours());
+}
+
+#[test]
+fn an_agent_call_past_the_read_back_budget_only_advises() {
+    // A subagent file has no human prompt, so the scan reads to its start;
+    // past 16 MiB it cannot be told, and the rule advises.
+    let w = World::new("agent-long");
+    let parent = w.transcript("session", &[human("go")]);
+    let filler = serde_json::json!({"type":"user","isSidechain":true,
+        "message":{"role":"user","content":"x".repeat(1024 * 1024)}})
+    .to_string();
+    let mut own = lines(&[vec![brief()], skill("merge-when-green")]);
+    own.extend(std::iter::repeat_n(filler, 17));
+    w.agent_file(&parent, AGENT, &own);
+    let said = w.run_in_agent(MERGE, &parent, AGENT);
+    assert!(matches!(said, Said::Advise(_)), "{said:?}");
+    assert!(
+        w.journal().contains("window=unknown:transcript"),
+        "{}",
+        w.journal()
+    );
+}
+
+#[test]
+fn a_main_session_pass_keeps_its_journal_words() {
+    let w = World::new("main-words");
+    let t = w.transcript(
+        "session",
+        &lines(&[vec![human("ship it")], skill("merge-when-green")]),
+    );
+    assert!(!w.publish(MERGE, &t).ours());
+    let journal = w.journal();
+    assert!(
+        journal.contains("unconfirmed skill_called_in_this_turn "),
+        "{journal}"
+    );
+    assert!(!journal.contains("by_the_parent"), "{journal}");
+}
+
+#[test]
+fn a_parent_call_is_journalled_as_the_parents() {
+    let w = World::new("by-parent");
+    let parent = w.transcript(
+        "session",
+        &lines(&[vec![human("ship it")], skill("merge-when-green")]),
+    );
+    w.agent_file(&parent, AGENT, &[brief()]);
+    assert!(!w.run_in_agent(MERGE, &parent, AGENT).ours());
+    assert!(
+        w.journal()
+            .contains("unconfirmed skill_called_in_this_turn_by_the_parent"),
+        "{}",
+        w.journal()
+    );
 }
 
 #[test]

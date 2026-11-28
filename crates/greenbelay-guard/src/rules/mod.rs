@@ -422,6 +422,35 @@ impl Walk {
     }
 }
 
+/// A subagent's own transcript, and where its path came from.
+///
+/// Claude Code names it as `agent_transcript_path` on `SubagentStop` only
+/// (2.1.332); a `PreToolUse` inside a subagent carries its `agent_id` and
+/// the parent's `transcript_path`, so the path is usually derived
+/// ([`crate::payload::derived_agent_transcript`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentTranscript<'a> {
+    /// The main conversation, or a subagent whose path cannot be derived.
+    Main,
+    /// The payload named it (`agent_transcript_path`).
+    Sent(&'a std::path::Path),
+    /// Derived from `agent_id`; a regular file was there when the payload
+    /// was read.
+    Derived(&'a std::path::Path),
+    /// Derived from `agent_id`; no regular file is at this path.
+    Missing(&'a std::path::Path),
+}
+
+impl<'a> AgentTranscript<'a> {
+    /// The file to read, when there is one.
+    pub fn path(self) -> Option<&'a std::path::Path> {
+        match self {
+            AgentTranscript::Sent(p) | AgentTranscript::Derived(p) => Some(p),
+            AgentTranscript::Main | AgentTranscript::Missing(_) => None,
+        }
+    }
+}
+
 /// What a `confirm` is allowed to know.
 pub struct Context<'a> {
     pub cwd: &'a std::path::Path,
@@ -440,9 +469,9 @@ pub struct Context<'a> {
     /// `confirm` that asks what this session's agents completed
     /// (`implementation-review`); `None` where there is no session.
     pub transcript: Option<&'a std::path::Path>,
-    /// A subagent's own transcript, when the call runs inside one: the
-    /// payload's `agent_transcript_path`. `transcript` is then the parent's.
-    pub agent_transcript: Option<&'a std::path::Path>,
+    /// A subagent's own transcript, when the call runs inside one
+    /// (`transcript` is then the parent's), and where its path came from.
+    pub agent_transcript: AgentTranscript<'a>,
     /// The command as written. A `confirm` of an [`Examine::Analysis`] rule
     /// re-reads the finding's span through the analysis; `""` where there is
     /// no command (tests).
@@ -618,7 +647,7 @@ mod tests {
             timeout_ms: None,
             tool_use_id: "",
             transcript: None,
-            agent_transcript: None,
+            agent_transcript: crate::rules::AgentTranscript::Main,
             command: "",
             output: None,
             session: "",
@@ -652,7 +681,7 @@ mod tests {
             timeout_ms: None,
             tool_use_id: "",
             transcript: None,
-            agent_transcript: None,
+            agent_transcript: crate::rules::AgentTranscript::Main,
             command: "",
             output: None,
             session: "",
@@ -681,7 +710,7 @@ mod tests {
             timeout_ms: None,
             tool_use_id: "",
             transcript: None,
-            agent_transcript: None,
+            agent_transcript: crate::rules::AgentTranscript::Main,
             command: "",
             output: None,
             session: "",
@@ -704,7 +733,7 @@ mod tests {
             timeout_ms: None,
             tool_use_id: "",
             transcript: None,
-            agent_transcript: None,
+            agent_transcript: crate::rules::AgentTranscript::Main,
             command: "",
             output: None,
             session: "",
@@ -727,7 +756,7 @@ mod tests {
             timeout_ms: None,
             tool_use_id: "",
             transcript: None,
-            agent_transcript: None,
+            agent_transcript: crate::rules::AgentTranscript::Main,
             command: "",
             output: None,
             session: "",
@@ -752,7 +781,7 @@ mod tests {
                 timeout_ms: None,
                 tool_use_id: "",
                 transcript: None,
-                agent_transcript: None,
+                agent_transcript: crate::rules::AgentTranscript::Main,
                 command: "",
                 output: None,
                 session: "",
@@ -777,7 +806,7 @@ mod tests {
             timeout_ms: None,
             tool_use_id: "",
             transcript: None,
-            agent_transcript: None,
+            agent_transcript: crate::rules::AgentTranscript::Main,
             command: "",
             output: None,
             session: "",
