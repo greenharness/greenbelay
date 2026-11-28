@@ -523,6 +523,7 @@ pub fn bash_targets(command: &str, cwd: &Path) -> Vec<PathBuf> {
         tool_use_id: "",
         transcript: None,
         agent_transcript: None,
+        agent_file: crate::rules::AgentFile::None,
         command,
         platform: None,
         output: None,

@@ -73,6 +73,7 @@ pub fn programme_claims(command: &str, cwd: &Path) -> Vec<ProgrammeClaim> {
         tool_use_id: "",
         transcript: None,
         agent_transcript: None,
+        agent_file: crate::rules::AgentFile::None,
         command,
         platform: None,
         output: None,

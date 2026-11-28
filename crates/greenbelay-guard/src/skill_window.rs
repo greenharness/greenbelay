@@ -24,10 +24,15 @@
 //!   compaction summaries (`isCompactSummary`) and plugin messages
 //!   (`origin.kind: "plugin"`) are not.
 //! - `promptId` is NOT a turn: a task notification starts a new one.
-//! - A subagent's lines live in their own file, which the hook names as
-//!   `agent_transcript_path`; its `transcript_path` is the parent's. A
-//!   subagent's file has no human prompt, so a skill it called counts for
-//!   the rest of its run.
+//! - A subagent's lines live in their own file,
+//!   `<session>/subagents/agent-<agent_id>.jsonl` beside the parent's
+//!   `<session>.jsonl`. A `PreToolUse` inside a subagent sends `agent_id` and
+//!   the parent's `transcript_path`; `agent_transcript_path` is a
+//!   `SubagentStop` field (Claude Code 2.1.332), so the hook derives the path
+//!   (`payload::agent_file`). A subagent's file has no human prompt, so a
+//!   skill it called counts for the rest of its run. Calling a skill that is
+//!   already loaded writes the same `tool_use` line, then an isMeta string
+//!   ("Skill /… is already loaded above"), which is no prompt.
 //!
 //! Only these structured fields are read. Text inside a tool result or an
 //! assistant message is never taken for a skill call or a prompt — the same
@@ -92,12 +97,22 @@ pub fn skill_window(file: impl Read + Seek, skill: &str) -> Result<Window, &'sta
     skill_window_within(file, skill, READ_BACK)
 }
 
+/// The error of a seek or read that failed: the file could not be read at
+/// all, as opposed to a scan that could not finish (a line still being
+/// written, a window past [`READ_BACK`]).
+pub const UNREADABLE: &str = "the transcript could not be read";
+
+/// `why`, an error of [`skill_window`], says the file could not be read,
+/// not that what was read was incomplete.
+pub fn unreadable(why: &str) -> bool {
+    why == UNREADABLE
+}
+
 fn skill_window_within(
     mut file: impl Read + Seek,
     skill: &str,
     budget: u64,
 ) -> Result<Window, &'static str> {
-    const UNREADABLE: &str = "the transcript could not be read";
     const CHUNK: u64 = 256 * 1024;
     let mut pos = file.seek(SeekFrom::End(0)).map_err(|_| UNREADABLE)?;
     let end = pos;
@@ -372,6 +387,19 @@ mod tests {
         let lines = [human("go"), skill("tag-release"), "{}".repeat(1000)];
         let src = std::io::Cursor::new(lines.join("\n"));
         assert!(skill_window_within(src, "tag-release", 100).is_err());
+    }
+
+    #[test]
+    fn an_incomplete_scan_is_not_an_unreadable_file() {
+        // `publish-without-skill` counts only an unreadable derived file as
+        // absent; a scan that could not finish stays "cannot be told".
+        let lines = [human("go"), skill("tag-release"), "{}".repeat(1000)];
+        let over = skill_window_within(std::io::Cursor::new(lines.join("\n")), "tag-release", 100);
+        assert!(over.is_err_and(|why| !unreadable(why)));
+        let cut = skill("tag-release");
+        let cut = window(&[human("x"), cut[..cut.len() / 2].to_string()]);
+        assert!(cut.is_err_and(|why| !unreadable(why)));
+        assert!(unreadable(UNREADABLE));
     }
 
     #[test]

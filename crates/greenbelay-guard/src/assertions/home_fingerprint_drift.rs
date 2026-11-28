@@ -128,6 +128,7 @@ pub fn before(bash: &Bash) {
         tool_use_id: &bash.tool_use_id,
         transcript: None,
         agent_transcript: None,
+        agent_file: crate::rules::AgentFile::None,
         command: &bash.command,
         output: None,
         session: &bash.session,

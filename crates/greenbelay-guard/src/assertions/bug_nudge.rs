@@ -196,6 +196,7 @@ mod tests {
             tool_use_id: "",
             transcript,
             agent_transcript: None,
+            agent_file: crate::rules::AgentFile::None,
             command,
             output,
             session,

@@ -266,6 +266,7 @@ mod tests {
             tool_use_id: "",
             transcript: None,
             agent_transcript: None,
+            agent_file: crate::rules::AgentFile::None,
             command: &command,
             output: None,
             session: "",

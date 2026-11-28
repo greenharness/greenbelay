@@ -49,7 +49,9 @@
 //! `greenbelay.publish-without-skill.stance deny`, and `observe` turns it off.
 
 use crate::publish_cmd::{self, Kind};
-use crate::rules::{Confirmed, Context, Evidence, Examine, Finding, Rule, Stance, Trend};
+use crate::rules::{
+    AgentFile, Confirmed, Context, Evidence, Examine, Finding, Rule, Stance, Trend,
+};
 use crate::shell::Parsed;
 use crate::skill_window::{self, Window};
 
@@ -82,7 +84,7 @@ fn examine(parsed: &Parsed) -> Option<Finding> {
 /// What the publish does, and that the skill was not called.
 fn missing(kind: Kind, what: &str) -> String {
     let skill = kind.skill();
-    let when = "no call of it is in this turn or the one before";
+    let when = "no call of it is in this turn or the one human prompt before it";
     match kind {
         Kind::TagPush => format!(
             "Call the {skill} skill first: `{what}` publishes a release, and {when}. \
@@ -132,33 +134,98 @@ fn confirm(ctx: &Context, _finding: &Finding) -> Confirmed {
             return unknown("the skill folders could not be read", "skills-unreadable");
         }
     }
-    let mut best: Option<Window> = None;
+    // Each transcript keeps its own window, so a pass says who called the
+    // skill. A derived agent file that cannot be read counts as absent, as
+    // a missing one does: the parent's window then decides, and an
+    // unreadable file the hook guessed at never drops the rule to advice.
+    let mut parent: Option<Window> = None;
+    let mut agent: Option<Window> = None;
     let mut failed: Option<&'static str> = None;
-    for path in [ctx.transcript, ctx.agent_transcript].into_iter().flatten() {
-        match std::fs::File::open(path)
-            .map_err(|_| "the transcript could not be opened")
+    let mut read: Vec<&std::path::Path> = Vec::new();
+    let mut agent_unread = match ctx.agent_file {
+        AgentFile::Missing(p) => Some(p),
+        _ => None,
+    };
+    const UNOPENED: &str = "the transcript could not be opened";
+    let scan = |path: &std::path::Path| {
+        std::fs::File::open(path)
+            .map_err(|_| UNOPENED)
             .and_then(|f| skill_window::skill_window(f, skill))
-        {
-            Ok(w) => best = Some(best.map_or(w, |b| b.nearer(w))),
+    };
+    if let Some(path) = ctx.agent_transcript {
+        match scan(path) {
+            Ok(w) => {
+                agent = Some(w);
+                read.push(path);
+            }
+            // Only a file that could not be opened or read is absent; a scan
+            // that could not finish (a line still being written) stays
+            // unknown.
+            Err(why)
+                if ctx.agent_file == AgentFile::Derived
+                    && (why == UNOPENED || skill_window::unreadable(why)) =>
+            {
+                agent_unread = Some(path)
+            }
             Err(why) => failed = Some(why),
         }
     }
-    let window = match (best, failed) {
-        (Some(w), _) if w.covers() => w,
-        (_, Some(why)) => return unknown(why, "transcript"),
-        (Some(w), None) => w,
-        (None, None) => return unknown("the session named no transcript", "no-transcript"),
+    if let Some(path) = ctx.transcript {
+        match scan(path) {
+            Ok(w) => {
+                parent = Some(w);
+                read.push(path);
+            }
+            Err(why) => failed = Some(why),
+        }
+    }
+    // The agent's own call wins a tie: it is the proof this fix is for.
+    if let Some(w) = agent.filter(|w| w.covers()) {
+        if parent.is_none_or(|p| p.nearer(w) == w) {
+            return Confirmed::No(match w {
+                Window::Current => "skill called in this turn by this agent",
+                _ => "skill called in the previous turn by this agent",
+            });
+        }
+    }
+    if let Some(w) = parent.filter(|w| w.covers()) {
+        return Confirmed::No(match w {
+            Window::Current => "skill called in this turn by the parent",
+            _ => "skill called in the previous turn by the parent",
+        });
+    }
+    if let Some(why) = failed {
+        return unknown(why, "transcript");
+    }
+    if read.is_empty() {
+        return unknown("the session named no transcript", "no-transcript");
+    }
+    let names: Vec<String> = read.iter().map(|p| format!("`{}`", p.display())).collect();
+    let mut reason = format!("{} Read: {}.", missing(p.kind, &p.what), names.join(", "));
+    let tag = match (agent.is_some(), agent_unread) {
+        (true, _) => "agent+parent",
+        (false, Some(_)) => "parent:agent-missing",
+        (false, None) => "parent",
     };
-    match window {
-        Window::Current => Confirmed::No("skill called in this turn"),
-        Window::Previous => Confirmed::No("skill called in the previous turn"),
-        Window::Outside => Confirmed::YesSaying {
-            remedy: None,
-            floor: None,
-            ceiling: None,
-            reason: missing(p.kind, &p.what),
-            excerpt: format!("skill={skill} window=outside {}", p.what),
-        },
+    let mut remedy_text = None;
+    if let Some(path) = agent_unread {
+        reason.push_str(&format!(
+            " This agent's own transcript was not found or could not be read at \
+             `{}`, so only the parent's was read.",
+            path.display()
+        ));
+        remedy_text = Some(format!(
+            "Calling the {skill} skill again will not help: this hook cannot read \
+             this agent's transcript. Report the pull request to whoever launched \
+             you, or ask the person."
+        ));
+    }
+    Confirmed::YesSaying {
+        remedy: remedy_text,
+        floor: None,
+        ceiling: None,
+        reason,
+        excerpt: format!("skill={skill} window=outside read={tag} {}", p.what),
     }
 }
 

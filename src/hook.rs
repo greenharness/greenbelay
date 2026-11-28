@@ -956,6 +956,7 @@ fn on_bash(bash: &Bash) -> Decision {
                 tool_use_id: &bash.tool_use_id,
                 transcript: bash.transcript.as_deref(),
                 agent_transcript: bash.agent_transcript.as_deref(),
+                agent_file: bash.agent_file(),
                 command: &bash.command,
                 output: None,
                 session: &bash.session,
@@ -1287,6 +1288,7 @@ fn on_post_bash_claims(bash: &Bash) -> Decision {
         tool_use_id: &bash.tool_use_id,
         transcript: bash.transcript.as_deref(),
         agent_transcript: bash.agent_transcript.as_deref(),
+        agent_file: bash.agent_file(),
         command: &bash.command,
         output: output.as_deref(),
         session: &bash.session,
@@ -1401,6 +1403,7 @@ fn on_post_bash_failure_claims(bash: &Bash) -> Decision {
         tool_use_id: &bash.tool_use_id,
         transcript: bash.transcript.as_deref(),
         agent_transcript: bash.agent_transcript.as_deref(),
+        agent_file: bash.agent_file(),
         command: &bash.command,
         output: output.as_deref(),
         session: &bash.session,
@@ -3432,6 +3435,7 @@ fn context<'a>(bash: &'a Bash, parsed: &'a Parsed) -> Context<'a> {
         tool_use_id: &bash.tool_use_id,
         transcript: bash.transcript.as_deref(),
         agent_transcript: bash.agent_transcript.as_deref(),
+        agent_file: bash.agent_file(),
         command: &bash.command,
         output: None,
         session: &bash.session,
@@ -3607,6 +3611,7 @@ pub fn confirmed_for_check(
         agent_id: None,
         transcript: None,
         agent_transcript: None,
+        agent_derived: None,
         agent: crate::lsp::Agent::Main,
     };
     let resolved = crate::stance::resolve(rule);
@@ -3732,6 +3737,7 @@ fn attributed_repo(id: &str, bash: &Bash) -> String {
             tool_use_id: &bash.tool_use_id,
             transcript: bash.transcript.as_deref(),
             agent_transcript: bash.agent_transcript.as_deref(),
+            agent_file: bash.agent_file(),
             command: &bash.command,
             output: None,
             session: &bash.session,
@@ -3974,6 +3980,7 @@ mod secret_read_tests {
                 agent_id: None,
                 transcript: None,
                 agent_transcript: None,
+                agent_derived: None,
                 agent: crate::lsp::Agent::Main,
             })
         }

@@ -300,6 +300,7 @@ pub fn credit_after_bash(
         tool_use_id: &bash.tool_use_id,
         transcript: None,
         agent_transcript: None,
+        agent_file: crate::rules::AgentFile::None,
         command: &bash.command,
         platform: None,
         output: None,
