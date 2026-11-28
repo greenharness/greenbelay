@@ -113,7 +113,7 @@ installed on this Mac.
   `greenbelay-process` `preview.rs`. The full suite runs.
 
 ## Phases
-- [ ] Phase 1 — red tests first, then the fix, in one commit:
+- [x] Phase 1 — red tests first, then the fix, in one commit:
   `tests/publish_without_skill.rs` (real payload shape: `agent_id` only,
   subagent file at the derived path with the real line 1 (the task prompt) and the 502–504 lines → silent, red on
   6.18.3; neither file calls → deny, not advise; a sibling agent's call →
@@ -152,16 +152,28 @@ installed on this Mac.
   to reduce a counted mistake.
 
 ## Verification
-- Phase 1: `cargo test --test publish_without_skill` — the new subagent test
-  fails on origin/main (deny) and passes after; whole workspace suite green.
-- Piloted: the f120 replay above through the branch binary with `agent_id`
-  only → silent, journalled `by_this_agent`; a copy with every structured
-  `merge-when-green` Skill call removed (whole JSONL lines kept), checked to
-  hold no call, with a parent holding none → deny naming the window and
-  both files.
-- Live (after install): a ticket agent's own merge passes and the journal
-  line reads `skill_called_in_this_turn_by_this_agent`; a pass
-  `…_by_the_parent` does not count as the proof. Over 7 days: 0
-  `publish-without-skill` denies on payloads with `agent_id` (was 4: f118, f120, t25, t26).
+Tests (not checks): `tests/publish_without_skill.rs` 29 passed; 9 of its new
+tests failed on the unfixed tree (409049ad, scratch worktree) with f120's
+exact refusal; `payload` and `skill_window` unit tests pass; clippy
+`-D warnings` and the workspace suite green at the commit gate.
+
+| Check | Input | Expected | Actual |
+| --- | --- | --- | --- |
+| Red on 6.18.3 | f120 agent file cut at line 507, empty parent, `agent_id` only, installed binary | deny | deny, "no call of it is in this turn or the one before" |
+| Pilot, positive | same, branch binary | silent, `by_this_agent` | silent; journal `unconfirmed skill_called_in_this_turn_by_this_agent` |
+| Pilot, negative | copy with all 3 structured `merge-when-green` calls removed (505 whole lines kept, 0 calls left), empty parent | deny naming window and both files | deny, "this turn or the one human prompt before it. Read: `…/agent-a15c508234fe36e21.jsonl`, `…/s1.jsonl`"; journal `read=agent+parent` |
+| Over budget | 17 MiB agent file, call at its start, parent without call | advise | Advise; journal `window=unknown:transcript` (test) |
+| Main session | own transcript with the call | old words | `unconfirmed skill_called_in_this_turn ` (test) |
+
+Live (after install), not yet observed here: a ticket agent's own merge
+passes as `…_by_this_agent`; a pass `…_by_the_parent` is no proof. 7-day
+count: denies on `agent_id` payloads whose agent file holds the call (target
+0), and `read=parent:agent-missing` on its own.
+
+## Implementation review
+- implementation-review: approve-with-changes, then Delta approve-with-changes (plan record only, done here); exhaustive matches, cleanup reasons, over-budget test fixed; pack refresh deliberate (rides the branch). 101k+75k, 67+99 s.
+- lang:rust: approve-with-changes, then approve; one enum per side, typed `ScanError`, names fixed; stat in parse deliberate (one disk look at decode, readers keep parent fallback); 3 lows (`as_ref` name, guard re-match, `Error` impl) deliberate: cosmetic. 69k+45k, 56+30 s.
+- backend: approve-with-changes, then approve; `read=` from what was read, over-budget test; symlink/FIFO race deliberate (parent has the same exposure, no libc). 66k+46k, 72+25 s.
+- unix: approve-with-changes, then approve; main session keeps its journal words. 69k+43k, 46+17 s.
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix,codex body-sha=3adc461a9493 -->
