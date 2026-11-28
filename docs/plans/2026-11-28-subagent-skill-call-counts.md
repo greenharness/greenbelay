@@ -174,6 +174,6 @@ count: denies on `agent_id` payloads whose agent file holds the call (target
 - implementation-review: approve-with-changes, then Delta approve-with-changes (plan record only, done here); exhaustive matches, cleanup reasons, over-budget test fixed; pack refresh deliberate (rides the branch). 101k+75k, 67+99 s.
 - lang:rust: approve-with-changes, then approve; one enum per side, typed `ScanError`, names fixed; stat in parse deliberate (one disk look at decode, readers keep parent fallback); 3 lows (`as_ref` name, guard re-match, `Error` impl) deliberate: cosmetic. 69k+45k, 56+30 s.
 - backend: approve-with-changes, then approve; `read=` from what was read, over-budget test; symlink/FIFO race deliberate (parent has the same exposure, no libc). 66k+46k, 72+25 s.
-- unix: approve-with-changes, then approve; main session keeps its journal words. 69k+43k, 46+17 s.
+- unix: approve-with-changes, then approve; main session keeps its journal words. 69k+43k, 46+17 s. Windows CI then failed one test (expected path joined with `/`); fixed per component, implementation-review Delta approve (83k, 26 s), profiles carried by ancestry.
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix,codex body-sha=3adc461a9493 -->
