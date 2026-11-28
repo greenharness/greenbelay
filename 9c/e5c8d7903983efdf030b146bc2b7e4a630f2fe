@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit 98cde397e11d197095ad32c490844931ebbd9a40
+tree 9ce5c8d7903983efdf030b146bc2b7e4a630f2fe
+canon 9ce491a1582c5220c942bdf121faf03b502c1cf5
+patch d683897554831dc7138fca664c74436b29dec7b7
+plan docs/plans/2026-11-28-subagent-skill-call-counts.md 96d91ae3b34d87bdd8ad7944e3bc6e9d9b6fda0a2137897a8e2f83032a75b1c7
+review reviewed 19334fced263e428e6cf6a13183b7cdd533b7a7e60e1be80a4de0f0de231f0e0
+code-review backend reviewed 19334fced263e428e6cf6a13183b7cdd533b7a7e60e1be80a4de0f0de231f0e0
+code-review lang:rust reviewed 19334fced263e428e6cf6a13183b7cdd533b7a7e60e1be80a4de0f0de231f0e0
+code-review unix reviewed 19334fced263e428e6cf6a13183b7cdd533b7a7e60e1be80a4de0f0de231f0e0
+preview not-required
+producer greenbelay 6.18.3
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABANU9Vdp07P4ncTPjdZYaSQN9UpZT4w3dO9CEFqO0TBl
+Be2ccmfEJLXNDoOyD1+yjI2yVGVyhip1mdvGj06cwfAw==
+-----END SSH SIGNATURE-----
