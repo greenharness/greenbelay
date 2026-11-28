@@ -75,10 +75,13 @@ fn is_red(ctx: &Context, claim: &Claim) -> bool {
 /// Whether the skill was loaded in this turn or the one before; `Err` names
 /// why that cannot be told.
 fn skill_loaded(ctx: &Context) -> Result<bool, &'static str> {
-    if ctx.transcript.is_none() && ctx.agent_transcript.is_none() {
+    if ctx.transcript.is_none() && ctx.agent_transcript.path().is_none() {
         return Err("no transcript to read");
     }
-    for path in [ctx.transcript, ctx.agent_transcript].into_iter().flatten() {
+    for path in [ctx.transcript, ctx.agent_transcript.path()]
+        .into_iter()
+        .flatten()
+    {
         let Ok(file) = std::fs::File::open(path) else {
             return Err("transcript unreadable");
         };
@@ -195,8 +198,7 @@ mod tests {
             timeout_ms: None,
             tool_use_id: "",
             transcript,
-            agent_transcript: None,
-            agent_file: crate::rules::AgentFile::None,
+            agent_transcript: crate::rules::AgentTranscript::Main,
             command,
             output,
             session,

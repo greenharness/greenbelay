@@ -76,13 +76,10 @@ pub struct Bash {
     pub transcript: Option<PathBuf>,
     /// Inside a subagent, that subagent's own transcript (its
     /// `transcript_path` is then the parent's): `agent_transcript_path` when
-    /// sent, else the file [`agent_file`] derives from `agent_id`, when a
-    /// regular file is there. Read by `publish-without-skill`'s `confirm`,
-    /// since a subagent's Skill calls are written there and nowhere else.
-    pub agent_transcript: Option<PathBuf>,
-    /// The derived path when `agent_transcript_path` was not sent: `Some`
-    /// whether or not the file is there, so a refusal can name it.
-    pub agent_derived: Option<PathBuf>,
+    /// sent, else the path [`derived_agent_transcript`] gives for its
+    /// `agent_id`. Read by `publish-without-skill`'s `confirm`, since a
+    /// subagent's Skill calls are written there and nowhere else.
+    pub agent_transcript: AgentTranscriptPath,
     /// Who makes the call: the main conversation or a subagent, from
     /// `agent_id` and `agent_type`. Read by the LSP rules, which speak only to
     /// an agent that has the LSP tool.
@@ -419,6 +416,28 @@ pub fn has_persisted_marker(text: &str) -> bool {
         || text.contains("Full output saved to")
 }
 
+/// [`crate::rules::AgentTranscript`], owned by the payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentTranscriptPath {
+    Main,
+    Sent(PathBuf),
+    Derived(PathBuf),
+    Missing(PathBuf),
+}
+
+impl AgentTranscriptPath {
+    /// The borrowed form a rule's `Context` carries.
+    pub fn as_ref(&self) -> crate::rules::AgentTranscript<'_> {
+        use crate::rules::AgentTranscript;
+        match self {
+            AgentTranscriptPath::Main => AgentTranscript::Main,
+            AgentTranscriptPath::Sent(p) => AgentTranscript::Sent(p),
+            AgentTranscriptPath::Derived(p) => AgentTranscript::Derived(p),
+            AgentTranscriptPath::Missing(p) => AgentTranscript::Missing(p),
+        }
+    }
+}
+
 /// Where Claude Code writes the transcript of subagent `agent_id` of the
 /// session whose transcript is `transcript`:
 /// `<dir>/<session>/subagents/agent-<agent_id>.jsonl`, `<session>` being
@@ -426,7 +445,7 @@ pub fn has_persisted_marker(text: &str) -> bool {
 /// could leave `subagents/`), or a transcript that is not
 /// `<dir>/<session>.jsonl` with a usable session. Whether the file exists
 /// is the caller's question.
-pub fn agent_file(transcript: &std::path::Path, agent_id: &str) -> Option<PathBuf> {
+pub fn derived_agent_transcript(transcript: &std::path::Path, agent_id: &str) -> Option<PathBuf> {
     let id_ok = !agent_id.is_empty()
         && agent_id
             .bytes()
@@ -444,19 +463,6 @@ pub fn agent_file(transcript: &std::path::Path, agent_id: &str) -> Option<PathBu
             .join("subagents")
             .join(format!("agent-{agent_id}.jsonl")),
     )
-}
-
-impl Bash {
-    /// Where [`Bash::agent_transcript`] came from, for a rule's `Context`.
-    pub fn agent_file(&self) -> crate::rules::AgentFile<'_> {
-        use crate::rules::AgentFile;
-        match (&self.agent_transcript, &self.agent_derived) {
-            (Some(_), None) => AgentFile::Sent,
-            (Some(_), Some(_)) => AgentFile::Derived,
-            (None, Some(p)) => AgentFile::Missing(p),
-            (None, None) => AgentFile::None,
-        }
-    }
 }
 
 pub fn parse(raw: &str) -> Event {
@@ -876,18 +882,25 @@ pub fn parse(raw: &str) -> Event {
                 .map(str::to_string);
             let error = v.get("error").and_then(|e| e.as_str()).map(str::to_string);
             let transcript = transcript();
+            let agent_id = agent_id();
             let sent = path_at(v.get("agent_transcript_path").and_then(|x| x.as_str()));
-            let agent_derived = match &sent {
-                Some(_) => None,
-                None => transcript
+            let agent_transcript = match sent {
+                Some(path) => AgentTranscriptPath::Sent(path),
+                None => match transcript
                     .as_deref()
-                    .and_then(|t| agent_file(t, v.get("agent_id").and_then(|x| x.as_str())?)),
+                    .zip(agent_id.as_deref())
+                    .and_then(|(t, id)| derived_agent_transcript(t, id))
+                {
+                    // The one look at the disk while decoding: whether the
+                    // derived file is a regular file decides whether it is
+                    // read, or named in a refusal as missing.
+                    Some(path) if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) => {
+                        AgentTranscriptPath::Derived(path)
+                    }
+                    Some(path) => AgentTranscriptPath::Missing(path),
+                    None => AgentTranscriptPath::Main,
+                },
             };
-            let agent_transcript = sent.or_else(|| {
-                agent_derived
-                    .clone()
-                    .filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file()))
-            });
             let bash = Box::new(Bash {
                 command,
                 cwd,
@@ -906,10 +919,9 @@ pub fn parse(raw: &str) -> Event {
                         r.get("is_error").and_then(|e| e.as_bool()) == Some(true)
                             || r.get("interrupted").and_then(|e| e.as_bool()) == Some(true)
                     }),
-                agent_id: agent_id(),
+                agent_id,
                 transcript,
                 agent_transcript,
-                agent_derived,
                 agent: agent(),
             });
             match stage {
@@ -943,32 +955,34 @@ mod tests {
 
     #[test]
     fn a_subagents_transcript_is_derived_from_its_id() {
+        use AgentTranscriptPath::{Derived, Main, Missing};
         let root = std::env::temp_dir().join(format!("gb-agent-file-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&root); // a leftover from a killed run, if any
         let parent = root.join("sess-1.jsonl");
         let own = root.join("sess-1/subagents/agent-a15c508234fe36e21.jsonl");
         std::fs::create_dir_all(own.parent().unwrap()).unwrap();
         std::fs::write(&parent, "").unwrap();
-        // Missing: derived and named, but not handed to the readers.
+        // Missing: derived and named, but not read.
         let b = in_agent(&parent, "a15c508234fe36e21");
-        assert_eq!(b.agent_transcript, None);
-        assert_eq!(b.agent_file(), crate::rules::AgentFile::Missing(&own));
+        assert_eq!(b.agent_transcript, Missing(own.clone()));
+        assert_eq!(b.agent_transcript.as_ref().path(), None);
         std::fs::write(&own, "").unwrap();
         let b = in_agent(&parent, "a15c508234fe36e21");
-        assert_eq!(b.agent_transcript.as_deref(), Some(own.as_path()));
-        assert_eq!(b.agent_file(), crate::rules::AgentFile::Derived);
+        assert_eq!(b.agent_transcript, Derived(own.clone()));
+        assert_eq!(b.agent_transcript.as_ref().path(), Some(own.as_path()));
         // An id that could leave `subagents/`, with a file planted where it
         // would lead, is never followed.
         std::fs::write(root.join("sess-1/x.jsonl"), "").unwrap();
         for bad in ["../x", "a b", "a/b", ""] {
-            assert_eq!(agent_file(&parent, bad), None, "{bad:?}");
-            let b = in_agent(&parent, bad);
-            assert_eq!(b.agent_transcript, None, "{bad:?}");
-            assert_eq!(b.agent_file(), crate::rules::AgentFile::None, "{bad:?}");
+            assert_eq!(derived_agent_transcript(&parent, bad), None, "{bad:?}");
+            assert_eq!(in_agent(&parent, bad).agent_transcript, Main, "{bad:?}");
         }
         // Not a `<session>.jsonl` transcript: nothing derived.
-        assert_eq!(agent_file(&root.join("sess-1.txt"), "a1"), None);
-        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(
+            derived_agent_transcript(&root.join("sess-1.txt"), "a1"),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&root); // best effort: a temp dir
     }
 
     #[test]
@@ -982,10 +996,9 @@ mod tests {
             panic!("not a PreBash")
         };
         assert_eq!(
-            b.agent_transcript.as_deref(),
-            Some(std::path::Path::new("/y/own.jsonl"))
+            b.agent_transcript,
+            AgentTranscriptPath::Sent(PathBuf::from("/y/own.jsonl"))
         );
-        assert_eq!(b.agent_file(), crate::rules::AgentFile::Sent);
     }
 
     #[test]
@@ -997,8 +1010,7 @@ mod tests {
         let Event::PreBash(b) = parse(&raw) else {
             panic!("not a PreBash")
         };
-        assert_eq!(b.agent_transcript, None);
-        assert_eq!(b.agent_file(), crate::rules::AgentFile::None);
+        assert_eq!(b.agent_transcript, AgentTranscriptPath::Main);
     }
 
     fn pre(command: &str) -> String {

@@ -88,7 +88,7 @@ fn examine(input: &Input) -> Option<Finding> {
 }
 
 fn confirm(ctx: &Context, finding: &Finding) -> Confirmed {
-    let Some(path) = ctx.agent_transcript.or(ctx.transcript) else {
+    let Some(path) = ctx.agent_transcript.path().or(ctx.transcript) else {
         return Confirmed::No("no transcript");
     };
     let Some(state) = batch_cwd::state_file(ctx.session, path) else {
@@ -343,8 +343,7 @@ mod tests {
                 timeout_ms: None,
                 tool_use_id: "",
                 transcript: Some(&self.transcript),
-                agent_transcript: None,
-                agent_file: crate::rules::AgentFile::None,
+                agent_transcript: crate::rules::AgentTranscript::Main,
                 command,
                 output: None,
                 session: "s",
@@ -432,8 +431,7 @@ mod tests {
             timeout_ms: None,
             tool_use_id: "",
             transcript: None,
-            agent_transcript: None,
-            agent_file: crate::rules::AgentFile::None,
+            agent_transcript: crate::rules::AgentTranscript::Main,
             command: "pwd",
             output: None,
             session: "s",

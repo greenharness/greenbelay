@@ -29,7 +29,7 @@
 //!   `<session>.jsonl`. A `PreToolUse` inside a subagent sends `agent_id` and
 //!   the parent's `transcript_path`; `agent_transcript_path` is a
 //!   `SubagentStop` field (Claude Code 2.1.332), so the hook derives the path
-//!   (`payload::agent_file`). A subagent's file has no human prompt, so a
+//!   (`payload::derived_agent_transcript`). A subagent's file has no human prompt, so a
 //!   skill it called counts for the rest of its run. Calling a skill that is
 //!   already loaded writes the same `tool_use` line, then an isMeta string
 //!   ("Skill /… is already loaded above"), which is no prompt.
@@ -93,28 +93,47 @@ pub const READ_BACK: u64 = 16 * 1024 * 1024;
 /// skipped, except the last one: a truncated last line is a session being
 /// written right now, and what it says — a Skill call, a prompt — cannot be
 /// known, so the answer is `Err`. So is a window longer than [`READ_BACK`].
-pub fn skill_window(file: impl Read + Seek, skill: &str) -> Result<Window, &'static str> {
+pub fn skill_window(file: impl Read + Seek, skill: &str) -> Result<Window, ScanError> {
     skill_window_within(file, skill, READ_BACK)
 }
 
-/// The error of a seek or read that failed: the file could not be read at
-/// all, as opposed to a scan that could not finish (a line still being
-/// written, a window past [`READ_BACK`]).
-pub const UNREADABLE: &str = "the transcript could not be read";
+/// Why [`skill_window`] has no answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScanError {
+    /// A seek or read failed: the file could not be read at all.
+    Unreadable,
+    /// The last line is still being written: what it says cannot be known.
+    PartialLine,
+    /// The window reaches further back than [`READ_BACK`].
+    TooLong,
+}
 
-/// `why`, an error of [`skill_window`], says the file could not be read,
-/// not that what was read was incomplete.
-pub fn unreadable(why: &str) -> bool {
-    why == UNREADABLE
+impl ScanError {
+    /// The reason, worded for a refusal or the journal.
+    pub fn reason(self) -> &'static str {
+        match self {
+            ScanError::Unreadable => "the transcript could not be read",
+            ScanError::PartialLine => "the transcript ends in a line still being written",
+            ScanError::TooLong => "the window is longer than the hook reads back",
+        }
+    }
+}
+
+impl std::fmt::Display for ScanError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.reason())
+    }
 }
 
 fn skill_window_within(
     mut file: impl Read + Seek,
     skill: &str,
     budget: u64,
-) -> Result<Window, &'static str> {
+) -> Result<Window, ScanError> {
     const CHUNK: u64 = 256 * 1024;
-    let mut pos = file.seek(SeekFrom::End(0)).map_err(|_| UNREADABLE)?;
+    let mut pos = file
+        .seek(SeekFrom::End(0))
+        .map_err(|_| ScanError::Unreadable)?;
     let end = pos;
     // The start of a line whose beginning is in an earlier chunk.
     let mut carry: Vec<u8> = Vec::new();
@@ -122,13 +141,15 @@ fn skill_window_within(
     let mut first = true;
     loop {
         if end - pos > budget {
-            return Err("the window is longer than the hook reads back");
+            return Err(ScanError::TooLong);
         }
         let n = CHUNK.min(pos);
         pos -= n;
         let mut buf = vec![0u8; n as usize];
-        file.seek(SeekFrom::Start(pos)).map_err(|_| UNREADABLE)?;
-        file.read_exact(&mut buf).map_err(|_| UNREADABLE)?;
+        file.seek(SeekFrom::Start(pos))
+            .map_err(|_| ScanError::Unreadable)?;
+        file.read_exact(&mut buf)
+            .map_err(|_| ScanError::Unreadable)?;
         buf.extend_from_slice(&carry);
         // Every line after the first newline is whole; the bytes before it
         // continue into the previous chunk, unless this is the file's start.
@@ -150,7 +171,7 @@ fn skill_window_within(
             if std::mem::take(&mut first)
                 && serde_json::from_slice::<serde_json::Value>(raw).is_err()
             {
-                return Err("the transcript ends in a line still being written");
+                return Err(ScanError::PartialLine);
             }
             match line(raw, skill) {
                 Line::Other => {}
@@ -293,7 +314,7 @@ mod tests {
             "origin":{"kind":"task-notification"}})
         .to_string()
     }
-    fn window(lines: &[String]) -> Result<Window, &'static str> {
+    fn window(lines: &[String]) -> Result<Window, ScanError> {
         skill_window(std::io::Cursor::new(lines.join("\n")), "tag-release")
     }
 
@@ -393,13 +414,14 @@ mod tests {
     fn an_incomplete_scan_is_not_an_unreadable_file() {
         // `publish-without-skill` counts only an unreadable derived file as
         // absent; a scan that could not finish stays "cannot be told".
-        let lines = [human("go"), skill("tag-release"), "{}".repeat(1000)];
+        // A whole line longer than a chunk, read with a budget below it.
+        let long = human(&"x".repeat(300 * 1024));
+        let lines = [human("go"), skill("tag-release"), long];
         let over = skill_window_within(std::io::Cursor::new(lines.join("\n")), "tag-release", 100);
-        assert!(over.is_err_and(|why| !unreadable(why)));
+        assert_eq!(over, Err(ScanError::TooLong));
         let cut = skill("tag-release");
         let cut = window(&[human("x"), cut[..cut.len() / 2].to_string()]);
-        assert!(cut.is_err_and(|why| !unreadable(why)));
-        assert!(unreadable(UNREADABLE));
+        assert_eq!(cut, Err(ScanError::PartialLine));
     }
 
     #[test]

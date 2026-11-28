@@ -654,6 +654,43 @@ fn an_agent_file_still_being_written_only_advises() {
 }
 
 #[test]
+fn an_agent_call_past_the_read_back_budget_only_advises() {
+    // A subagent file has no human prompt, so the scan reads to its start;
+    // past 16 MiB it cannot be told, and the rule advises.
+    let w = World::new("agent-long");
+    let parent = w.transcript("session", &[human("go")]);
+    let filler = serde_json::json!({"type":"user","isSidechain":true,
+        "message":{"role":"user","content":"x".repeat(1024 * 1024)}})
+    .to_string();
+    let mut own = lines(&[vec![brief()], skill("merge-when-green")]);
+    own.extend(std::iter::repeat_n(filler, 17));
+    w.agent_file(&parent, AGENT, &own);
+    let said = w.run_in_agent(MERGE, &parent, AGENT);
+    assert!(matches!(said, Said::Advise(_)), "{said:?}");
+    assert!(
+        w.journal().contains("window=unknown:transcript"),
+        "{}",
+        w.journal()
+    );
+}
+
+#[test]
+fn a_main_session_pass_keeps_its_journal_words() {
+    let w = World::new("main-words");
+    let t = w.transcript(
+        "session",
+        &lines(&[vec![human("ship it")], skill("merge-when-green")]),
+    );
+    assert!(!w.publish(MERGE, &t).ours());
+    let journal = w.journal();
+    assert!(
+        journal.contains("unconfirmed skill_called_in_this_turn "),
+        "{journal}"
+    );
+    assert!(!journal.contains("by_the_parent"), "{journal}");
+}
+
+#[test]
 fn a_parent_call_is_journalled_as_the_parents() {
     let w = World::new("by-parent");
     let parent = w.transcript(
