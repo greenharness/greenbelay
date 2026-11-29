@@ -73,8 +73,10 @@ ledger read the same scanner and get the same fix.
 ## Behaviour
 - A `SendMessage` result whose `toolUseResult` has `resumedAgentId` = `to`
   resumes, as before.
-- One with no `resumedAgentId` (absent, null or not a string) and
-  `revivedAgentId` = `to` resumes too.
+- One with no `resumedAgentId` (absent or null) and `revivedAgentId` = `to`
+  resumes too. A `resumedAgentId` that is present but not a string does not
+  resume, whatever `revivedAgentId` says (ADR-0088: an unrecognised value
+  yields no fact).
 - One whose `resumedAgentId` names another agent does not resume, even when
   `revivedAgentId` = `to` (the present field decides).
 - One whose only id names another agent, or with neither, does not resume.
@@ -84,7 +86,8 @@ ledger read the same scanner and get the same fix.
   with tests, and the rule's text in the `scan` doc comment and the docs:
   `crates/greenbelay-process/src/plan_review.rs`,
   `tests/implementation_review.rs`, `tests/plan_review.rs`,
-  `docs/implementation-review.md`, `CHANGELOG.md`
+  `docs/implementation-review.md`, `.adr/packs/decisions.pack` (the fleet
+  pack bump that carries ADR-0088), `CHANGELOG.md`
 
 ## Decision log
 - 2026-11-29 — fix the hook, not the skill, because the shape is a real
