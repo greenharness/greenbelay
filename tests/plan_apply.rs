@@ -116,6 +116,15 @@ impl World {
 
     /// A round resumed with `SendMessage`, answered by a notification.
     fn resume(&mut self, agent_id: &str, text: &str) {
+        self.resume_answered(
+            agent_id,
+            serde_json::json!({"resumedAgentId": agent_id}),
+            text,
+        );
+    }
+
+    /// [`World::resume`], its `SendMessage` answered with `answer`.
+    fn resume_answered(&mut self, agent_id: &str, answer: serde_json::Value, text: &str) {
         let id = "toolu_send".to_string();
         let message = format!("Round 2.\n{}\n", self.block());
         self.lines.push(
@@ -125,11 +134,7 @@ impl World {
             }]}})
             .to_string(),
         );
-        self.result(
-            &id,
-            serde_json::json!({"resumedAgentId": agent_id}),
-            "resumed",
-        );
+        self.result(&id, answer, "resumed");
         let note = format!(
             "<task-notification>\n<task-id>{agent_id}</task-id>\n<tool-use-id>{id}</tool-use-id>\n<status>completed</status>\n<result>{text}</result>\n<usage><subagent_tokens>900</subagent_tokens><tool_uses>1</tool_uses><duration_ms>2000</duration_ms></usage>\n</task-notification>"
         );
@@ -526,6 +531,25 @@ fn round_two_patches_resolve_from_a_sendmessage_resume() {
     w.review("backend", "ag1", &patches(&[(1, "alpha beta", "ALPHA")]));
     w.set_body(&BODY.replace("the gamma line", "the delta line"));
     w.resume("ag1", &patches(&[(1, "the delta line", "THE DELTA")]));
+    let o = w.run(&[], F1);
+    assert_eq!(o.status.code(), Some(0), "{} {}", out(&o), err(&o));
+    assert!(w.text().contains("THE DELTA"));
+    assert_eq!(w.rows()[0]["round"], 2);
+}
+
+/// Claude Code 2.1.330+ may answer a `SendMessage` with `revivedAgentId`
+/// alone (follow-ups f133, f179): round 2's patches resolve the same.
+#[test]
+fn round_two_patches_resolve_from_a_revived_resume() {
+    let mut w = World::new("revived");
+    w.review("backend", "ag1", &patches(&[(1, "alpha beta", "ALPHA")]));
+    w.set_body(&BODY.replace("the gamma line", "the delta line"));
+    w.resume_answered(
+        "ag1",
+        serde_json::json!({"success": true, "revivedAgentId": "ag1"}),
+        &patches(&[(1, "the delta line", "THE DELTA")]),
+    );
+    assert!(!w.lines.iter().any(|l| l.contains("resumedAgentId")));
     let o = w.run(&[], F1);
     assert_eq!(o.status.code(), Some(0), "{} {}", out(&o), err(&o));
     assert!(w.text().contains("THE DELTA"));

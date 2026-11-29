@@ -56,7 +56,7 @@ use crate::code_review::Declared;
 
 use crate::candidates_block::Reviewed;
 use crate::content_id::content_id;
-use crate::plan_review::{completed_agents_resumable, Completed};
+use crate::plan_review::{completed_agents_resumable, resumable_rounds, Completed, Dropped};
 use crate::provenance::Review as Bound;
 use crate::provenance::{ProfileHow, ProfileVerdict};
 use greenbelay_guard::git;
@@ -529,6 +529,82 @@ fn side_transcripts_by_time(transcript: &Path) -> Vec<PathBuf> {
             .collect();
     files.sort_by_key(|(written, _)| *written);
     files.into_iter().map(|(_, file)| file).collect()
+}
+
+/// The implementation-review rounds this session resumed with `SendMessage`
+/// that did not count ([`resumable_rounds`]): side transcripts first, in the
+/// order of [`reviews`], then the main one; each file in line order. An
+/// unreadable file adds none: this only explains a refusal.
+pub fn dropped_in(transcript: &Path) -> Vec<Dropped> {
+    let mut files = side_transcripts_by_time(transcript);
+    files.push(transcript.to_path_buf());
+    files
+        .iter()
+        .filter_map(|f| std::fs::File::open(f).ok())
+        .flat_map(|f| resumable_rounds(std::io::BufReader::new(f), AGENT).1)
+        .collect()
+}
+
+/// The dropped rounds a stale refusal names: at most the last 3, each id
+/// printed through [`printable_id`], then how many earlier ones were cut.
+/// Each round's next step follows it once, for the last round named, so a
+/// single round reads as one sentence. Empty when there are none.
+fn dropped_sentences(dropped: &[&Dropped]) -> String {
+    const SHOWN: usize = 3;
+    let Some(last) = dropped.last() else {
+        return String::new();
+    };
+    let cut = dropped.len().saturating_sub(SHOWN);
+    let mut out = String::new();
+    if cut > 0 {
+        let noun = if cut == 1 { "round is" } else { "rounds are" };
+        out.push_str(&format!(" {cut} earlier resumed {noun} not shown."));
+    }
+    for d in &dropped[cut..] {
+        out.push_str(&format!(
+            " A resumed round was not counted: SendMessage {} to {} ({}).",
+            printable_id(&d.id),
+            printable_id(&d.to),
+            d.why.says()
+        ));
+    }
+    if dropped.len() > 1 {
+        out.push_str(&format!(
+            " For the last: {}",
+            lower_first(last.why.next_step())
+        ));
+    } else {
+        out.push_str(&format!(" {}", last.why.next_step()));
+    }
+    out
+}
+
+/// `sentence` with its first letter lower-cased, to follow a "For the last:"
+/// lead-in.
+fn lower_first(sentence: &str) -> String {
+    let mut chars = sentence.chars();
+    match chars.next() {
+        Some(first) => first.to_lowercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// An id read from a transcript, as one line can carry it: cut to 64
+/// characters (never a byte slice, which panics inside a multi-byte
+/// character), then control characters escaped, so an escape is never cut
+/// in half.
+fn printable_id(id: &str) -> String {
+    id.chars()
+        .take(64)
+        .flat_map(|c| {
+            let escaped: Vec<char> = if c.is_control() {
+                c.escape_default().collect()
+            } else {
+                vec![c]
+            };
+            escaped
+        })
+        .collect()
 }
 
 fn reviews_in(reader: impl std::io::BufRead) -> Vec<Review> {
@@ -2444,9 +2520,20 @@ pub fn judge_push(ctx: &Context, cmd: &Simple, stance: Stance) -> Judged {
                 )
             })
             .unwrap_or_default();
+        // A Delta resumed on this very tree that did not count: say which.
+        let dropped = dropped_in(transcript);
+        let here: Vec<&Dropped> = dropped
+            .iter()
+            .filter(|d| {
+                parse_blocks(crate::code_review::header(&d.message))
+                    .iter()
+                    .any(|(repo, sha)| *repo == name && *sha == tree)
+            })
+            .collect();
+        let dropped = dropped_sentences(&here);
         return Judged::Say {
             reason: format!(
-                "the implementation review of {name} read tree {}; this push carries tree {} (stale).{unkeyed}{delta}",
+                "the implementation review of {name} read tree {}; this push carries tree {} (stale).{dropped}{unkeyed}{delta}",
                 short(&older.sha),
                 short(&tree)
             ),
@@ -2965,6 +3052,121 @@ mod tests {
     /// A real session's launch of an implementation reviewer, resumed twice
     /// with `SendMessage` (2026-10-08), anonymised.
     const RESUMED: &str = include_str!("../../../tests/fixtures/sendmessage-resume.jsonl");
+
+    /// [`RESUMED`] with its 1-based line `n` rewritten by `edit`, or left
+    /// out when `edit` returns false.
+    fn resumed_with(n: usize, edit: impl Fn(&mut serde_json::Value) -> bool) -> String {
+        RESUMED
+            .lines()
+            .enumerate()
+            .filter_map(|(i, l)| {
+                if i + 1 != n {
+                    return Some(format!("{l}\n"));
+                }
+                let mut e: serde_json::Value = serde_json::from_str(l).unwrap();
+                edit(&mut e).then(|| format!("{e}\n"))
+            })
+            .collect()
+    }
+
+    /// The last round's SendMessage, answered on line 8, notified on 9.
+    const LAST_SEND: &str = "toolu_01F8YNLtnZnv9jejY83usBMY";
+
+    #[test]
+    fn the_resume_fixture_drops_no_round() {
+        let (completed, dropped) = resumable_rounds(RESUMED.as_bytes(), AGENT);
+        assert_eq!(completed.len(), 3);
+        assert!(dropped.is_empty());
+    }
+
+    /// An answer that carries no field the scanner looks for (an empty or
+    /// absent `toolUseResult`, an unknown one) still answers its send: the
+    /// round is named as dropped, not lost (codex, f179).
+    #[test]
+    fn a_marker_free_answer_is_a_dropped_round() {
+        let shapes: [fn(&mut serde_json::Value); 3] = [
+            |e| e["toolUseResult"] = serde_json::json!({}),
+            |e| {
+                e.as_object_mut().unwrap().remove("toolUseResult");
+            },
+            |e| e["toolUseResult"] = serde_json::json!({"wakeToken": "x"}),
+        ];
+        for shape in shapes {
+            let t = resumed_with(8, |e| {
+                shape(e);
+                e["message"]["content"][0]["content"] =
+                    serde_json::json!([{"type": "text", "text": "ok"}]);
+                true
+            });
+            assert!(
+                !t.lines().nth(7).unwrap().contains("AgentId"),
+                "fixture shape"
+            );
+            let (completed, dropped) = resumable_rounds(t.as_bytes(), AGENT);
+            assert_eq!(completed.len(), 2, "the launch and the first round");
+            assert_eq!(dropped.len(), 1);
+            assert_eq!(dropped[0].id, LAST_SEND);
+            assert_eq!(dropped[0].to, "aa339dbce3244a139");
+            assert_eq!(dropped[0].why, crate::plan_review::DropReason::NotResumed);
+        }
+        // No answer at all: never a round, so nothing is named.
+        let t = resumed_with(8, |_| false);
+        assert!(resumable_rounds(t.as_bytes(), AGENT).1.is_empty());
+    }
+
+    #[test]
+    fn a_round_with_no_notification_is_named_as_pending() {
+        let t = resumed_with(9, |_| false);
+        let (completed, dropped) = resumable_rounds(t.as_bytes(), AGENT);
+        assert_eq!(completed.len(), 2);
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].id, LAST_SEND);
+        assert_eq!(
+            dropped[0].why,
+            crate::plan_review::DropReason::NoNotification
+        );
+    }
+
+    #[test]
+    fn dropped_sentences_name_the_last_three_on_one_line() {
+        let round = |id: &str, to: &str| Dropped {
+            id: id.to_string(),
+            to: to.to_string(),
+            message: String::new(),
+            why: crate::plan_review::DropReason::NotResumed,
+        };
+        assert_eq!(dropped_sentences(&[]), "");
+        let long = format!("{}é{}", "a".repeat(63), "b".repeat(10));
+        let all = [
+            round("toolu_first", "agent0"),
+            round("toolu_2", "agent\nwith a newline"),
+            round(&long, "agent2"),
+            round("toolu_4", "agent3\u{1b}[31m"),
+        ];
+        let refs: Vec<&Dropped> = all.iter().collect();
+        let said = dropped_sentences(&refs);
+        assert!(
+            said.starts_with(" 1 earlier resumed round is not shown. A resumed round"),
+            "{said}"
+        );
+        assert!(
+            said.ends_with(" For the last: a fresh launch on this tree counts."),
+            "{said}"
+        );
+        assert!(!said.contains("toolu_first"), "{said}");
+        assert!(!said.chars().any(char::is_control), "{said:?}");
+        assert!(said.contains("agent\\nwith a newline"), "{said}");
+        assert!(
+            said.contains(&format!("SendMessage {}é to", "a".repeat(63))),
+            "{said}"
+        );
+        let order: Vec<usize> = ["toolu_2", "aaaa", "toolu_4"]
+            .iter()
+            .map(|id| said.find(id).unwrap())
+            .collect();
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{said}");
+        assert_eq!(said.matches("A resumed round was not counted").count(), 3);
+    }
     const LAUNCH_TREE: &str = "6066ad987edfbbb3a514b6d9247b126a77a316db2e1350c226ffd14593a0ba35";
     const ROUND_2: &str = "b196a592b3b76cb75155b14491291a45602ae66c6f20ef18e4413a34169556ab";
     const ROUND_3: &str = "85f71e67db10c7737c55b27a3c5753b2617c58dec0d58e7ebae5085898cc12d7";

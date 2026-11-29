@@ -184,6 +184,25 @@ record matches the stale review's tree. The brief looks the record up
 under the branch of the same name, which is what `git push` and `amont
 land` update; a push to another name finds no record, and the brief says so.
 
+A stale push also names each resumed round on the pushed tree that did not
+count, right after `(stale).` and before the carry-over and delta sentences:
+"A resumed round was not counted: SendMessage <id> to <agent> (<why>)." Then
+its next step once: "A fresh launch on this tree counts.", or, for a round
+that may still be running, "Wait for its notification; if it ended without
+one, a fresh launch on this tree counts." With more than one named, the next
+step follows "For the last:" after the last round.
+The why is `its answer did not name that
+agent as resumed` (the answer's `resumedAgentId`, or with none its
+`revivedAgentId`, is another agent or missing) or `no notification of its
+own yet` (still running, or ended without one). Only an answered
+`SendMessage` to an agent launched as `implementation-review`, whose message
+header carries this repository's block at the pushed tree, is named; at
+most the last 3 (side transcripts first, then the main one, each in line
+order), preceded by "N earlier resumed rounds are not shown" (singular for
+one), each id cut to 64
+characters and control characters escaped. The journal excerpt does not
+change.
+
 ## The person's overrule
 
 A `rework` that survives the delta goes to the person on a marked

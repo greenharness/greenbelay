@@ -1346,8 +1346,173 @@ fn a_revived_answer_naming_another_agent_resumes_nothing() {
     let now = w.tree(&repo);
     let t = w.root.join("revived-other.jsonl");
     std::fs::write(&t, revived_only(&launched_on, &now, "someoneelse000000")).unwrap();
-    assert!(matches!(w.push(&repo, "s1", Some(&t)), Said::Advise(_)));
+    let said = w.push(&repo, "s1", Some(&t));
     assert!(w.last_line().contains("review=stale"), "{}", w.last_line());
+    // The refusal names the dropped round on the pushed tree, and only it:
+    // the first round's block is another tree of the same repository.
+    let text = advised(&said);
+    assert!(
+        text.contains(&format!(
+            "A resumed round was not counted: SendMessage {LAST_SEND} to aa339dbce3244a139 (its answer did not name that agent as resumed). A fresh launch on this tree counts."
+        )),
+        "{text}"
+    );
+    assert!(!text.contains(FIRST_SEND), "{text}");
+    assert_eq!(text.matches("was not counted").count(), 1, "{text}");
+    assert!(
+        !w.last_line().contains("not counted"),
+        "the excerpt is unchanged: {}",
+        w.last_line()
+    );
+}
+
+/// The resume fixture's two rounds: the first binds a third tree, the last
+/// the pushed one.
+const FIRST_SEND: &str = "toolu_01MnZoWi9gnN3Rp7vNAjaeGH";
+const LAST_SEND: &str = "toolu_01F8YNLtnZnv9jejY83usBMY";
+
+/// `text` with each line that contains `marker` passed through `edit`;
+/// `None` leaves the line out.
+fn edit_lines(text: &str, marker: &str, edit: impl Fn(&str) -> Option<String>) -> String {
+    text.lines()
+        .filter_map(|l| {
+            if l.contains(marker) {
+                edit(l)
+            } else {
+                Some(l.to_string())
+            }
+        })
+        .map(|l| format!("{l}\n"))
+        .collect()
+}
+
+/// A world with the reviewer launched on its first tree and a commit since:
+/// the repository, the launch's tree and the pushed tree.
+fn launched_then_changed(name: &str) -> (World, PathBuf, String, String) {
+    let w = World::new(name);
+    let repo = w.repo("app");
+    let launched_on = w.tree(&repo);
+    w.commit(
+        &repo,
+        &[("src/lib.rs", "fn a() { b() }\nfn b() { c() }\nfn c() {}\n")],
+    );
+    let now = w.tree(&repo);
+    (w, repo, launched_on, now)
+}
+
+#[test]
+fn a_round_still_running_is_named_as_pending() {
+    let (w, repo, launched_on, now) = launched_then_changed("dropped-pending");
+    // The last round's notification has not arrived.
+    let t = w.root.join("pending.jsonl");
+    let pending = edit_lines(&resumed_for(&launched_on, &now), "<task-id>", |l| {
+        (!l.contains(&format!("<tool-use-id>{LAST_SEND}"))).then(|| l.to_string())
+    });
+    assert_eq!(pending.lines().count(), 8, "fixture shape");
+    std::fs::write(&t, pending).unwrap();
+    let said = w.push(&repo, "s1", Some(&t));
+    assert!(w.last_line().contains("review=stale"), "{}", w.last_line());
+    let text = advised(&said);
+    assert!(
+        text.contains(&format!(
+            "SendMessage {LAST_SEND} to aa339dbce3244a139 (no notification of its own yet)"
+        )),
+        "{text}"
+    );
+    assert!(
+        text.contains("Wait for its notification; if it ended without one, a fresh launch on this tree counts."),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_dropped_round_of_another_repo_or_agent_is_not_named() {
+    // The last round's block names another repository.
+    let (w, repo, launched_on, now) = launched_then_changed("dropped-other-repo");
+    let revived = revived_only(&launched_on, &now, "someoneelse000000");
+    let other = edit_lines(
+        &revived,
+        &format!("\"id\":\"{LAST_SEND}\",\"name\":\"SendMessage\""),
+        |l| Some(l.replace("repo=app", "repo=other")),
+    );
+    assert_ne!(other, revived, "fixture shape");
+    let t = w.root.join("other-repo.jsonl");
+    std::fs::write(&t, other).unwrap();
+    let said = w.push(&repo, "s1", Some(&t));
+    assert!(w.last_line().contains("review=stale"), "{}", w.last_line());
+    assert!(!advised(&said).contains("not counted"), "{said:?}");
+
+    // The last round went to an agent that was never launched as a reviewer.
+    let (w, repo, launched_on, now) = launched_then_changed("dropped-stranger");
+    let resumed = resumed_for(&launched_on, &now);
+    let stranger = edit_lines(
+        &resumed,
+        &format!("\"id\":\"{LAST_SEND}\",\"name\":\"SendMessage\""),
+        |l| {
+            Some(l.replace(
+                "\"to\":\"aa339dbce3244a139\"",
+                "\"to\":\"stranger00000000\"",
+            ))
+        },
+    );
+    assert_ne!(stranger, resumed, "fixture shape");
+    let t = w.root.join("stranger.jsonl");
+    std::fs::write(&t, stranger).unwrap();
+    let said = w.push(&repo, "s1", Some(&t));
+    assert!(w.last_line().contains("review=stale"), "{}", w.last_line());
+    assert!(!advised(&said).contains("not counted"), "{said:?}");
+}
+
+/// The dropped round comes before the carry-over and delta sentences, so
+/// the runnable `review-brief --interdiff` command stays last.
+#[test]
+fn the_dropped_round_is_named_before_the_delta_command() {
+    let w = World::new("dropped-before-delta");
+    let repo = w.repo("app");
+    let mut t = Transcript::default();
+    let launch = t.resumable(
+        &w,
+        AGENT,
+        &format!("{}\nRound 1.\n", w.block(&repo)),
+        "Verdict: approve",
+    );
+    let transcript = w.transcript("t", &t);
+    assert_eq!(w.push(&repo, "s1", Some(&transcript)), Said::Silent);
+    let read = git(&repo, &["rev-parse", "HEAD"]);
+    w.commit(&repo, &[("src/lib.rs", "fn a() { b() }\nfn b() { 3; }\n")]);
+    // A Delta sent to the reviewer, answered with another agent's id.
+    let send = w.id();
+    t.lines.push(
+        serde_json::json!({
+            "type": "assistant",
+            "message": {"role": "assistant", "content": [{
+                "type": "tool_use", "id": send, "name": "SendMessage",
+                "input": {"to": Transcript::agent_id(&launch), "message": format!("{}\nDelta.\n", w.block(&repo))}
+            }]}
+        })
+        .to_string(),
+    );
+    t.lines.push(
+        serde_json::json!({
+            "type": "user",
+            "message": {"role": "user", "content": [{
+                "type": "tool_result", "tool_use_id": send,
+                "content": [{"type": "text", "text": "ok"}]
+            }]},
+            "toolUseResult": {"success": true, "revivedAgentId": "someoneelse000000"}
+        })
+        .to_string(),
+    );
+    let transcript = w.transcript("t", &t);
+    let said = w.push(&repo, "s1", Some(&transcript));
+    let text = advised(&said);
+    let named = text
+        .find(&format!("SendMessage {send} to"))
+        .unwrap_or_else(|| panic!("{text}"));
+    let delta = text
+        .find(&format!("review-brief --interdiff {}", &read[..12]))
+        .unwrap_or_else(|| panic!("{text}"));
+    assert!(named < delta, "{text}");
 }
 
 /// A `resumedAgentId` of `null` reads as absent: the `revivedAgentId` that
@@ -2005,6 +2170,7 @@ fn a_stale_review_names_the_head_a_delta_starts_from() {
     let said = world.push(&repo, "s1", Some(&transcript));
     let advice = advised(&said);
     assert!(advice.contains("(stale)"), "{said:?}");
+    assert!(!advice.contains("not counted"), "{said:?}");
     assert!(
         advice.contains(&format!("review-brief --interdiff {}", &read[..12])),
         "{advice}"

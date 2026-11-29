@@ -333,6 +333,84 @@ impl Transcript {
         self
     }
 
+    /// A background `browser-check` of `block`, given the agent id
+    /// `agent_id` and notified complete with `report`: one a `SendMessage`
+    /// can resume.
+    fn check_resumable(&mut self, world: &World, block: &str, agent_id: &str, report: &str) {
+        let id = world.id();
+        self.lines.push(
+            serde_json::json!({
+                "type": "assistant",
+                "message": {"role": "assistant", "content": [{
+                    "type": "tool_use", "id": id, "name": "Agent",
+                    "input": {"description": "check", "subagent_type": AGENT,
+                        "prompt": format!("{block}\nLook at the settings page.\n")}
+                }]}
+            })
+            .to_string(),
+        );
+        self.lines.push(
+            serde_json::json!({
+                "type": "user",
+                "message": {"role": "user", "content": [{
+                    "type": "tool_result", "tool_use_id": id,
+                    "content": [{"type": "text", "text": "launched"}]
+                }]},
+                "toolUseResult": {"status": "async_launched", "isAsync": true, "agentId": agent_id}
+            })
+            .to_string(),
+        );
+        self.notify(&id, agent_id, report);
+    }
+
+    /// A `SendMessage` to `agent_id` carrying `block`, answered with
+    /// `answer` as its `toolUseResult`, and the round notified with `report`.
+    fn resume(
+        &mut self,
+        world: &World,
+        agent_id: &str,
+        block: &str,
+        answer: serde_json::Value,
+        report: &str,
+    ) {
+        let id = world.id();
+        self.lines.push(
+            serde_json::json!({
+                "type": "assistant",
+                "message": {"role": "assistant", "content": [{
+                    "type": "tool_use", "id": id, "name": "SendMessage",
+                    "input": {"to": agent_id, "message": format!("{block}\nCheck again.\n")}
+                }]}
+            })
+            .to_string(),
+        );
+        self.lines.push(
+            serde_json::json!({
+                "type": "user",
+                "message": {"role": "user", "content": [{
+                    "type": "tool_result", "tool_use_id": id,
+                    "content": [{"type": "text", "text": "resumed"}]
+                }]},
+                "toolUseResult": answer
+            })
+            .to_string(),
+        );
+        self.notify(&id, agent_id, report);
+    }
+
+    fn notify(&mut self, id: &str, agent_id: &str, report: &str) {
+        let note = format!(
+            "<task-notification>\n<task-id>{agent_id}</task-id>\n<tool-use-id>{id}</tool-use-id>\n<status>completed</status>\n<summary>done</summary>\n<result>{report}</result>\n</task-notification>"
+        );
+        self.lines.push(
+            serde_json::json!({
+                "type": "user", "origin": {"kind": "task-notification"},
+                "message": {"role": "user", "content": note}
+            })
+            .to_string(),
+        );
+    }
+
     /// A completed `browser-check` of `block` that reports `report`.
     fn check(&mut self, world: &World, block: &str, report: &str) -> &mut Self {
         self.run(
@@ -422,6 +500,64 @@ fn a_check_of_an_older_tree_then_an_edit_is_advised_naming_both_trees() {
         "{text}"
     );
     assert!(!world.pass_file("app", &old).exists());
+}
+
+/// Claude Code 2.1.330+ may answer a `SendMessage` with `revivedAgentId`
+/// alone (follow-ups f133, f179): a browser check resumed on the pushed tree
+/// so binds it.
+#[test]
+fn a_check_revived_on_the_pushed_tree_binds_it() {
+    let world = World::new("revived");
+    let repo = world.ui_repo("app");
+    let old_block = world.block(&repo);
+    world.commit(&repo, &[("src/App.tsx", "export const A = () => 2;\n")]);
+    let new = world.tree(&repo);
+    let mut session = Transcript::default();
+    session.check_resumable(&world, &old_block, "ab1", GOOD_REPORT);
+    session.resume(
+        &world,
+        "ab1",
+        &world.block(&repo),
+        serde_json::json!({"success": true, "revivedAgentId": "ab1"}),
+        GOOD_REPORT,
+    );
+    let transcript = world.transcript("t", &session);
+    assert!(!std::fs::read_to_string(&transcript)
+        .unwrap()
+        .contains("resumedAgentId"));
+    assert_eq!(world.push(&repo, Some(&transcript)), Said::Silent);
+    assert!(world.pass_file("app", &new).is_file());
+}
+
+#[test]
+fn a_check_revived_as_another_agent_binds_nothing_new() {
+    let world = World::new("revived-other");
+    let repo = world.ui_repo("app");
+    let old = world.tree(&repo);
+    let old_block = world.block(&repo);
+    world.commit(&repo, &[("src/App.tsx", "export const A = () => 2;\n")]);
+    let new = world.tree(&repo);
+    let mut session = Transcript::default();
+    session.check_resumable(&world, &old_block, "ab1", GOOD_REPORT);
+    session.resume(
+        &world,
+        "ab1",
+        &world.block(&repo),
+        serde_json::json!({"success": true, "revivedAgentId": "someoneelse"}),
+        GOOD_REPORT,
+    );
+    let transcript = world.transcript("t", &session);
+    let said = world.push(&repo, Some(&transcript));
+    let text = advised(&said);
+    assert!(
+        text.contains(&format!(
+            "a browser check of this session read tree {}, not {}",
+            &old[..12],
+            &new[..12]
+        )),
+        "{text}"
+    );
+    assert!(!world.pass_file("app", &new).exists());
 }
 
 #[test]

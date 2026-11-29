@@ -763,7 +763,7 @@ struct Reported {
 /// `queued_command` has `commandMode: task-notification`). Nothing inside a
 /// tool result or assistant text is read as a notification.
 pub fn completed_agents(reader: impl BufRead, prefix: &str) -> Vec<Completed> {
-    scan(reader, prefix, false)
+    scan(reader, prefix, false).completed
 }
 
 /// [`completed_agents`], plus every round a launched agent was RESUMED for
@@ -785,10 +785,70 @@ pub fn completed_agents(reader: impl BufRead, prefix: &str) -> Vec<Completed> {
 /// panel, push-browser-check and the outcome ledgers read this; the other
 /// readers of [`completed_agents`] count fresh launches alone.
 pub fn completed_agents_resumable(reader: impl BufRead, prefix: &str) -> Vec<Completed> {
-    scan(reader, prefix, true)
+    scan(reader, prefix, true).completed
 }
 
-fn scan(reader: impl BufRead, prefix: &str, resumable: bool) -> Vec<Completed> {
+/// Why an answered `SendMessage` to a launched agent is not a round.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DropReason {
+    /// The answer's resumed id (or, with none, its revived id) is not the
+    /// agent the message was sent to.
+    NotResumed,
+    /// The round started, but no notification with its tool-use id and the
+    /// agent's id has arrived: still running, or ended without one.
+    NoNotification,
+}
+
+impl DropReason {
+    /// The words a refusal says it with.
+    pub fn says(self) -> &'static str {
+        match self {
+            DropReason::NotResumed => "its answer did not name that agent as resumed",
+            DropReason::NoNotification => "no notification of its own yet",
+        }
+    }
+
+    /// What to do about it, as a sentence: a round that may still be running
+    /// is waited for, one that was never resumed is replaced by a fresh launch.
+    pub fn next_step(self) -> &'static str {
+        match self {
+            DropReason::NotResumed => "A fresh launch on this tree counts.",
+            DropReason::NoNotification => {
+                "Wait for its notification; if it ended without one, a fresh launch on this tree counts."
+            }
+        }
+    }
+}
+
+/// A `SendMessage` to an agent launched under the prefix, answered, that
+/// did not become a counted round (follow-ups f179). An unanswered message,
+/// or one to an agent not launched under the prefix, never was a round and
+/// is not one of these.
+#[derive(Debug, Clone)]
+pub struct Dropped {
+    /// The `SendMessage`'s tool-use id.
+    pub id: String,
+    /// Its `input.to`: the launched agent's id.
+    pub to: String,
+    /// Its `input.message`.
+    pub message: String,
+    pub why: DropReason,
+}
+
+/// What one scan read: the completions, and the resumed rounds it dropped.
+struct Scanned {
+    completed: Vec<Completed>,
+    dropped: Vec<Dropped>,
+}
+
+/// [`completed_agents_resumable`], and the rounds it dropped, in the order
+/// their messages were sent.
+pub fn resumable_rounds(reader: impl BufRead, prefix: &str) -> (Vec<Completed>, Vec<Dropped>) {
+    let Scanned { completed, dropped } = scan(reader, prefix, true);
+    (completed, dropped)
+}
+
+fn scan(reader: impl BufRead, prefix: &str, resumable: bool) -> Scanned {
     // id → (agent, prompt), and the launch order, since a HashMap has none.
     // A resumed round is keyed by its SendMessage's id.
     let mut launched: HashMap<String, (String, String)> = HashMap::new();
@@ -806,6 +866,8 @@ fn scan(reader: impl BufRead, prefix: &str, resumable: bool) -> Vec<Completed> {
     let mut starts: HashMap<String, usize> = HashMap::new();
     // (agentId, line, report) of every hand-back (see `handed_back`).
     let mut handbacks: Vec<(String, usize, String)> = Vec::new();
+    // (line sent, round) of every answered SendMessage that is no round.
+    let mut dropped: Vec<(usize, Dropped)> = Vec::new();
     for (at, line) in reader.split(b'\n').enumerate() {
         let Ok(raw) = line else { break };
         let Ok(text) = std::str::from_utf8(&raw) else {
@@ -815,7 +877,10 @@ fn scan(reader: impl BufRead, prefix: &str, resumable: bool) -> Vec<Completed> {
             // A background launch's result names its agent by `agentId`
             // alone, and the outcome ledger needs that id and model.
             || text.contains("agentId")
-            || (resumable && (text.contains("SendMessage") || text.contains("AgentId")));
+            || (resumable && (text.contains("SendMessage") || text.contains("AgentId")))
+            // An answer that carries no field read above still answers its
+            // send: read it, so a dropped round is not dropped silently.
+            || sends.keys().any(|id| text.contains(id.as_str()));
         let notice = text.contains("task-notification");
         let handback = text.contains("\"handback\"");
         if !review && !notice && !handback {
@@ -919,6 +984,15 @@ fn scan(reader: impl BufRead, prefix: &str, resumable: bool) -> Vec<Completed> {
                                 field("revivedAgentId")
                             };
                             if resumed != Some(to.as_str()) {
+                                dropped.push((
+                                    sent_at,
+                                    Dropped {
+                                        id: id.to_string(),
+                                        to,
+                                        message,
+                                        why: DropReason::NotResumed,
+                                    },
+                                ));
                                 continue;
                             }
                             order.push(id.to_string());
@@ -976,6 +1050,28 @@ fn scan(reader: impl BufRead, prefix: &str, resumable: bool) -> Vec<Completed> {
             done.insert(n.tool_use_id, n.result);
         }
     }
+    // A round whose notification never came is dropped too.
+    for id in &order {
+        let (Some(to), None, Some((_, message)), Some(&at)) = (
+            rounds.get(id),
+            done.get(id),
+            launched.get(id),
+            starts.get(id),
+        ) else {
+            continue;
+        };
+        dropped.push((
+            at,
+            Dropped {
+                id: id.clone(),
+                to: to.clone(),
+                message: message.clone(),
+                why: DropReason::NoNotification,
+            },
+        ));
+    }
+    dropped.sort_by_key(|(at, _)| *at);
+    let dropped = dropped.into_iter().map(|(_, d)| d).collect();
     // Each launch or round's agent, and where it started: a hand-back belongs
     // to the round of its agent that started last before it.
     let agent_of: HashMap<String, String> = order
@@ -1004,7 +1100,7 @@ fn scan(reader: impl BufRead, prefix: &str, resumable: bool) -> Vec<Completed> {
             .map(|(_, _, body)| body.clone())
             .next_back()
     };
-    order
+    let completed = order
         .into_iter()
         .filter_map(|id| {
             let mut result = done.remove(&id)?;
@@ -1030,7 +1126,8 @@ fn scan(reader: impl BufRead, prefix: &str, resumable: bool) -> Vec<Completed> {
                 resumed,
             })
         })
-        .collect()
+        .collect();
+    Scanned { completed, dropped }
 }
 
 /// What a completion says when its agent handed its report back as a
