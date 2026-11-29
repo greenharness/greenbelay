@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Fixed: a reviewer resumed with `SendMessage` counts when Claude Code
+  answers `revivedAgentId`** (follow-ups f133). Claude Code 2.1.330 and
+  later answer some subagents' resumes with `revivedAgentId` alone, no
+  `resumedAgentId` (30 of 3,327 answers on this Mac, all in side
+  transcripts). The scanner required `resumedAgentId`, so a ticket agent's
+  resumed implementation-review Delta was dropped and its push read
+  `review=stale` (t25). `revivedAgentId` = the agent now starts the round
+  when `resumedAgentId` is absent or null; when present, `resumedAgentId`
+  alone decides. The notification must still match. Every reader of the
+  resumable scanner gets it: implementation review and its profiles, the
+  plan-review panel, push-browser-check and the outcome ledgers.
+
 ## v6.18.4
 
 greenbelay 6.18.4: `publish-without-skill` reads a subagent's own transcript (#353), and `heavy-build-unqueued` advice names the gate that is here (#352).
