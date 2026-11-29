@@ -140,8 +140,9 @@ of its own, read from the shape a real session recorded
    its prompt is `input.message` (the block is read from it) and its id is
    the SendMessage's own. Claude Code 2.1.330 and later answer some
    subagents' resumes with `revivedAgentId` alone; when `resumedAgentId` is
-   absent (or not a string), `revivedAgentId` = the same id starts the
-   round instead, and when it is present it alone decides;
+   absent or null, `revivedAgentId` = the same id starts the round
+   instead; a `resumedAgentId` that is present and not null alone decides,
+   so one that is not a string starts nothing;
 3. the round completes only on a structured task notification whose
    `<tool-use-id>` is that SendMessage's id and whose `<task-id>` is the
    agent id. The launch's own result is never overwritten.

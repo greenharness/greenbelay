@@ -774,7 +774,7 @@ pub fn completed_agents(reader: impl BufRead, prefix: &str) -> Vec<Completed> {
 /// `tests/fixtures/sendmessage-resume.jsonl`): the launch's result carries
 /// `toolUseResult.agentId`; a `SendMessage` whose `input.to` is that id is
 /// answered with `toolUseResult.resumedAgentId` = the same id (or, with no
-/// `resumedAgentId` string, `revivedAgentId` = that id: Claude Code 2.1.330
+/// `resumedAgentId` or a null one, `revivedAgentId` = that id: Claude Code 2.1.330
 /// and later answer some subagents' resumes so, follow-ups f133); and the
 /// round's task notification carries `<tool-use-id>` = THAT SendMessage's id
 /// and `<task-id>` = the agent id, so the launch's own result is never
