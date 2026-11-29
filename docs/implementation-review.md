@@ -186,15 +186,19 @@ land` update; a push to another name finds no record, and the brief says so.
 
 A stale push also names each resumed round on the pushed tree that did not
 count, right after `(stale).` and before the carry-over and delta sentences:
-"A resumed round was not counted: SendMessage <id> to <agent> (<why>); a
-fresh launch on this tree counts." The why is `its answer did not name that
+"A resumed round was not counted: SendMessage <id> to <agent> (<why>)." Once
+after the last one comes the next step: "For the last: a fresh launch on
+this tree counts", or, for a round that may still be running, "wait for its
+notification; if it ended without one, a fresh launch on this tree counts".
+The why is `its answer did not name that
 agent as resumed` (the answer's `resumedAgentId`, or with none its
 `revivedAgentId`, is another agent or missing) or `no notification of its
 own yet` (still running, or ended without one). Only an answered
 `SendMessage` to an agent launched as `implementation-review`, whose message
 header carries this repository's block at the pushed tree, is named; at
-most the last 3, with `(N more not shown)` before them, each id with control
-characters escaped and cut to 64 characters. The journal excerpt does not
+most the last 3 (side transcripts first, then the main one, each in line
+order), then "N earlier resumed rounds are not shown", each id cut to 64
+characters and control characters escaped. The journal excerpt does not
 change.
 
 ## The person's overrule

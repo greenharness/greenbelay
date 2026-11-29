@@ -1353,7 +1353,7 @@ fn a_revived_answer_naming_another_agent_resumes_nothing() {
     let text = advised(&said);
     assert!(
         text.contains(&format!(
-            "A resumed round was not counted: SendMessage {LAST_SEND} to aa339dbce3244a139 (its answer did not name that agent as resumed); a fresh launch on this tree counts."
+            "A resumed round was not counted: SendMessage {LAST_SEND} to aa339dbce3244a139 (its answer did not name that agent as resumed). For the last: a fresh launch on this tree counts."
         )),
         "{text}"
     );
@@ -1417,6 +1417,10 @@ fn a_round_still_running_is_named_as_pending() {
         text.contains(&format!(
             "SendMessage {LAST_SEND} to aa339dbce3244a139 (no notification of its own yet)"
         )),
+        "{text}"
+    );
+    assert!(
+        text.contains("For the last: wait for its notification; if it ended without one"),
         "{text}"
     );
 }
@@ -2166,6 +2170,7 @@ fn a_stale_review_names_the_head_a_delta_starts_from() {
     let said = world.push(&repo, "s1", Some(&transcript));
     let advice = advised(&said);
     assert!(advice.contains("(stale)"), "{said:?}");
+    assert!(!advice.contains("not counted"), "{said:?}");
     assert!(
         advice.contains(&format!("review-brief --interdiff {}", &read[..12])),
         "{advice}"

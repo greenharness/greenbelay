@@ -546,31 +546,37 @@ pub fn dropped_in(transcript: &Path) -> Vec<Dropped> {
 }
 
 /// The dropped rounds a stale refusal names: at most the last 3, each id
-/// printed through [`printable_id`], with how many more were cut. Empty when
-/// there are none.
+/// printed through [`printable_id`], then how many earlier ones were cut and
+/// the next step, once, for the last round named. Empty when there are none.
 fn dropped_sentences(dropped: &[&Dropped]) -> String {
     const SHOWN: usize = 3;
+    let Some(last) = dropped.last() else {
+        return String::new();
+    };
     let cut = dropped.len().saturating_sub(SHOWN);
     let mut out = String::new();
-    if cut > 0 {
-        out.push_str(&format!(" ({cut} more not shown)"));
-    }
     for d in &dropped[cut..] {
         out.push_str(&format!(
-            " A resumed round was not counted: SendMessage {} to {} ({}); a fresh launch on this tree counts.",
+            " A resumed round was not counted: SendMessage {} to {} ({}).",
             printable_id(&d.id),
             printable_id(&d.to),
             d.why.says()
         ));
     }
+    if cut > 0 {
+        out.push_str(&format!(" {cut} earlier resumed rounds are not shown."));
+    }
+    out.push_str(&format!(" For the last: {}.", last.why.next_step()));
     out
 }
 
-/// An id read from a transcript, as one line can carry it: control
-/// characters escaped, then cut to 64 characters (never a byte slice, which
-/// panics inside a multi-byte character).
+/// An id read from a transcript, as one line can carry it: cut to 64
+/// characters (never a byte slice, which panics inside a multi-byte
+/// character), then control characters escaped, so an escape is never cut
+/// in half.
 fn printable_id(id: &str) -> String {
     id.chars()
+        .take(64)
         .flat_map(|c| {
             let escaped: Vec<char> = if c.is_control() {
                 c.escape_default().collect()
@@ -579,7 +585,6 @@ fn printable_id(id: &str) -> String {
             };
             escaped
         })
-        .take(64)
         .collect()
 }
 
@@ -3122,7 +3127,7 @@ mod tests {
         let refs: Vec<&Dropped> = all.iter().collect();
         let said = dropped_sentences(&refs);
         assert!(
-            said.starts_with(" (1 more not shown) A resumed round"),
+            said.contains(" 1 earlier resumed rounds are not shown. For the last: "),
             "{said}"
         );
         assert!(!said.contains("toolu_first"), "{said}");

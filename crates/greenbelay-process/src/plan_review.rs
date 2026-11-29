@@ -807,6 +807,17 @@ impl DropReason {
             DropReason::NoNotification => "no notification of its own yet",
         }
     }
+
+    /// What to do about it: a round that may still be running is waited
+    /// for, one that was never resumed is replaced by a fresh launch.
+    pub fn next_step(self) -> &'static str {
+        match self {
+            DropReason::NotResumed => "a fresh launch on this tree counts",
+            DropReason::NoNotification => {
+                "wait for its notification; if it ended without one, a fresh launch on this tree counts"
+            }
+        }
+    }
 }
 
 /// A `SendMessage` to an agent launched under the prefix, answered, that
