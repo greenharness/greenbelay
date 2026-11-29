@@ -905,6 +905,10 @@ fn a_side_transcript_is_found_without_transcript() {
         .unwrap();
     assert_eq!(o.status.code(), Some(0), "{}", err(&o));
     assert!(w.text().contains("ALPHA BETA"));
+    let rows = w.rows();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["mode"], "command");
+    assert_eq!(rows[0]["applied"], 1);
 }
 
 #[test]
@@ -937,7 +941,8 @@ fn plan_apply_and_record_print_the_same_no_match_line() {
     // The same sentence once the command's own prefix is removed.
     let strip = |s: String| {
         s.find("no transcript")
-            .map_or(s.clone(), |i| s[i..].to_string())
+            .map_or(s.as_str(), |i| &s[i..])
+            .to_string()
     };
     let (a, r) = (strip(line(&apply)), strip(line(&record)));
     assert!(a.contains("subagents"), "{a}");

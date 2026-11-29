@@ -969,6 +969,10 @@ fn a_side_file_that_reviewed_another_plan_is_not_picked() {
     other.foreground("backend", Some("a1"));
     let w = World::new("side-mine");
     side_file(&w, "q", "sess", &other.lines);
+    // A top-level file for the same other plan: both kinds are read and both
+    // rejected by plan path.
+    let top = w.root.join("claude/projects/q/top.jsonl");
+    std::fs::write(&top, other.lines.join("\n") + "\n").unwrap();
     let o = discover(&w);
     assert_eq!(o.status.code(), Some(1), "{}", err(&o));
     assert!(w.rows().is_empty());

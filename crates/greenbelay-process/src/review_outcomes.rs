@@ -305,7 +305,12 @@ fn candidates(dir: &Path) -> Vec<PathBuf> {
         } else if f.file_type().is_ok_and(|t| t.is_dir()) {
             let side = path.join("subagents");
             match std::fs::read_dir(&side) {
-                Ok(_) => out.extend(plan_review::session_side_transcripts(&path)),
+                Ok(entries) => out.extend(
+                    entries
+                        .flatten()
+                        .map(|e| e.path())
+                        .filter(|p| p.extension().is_some_and(|e| e == "jsonl")),
+                ),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => eprintln!("{BIN}: skipped {}: {e}", side.display()),
             }
@@ -344,12 +349,12 @@ pub(crate) fn discover(
         .flatten()
         .flat_map(|dir| candidates(&dir.path()))
         .filter_map(|path| {
-            let modified = std::fs::metadata(&path).ok()?.modified().ok()?;
+            let modified = std::fs::symlink_metadata(&path).ok()?.modified().ok()?;
             let age = now.duration_since(modified).map_or(0, |d| d.as_secs());
             (age <= WEEK).then_some((modified, path))
         })
         .collect();
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_unstable_by_key(|(modified, _)| std::cmp::Reverse(*modified));
     for (modified, path) in files {
         // Nothing can outrank a best that reviewed the current body and
         // is newer: skip the read.
