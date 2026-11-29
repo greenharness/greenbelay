@@ -616,6 +616,40 @@ fn a_resumed_reviewer_counts_on_the_block_in_its_message() {
     );
 }
 
+/// Claude Code 2.1.330+ may answer a subagent's `SendMessage` with
+/// `revivedAgentId` alone (follow-ups f133): the round counts the same.
+#[test]
+fn a_revived_reviewer_counts_on_the_block_in_its_message() {
+    let w = World::new("revived");
+    rust_cli(&w);
+    let plan = w.plan("p.md", BODY, "repos=tool");
+    let mut t = Transcript::default();
+    full_panel(&w, &mut t, &plan);
+    let launch_block = w.block(&plan, None);
+    let edited = w.plan(
+        "p.md",
+        &BODY.replace("The work.", "The work, revived."),
+        "repos=tool",
+    );
+    let message = format!("Delta.\n{}\nWhat changed: a line.", w.block(&edited, None));
+    t.resumed(&w, "plan-review-backend", &launch_block, &message);
+    let mut answers = 0;
+    for l in t
+        .lines
+        .iter_mut()
+        .filter(|l| l.contains("\"resumedAgentId\":\"a1\""))
+    {
+        *l = l.replace("\"resumedAgentId\":\"a1\"", "\"revivedAgentId\":\"a1\"");
+        answers += 1;
+    }
+    assert_eq!(answers, 1, "transcript shape");
+    assert_eq!(
+        w.present(&edited, &t),
+        Said::Silent,
+        "the revived round bound backend to the body in its message"
+    );
+}
+
 #[test]
 fn a_resume_without_a_block_does_not_rebind() {
     let w = World::new("resumed-no-block");

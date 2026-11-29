@@ -773,13 +773,16 @@ pub fn completed_agents(reader: impl BufRead, prefix: &str) -> Vec<Completed> {
 /// The shape, from a real session (2026-10-08,
 /// `tests/fixtures/sendmessage-resume.jsonl`): the launch's result carries
 /// `toolUseResult.agentId`; a `SendMessage` whose `input.to` is that id is
-/// answered with `toolUseResult.resumedAgentId` = the same id; and the
+/// answered with `toolUseResult.resumedAgentId` = the same id (or, with no
+/// `resumedAgentId` or a null one, `revivedAgentId` = that id: Claude Code 2.1.330
+/// and later answer some subagents' resumes so, follow-ups f133); and the
 /// round's task notification carries `<tool-use-id>` = THAT SendMessage's id
 /// and `<task-id>` = the agent id, so the launch's own result is never
 /// overwritten. A round counts only when all three agree, and only on a
 /// structured notification, as a launch does.
 ///
-/// The implementation review and the plan-review panel read this; the other
+/// The implementation review and its code-review profiles, the plan-review
+/// panel, push-browser-check and the outcome ledgers read this; the other
 /// readers of [`completed_agents`] count fresh launches alone.
 pub fn completed_agents_resumable(reader: impl BufRead, prefix: &str) -> Vec<Completed> {
     scan(reader, prefix, true)
@@ -903,7 +906,19 @@ fn scan(reader: impl BufRead, prefix: &str, resumable: bool) -> Vec<Completed> {
                             let Some(agent) = agents.get(&to) else {
                                 continue;
                             };
-                            if field("resumedAgentId") != Some(to.as_str()) {
+                            // The present field decides: `revivedAgentId`
+                            // stands in only when `resumedAgentId` is absent
+                            // or null. A present value that is not a string
+                            // names no agent (ADR-0088: no fact).
+                            let resumed_present = result
+                                .and_then(|r| r.get("resumedAgentId"))
+                                .is_some_and(|v| !v.is_null());
+                            let resumed = if resumed_present {
+                                field("resumedAgentId")
+                            } else {
+                                field("revivedAgentId")
+                            };
+                            if resumed != Some(to.as_str()) {
                                 continue;
                             }
                             order.push(id.to_string());

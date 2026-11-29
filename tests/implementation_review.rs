@@ -1272,6 +1272,166 @@ fn each_resumed_round_reads_its_own_hand_back() {
     assert_ne!(w.push(&repo, "s1", Some(&t)), Said::Silent);
 }
 
+/// The resume fixture as Claude Code 2.1.330+ sometimes answers a subagent's
+/// `SendMessage` (t25, 2026-11-27): `revivedAgentId` alone, no
+/// `resumedAgentId`. `revived` is the id that answer names.
+fn revived_only(launch: &str, last: &str, revived: &str) -> String {
+    // The key, and its echo in the result's text, which reads no field.
+    let out = resumed_for(launch, last)
+        .replace(
+            "\"resumedAgentId\":\"aa339dbce3244a139\"",
+            &format!("\"revivedAgentId\":\"{revived}\""),
+        )
+        .replace(
+            "\\\"resumedAgentId\\\":\\\"aa339dbce3244a139\\\"",
+            &format!("\\\"revivedAgentId\\\":\\\"{revived}\\\""),
+        );
+    assert!(!out.contains("resumedAgentId"), "fixture shape");
+    assert_eq!(
+        out.matches(&format!("\"revivedAgentId\":\"{revived}\""))
+            .count(),
+        2,
+        "fixture shape: both rounds' toolUseResult"
+    );
+    out
+}
+
+#[test]
+fn a_reviewer_revived_on_a_new_tree_passes_that_tree() {
+    let w = World::new("revived");
+    let repo = w.repo("app");
+    let launched_on = w.tree(&repo);
+    w.commit(
+        &repo,
+        &[("src/lib.rs", "fn a() { b() }\nfn b() { c() }\nfn c() {}\n")],
+    );
+    let now = w.tree(&repo);
+    let revived = revived_only(&launched_on, &now, "aa339dbce3244a139");
+    let t = w.root.join("revived.jsonl");
+    std::fs::write(&t, &revived).unwrap();
+    assert_eq!(w.push(&repo, "s1", Some(&t)), Said::Silent);
+    assert!(w.pass_file("app", &now).is_file());
+
+    // Where t25 met it: the ticket agent's own side transcript, read under
+    // a driver whose main transcript holds no review.
+    let w = World::new("revived-side");
+    let repo = w.repo("app");
+    let launched_on = w.tree(&repo);
+    w.commit(
+        &repo,
+        &[("src/lib.rs", "fn a() { b() }\nfn b() { c() }\nfn c() {}\n")],
+    );
+    let now = w.tree(&repo);
+    let main = w.transcript("driver", &Transcript::default());
+    let dir = w.root.join("driver/subagents");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("agent-a1.jsonl"),
+        revived_only(&launched_on, &now, "aa339dbce3244a139"),
+    )
+    .unwrap();
+    assert_eq!(w.push(&repo, "s1", Some(&main)), Said::Silent);
+    assert!(w.pass_file("app", &now).is_file());
+}
+
+#[test]
+fn a_revived_answer_naming_another_agent_resumes_nothing() {
+    let w = World::new("revived-other");
+    let repo = w.repo("app");
+    let launched_on = w.tree(&repo);
+    w.commit(
+        &repo,
+        &[("src/lib.rs", "fn a() { b() }\nfn b() { c() }\nfn c() {}\n")],
+    );
+    let now = w.tree(&repo);
+    let t = w.root.join("revived-other.jsonl");
+    std::fs::write(&t, revived_only(&launched_on, &now, "someoneelse000000")).unwrap();
+    assert!(matches!(w.push(&repo, "s1", Some(&t)), Said::Advise(_)));
+    assert!(w.last_line().contains("review=stale"), "{}", w.last_line());
+}
+
+/// A `resumedAgentId` of `null` reads as absent: the `revivedAgentId` that
+/// names the agent resumes it.
+#[test]
+fn a_null_resumed_id_falls_back_to_the_revived_one() {
+    let w = World::new("resumed-null-revived");
+    let repo = w.repo("app");
+    let launched_on = w.tree(&repo);
+    w.commit(
+        &repo,
+        &[("src/lib.rs", "fn a() { b() }\nfn b() { c() }\nfn c() {}\n")],
+    );
+    let now = w.tree(&repo);
+    let null = resumed_for(&launched_on, &now).replace(
+        "\"resumedAgentId\":\"aa339dbce3244a139\"",
+        "\"resumedAgentId\":null,\"revivedAgentId\":\"aa339dbce3244a139\"",
+    );
+    assert_eq!(
+        null.matches("\"resumedAgentId\":null").count(),
+        2,
+        "fixture shape"
+    );
+    let t = w.root.join("null.jsonl");
+    std::fs::write(&t, null).unwrap();
+    assert_eq!(w.push(&repo, "s1", Some(&t)), Said::Silent);
+    assert!(w.pass_file("app", &now).is_file());
+}
+
+/// A `resumedAgentId` that is present but not a string names no agent: it
+/// does not fall back to the `revivedAgentId` (ADR-0088: no fact).
+#[test]
+fn a_non_string_resumed_id_does_not_fall_back() {
+    let w = World::new("resumed-number-revived");
+    let repo = w.repo("app");
+    let launched_on = w.tree(&repo);
+    w.commit(
+        &repo,
+        &[("src/lib.rs", "fn a() { b() }\nfn b() { c() }\nfn c() {}\n")],
+    );
+    let now = w.tree(&repo);
+    let number = resumed_for(&launched_on, &now).replace(
+        "\"resumedAgentId\":\"aa339dbce3244a139\"",
+        "\"resumedAgentId\":1,\"revivedAgentId\":\"aa339dbce3244a139\"",
+    );
+    assert_eq!(
+        number.matches("\"resumedAgentId\":1").count(),
+        2,
+        "fixture shape"
+    );
+    let t = w.root.join("number.jsonl");
+    std::fs::write(&t, number).unwrap();
+    assert!(matches!(w.push(&repo, "s1", Some(&t)), Said::Advise(_)));
+    assert!(w.last_line().contains("review=stale"), "{}", w.last_line());
+}
+
+/// When both ids are there, `resumedAgentId` decides: a `revivedAgentId`
+/// that names the agent does not stand in for a `resumedAgentId` that
+/// names another.
+#[test]
+fn a_resumed_id_naming_another_agent_is_not_overridden_by_a_revived_one() {
+    let w = World::new("resumed-other-revived");
+    let repo = w.repo("app");
+    let launched_on = w.tree(&repo);
+    w.commit(
+        &repo,
+        &[("src/lib.rs", "fn a() { b() }\nfn b() { c() }\nfn c() {}\n")],
+    );
+    let now = w.tree(&repo);
+    let both = resumed_for(&launched_on, &now).replace(
+        "\"resumedAgentId\":\"aa339dbce3244a139\"",
+        "\"resumedAgentId\":\"someoneelse000000\",\"revivedAgentId\":\"aa339dbce3244a139\"",
+    );
+    assert_eq!(
+        both.matches("someoneelse000000").count(),
+        2,
+        "fixture shape"
+    );
+    let t = w.root.join("both.jsonl");
+    std::fs::write(&t, both).unwrap();
+    assert!(matches!(w.push(&repo, "s1", Some(&t)), Said::Advise(_)));
+    assert!(w.last_line().contains("review=stale"), "{}", w.last_line());
+}
+
 #[test]
 fn a_resumed_round_without_its_own_notification_does_not_pass() {
     let w = World::new("resumed-forged");
