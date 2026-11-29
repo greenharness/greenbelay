@@ -907,9 +907,17 @@ fn scan(reader: impl BufRead, prefix: &str, resumable: bool) -> Vec<Completed> {
                                 continue;
                             };
                             // The present field decides: `revivedAgentId`
-                            // stands in only when `resumedAgentId` is absent.
-                            let resumed =
-                                field("resumedAgentId").or_else(|| field("revivedAgentId"));
+                            // stands in only when `resumedAgentId` is absent
+                            // or null. A present value that is not a string
+                            // names no agent (ADR-0088: no fact).
+                            let resumed_present = result
+                                .and_then(|r| r.get("resumedAgentId"))
+                                .is_some_and(|v| !v.is_null());
+                            let resumed = if resumed_present {
+                                field("resumedAgentId")
+                            } else {
+                                field("revivedAgentId")
+                            };
                             if resumed != Some(to.as_str()) {
                                 continue;
                             }

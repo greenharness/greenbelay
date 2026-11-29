@@ -1377,6 +1377,33 @@ fn a_null_resumed_id_falls_back_to_the_revived_one() {
     assert!(w.pass_file("app", &now).is_file());
 }
 
+/// A `resumedAgentId` that is present but not a string names no agent: it
+/// does not fall back to the `revivedAgentId` (ADR-0088: no fact).
+#[test]
+fn a_non_string_resumed_id_does_not_fall_back() {
+    let w = World::new("resumed-number-revived");
+    let repo = w.repo("app");
+    let launched_on = w.tree(&repo);
+    w.commit(
+        &repo,
+        &[("src/lib.rs", "fn a() { b() }\nfn b() { c() }\nfn c() {}\n")],
+    );
+    let now = w.tree(&repo);
+    let number = resumed_for(&launched_on, &now).replace(
+        "\"resumedAgentId\":\"aa339dbce3244a139\"",
+        "\"resumedAgentId\":1,\"revivedAgentId\":\"aa339dbce3244a139\"",
+    );
+    assert_eq!(
+        number.matches("\"resumedAgentId\":1").count(),
+        2,
+        "fixture shape"
+    );
+    let t = w.root.join("number.jsonl");
+    std::fs::write(&t, number).unwrap();
+    assert!(matches!(w.push(&repo, "s1", Some(&t)), Said::Advise(_)));
+    assert!(w.last_line().contains("review=stale"), "{}", w.last_line());
+}
+
 /// When both ids are there, `resumedAgentId` decides: a `revivedAgentId`
 /// that names the agent does not stand in for a `resumedAgentId` that
 /// names another.

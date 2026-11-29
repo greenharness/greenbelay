@@ -633,12 +633,15 @@ fn a_revived_reviewer_counts_on_the_block_in_its_message() {
     );
     let message = format!("Delta.\n{}\nWhat changed: a line.", w.block(&edited, None));
     t.resumed(&w, "plan-review-backend", &launch_block, &message);
-    let answers = t
+    let mut answers = 0;
+    for l in t
         .lines
         .iter_mut()
         .filter(|l| l.contains("\"resumedAgentId\":\"a1\""))
-        .map(|l| *l = l.replace("\"resumedAgentId\":\"a1\"", "\"revivedAgentId\":\"a1\""))
-        .count();
+    {
+        *l = l.replace("\"resumedAgentId\":\"a1\"", "\"revivedAgentId\":\"a1\"");
+        answers += 1;
+    }
     assert_eq!(answers, 1, "transcript shape");
     assert_eq!(
         w.present(&edited, &t),
