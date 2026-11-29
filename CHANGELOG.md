@@ -128,6 +128,12 @@ greenbelay 6.18.5: a stale implementation review names the resumed round it drop
   alone decides. The notification must still match. Every reader of the
   resumable scanner gets it: implementation review and its profiles, the
   plan-review panel, push-browser-check and the outcome ledgers.
+- **Fixed: `plan-review record` and `plan-apply` find a ticket agent's
+  reviewers** (follow-ups f132). Their lookup read only
+  `projects/<project>/*.jsonl`; a programme ticket agent's panel runs in
+  `<session>/subagents/*.jsonl`, so both exited 1 without `--transcript`.
+  Both now read the side transcripts too, rank them as any file, and print one
+  no-match line naming the directory searched.
 
 ## v6.18.4
 

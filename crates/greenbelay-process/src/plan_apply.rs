@@ -42,7 +42,7 @@ or, to supply a patch the main session wrote itself,
 Stdin on a terminal is a usage error.
 
 The patches are read from the transcript (--transcript, or else the one under
-~/.claude/projects that reviewed the plan): the latest completion of the role,
+~/.claude/projects, a session's subagents/ included, that reviewed the plan): the latest completion of the role,
 launch or SendMessage resume, that reviewed the plan body as it was BEFORE this
 apply. Each old_string must occur exactly once in the plan, must not overlap
 another patch, and must not be empty. A patch that does not match is listed,
@@ -358,11 +358,7 @@ fn load(opts: &Opts, real: &str, current: &str) -> Result<(PathBuf, Vec<Launch>)
             Ok((t.clone(), found))
         }
         None => review_outcomes::discover(real, current, review_outcomes::launches_resumable)
-            .ok_or_else(|| {
-                Fail::Io(format!(
-                    "no transcript from the last 7 days has a completed plan-review of {real}; name one with --transcript"
-                ))
-            }),
+            .ok_or_else(|| Fail::Io(review_outcomes::no_transcript_message(real))),
     }
 }
 
