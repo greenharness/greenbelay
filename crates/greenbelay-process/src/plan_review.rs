@@ -808,13 +808,13 @@ impl DropReason {
         }
     }
 
-    /// What to do about it: a round that may still be running is waited
-    /// for, one that was never resumed is replaced by a fresh launch.
+    /// What to do about it, as a sentence: a round that may still be running
+    /// is waited for, one that was never resumed is replaced by a fresh launch.
     pub fn next_step(self) -> &'static str {
         match self {
-            DropReason::NotResumed => "a fresh launch on this tree counts",
+            DropReason::NotResumed => "A fresh launch on this tree counts.",
             DropReason::NoNotification => {
-                "wait for its notification; if it ended without one, a fresh launch on this tree counts"
+                "Wait for its notification; if it ended without one, a fresh launch on this tree counts."
             }
         }
     }

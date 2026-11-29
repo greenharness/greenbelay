@@ -5,7 +5,7 @@
 - **A stale implementation review names the resumed round it dropped**
   (follow-ups f179). When a `SendMessage` Delta on the pushed tree did not
   count, the `review=stale` reason now says so: `A resumed round was not
-  counted: SendMessage <id> to <agent> (<why>).` and the next step (wait,
+  counted: SendMessage <id> to <agent> (<why>).` and its next step (wait,
   or a fresh launch counts), before the delta command. The scanner also reads an answer that
   carries no field it recognises, so such a round is named rather than lost.
   push-browser-check and plan-apply gain `revivedAgentId`-only tests.

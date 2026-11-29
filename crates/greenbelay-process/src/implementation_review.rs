@@ -546,8 +546,9 @@ pub fn dropped_in(transcript: &Path) -> Vec<Dropped> {
 }
 
 /// The dropped rounds a stale refusal names: at most the last 3, each id
-/// printed through [`printable_id`], then how many earlier ones were cut and
-/// the next step, once, for the last round named. Empty when there are none.
+/// printed through [`printable_id`], then how many earlier ones were cut.
+/// Each round's next step follows it once, for the last round named, so a
+/// single round reads as one sentence. Empty when there are none.
 fn dropped_sentences(dropped: &[&Dropped]) -> String {
     const SHOWN: usize = 3;
     let Some(last) = dropped.last() else {
@@ -555,6 +556,10 @@ fn dropped_sentences(dropped: &[&Dropped]) -> String {
     };
     let cut = dropped.len().saturating_sub(SHOWN);
     let mut out = String::new();
+    if cut > 0 {
+        let noun = if cut == 1 { "round is" } else { "rounds are" };
+        out.push_str(&format!(" {cut} earlier resumed {noun} not shown."));
+    }
     for d in &dropped[cut..] {
         out.push_str(&format!(
             " A resumed round was not counted: SendMessage {} to {} ({}).",
@@ -563,11 +568,25 @@ fn dropped_sentences(dropped: &[&Dropped]) -> String {
             d.why.says()
         ));
     }
-    if cut > 0 {
-        out.push_str(&format!(" {cut} earlier resumed rounds are not shown."));
+    if dropped.len() > 1 {
+        out.push_str(&format!(
+            " For the last: {}",
+            lower_first(last.why.next_step())
+        ));
+    } else {
+        out.push_str(&format!(" {}", last.why.next_step()));
     }
-    out.push_str(&format!(" For the last: {}.", last.why.next_step()));
     out
+}
+
+/// `sentence` with its first letter lower-cased, to follow a "For the last:"
+/// lead-in.
+fn lower_first(sentence: &str) -> String {
+    let mut chars = sentence.chars();
+    match chars.next() {
+        Some(first) => first.to_lowercase().chain(chars).collect(),
+        None => String::new(),
+    }
 }
 
 /// An id read from a transcript, as one line can carry it: cut to 64
@@ -3127,7 +3146,11 @@ mod tests {
         let refs: Vec<&Dropped> = all.iter().collect();
         let said = dropped_sentences(&refs);
         assert!(
-            said.contains(" 1 earlier resumed rounds are not shown. For the last: "),
+            said.starts_with(" 1 earlier resumed round is not shown. A resumed round"),
+            "{said}"
+        );
+        assert!(
+            said.ends_with(" For the last: a fresh launch on this tree counts."),
             "{said}"
         );
         assert!(!said.contains("toolu_first"), "{said}");

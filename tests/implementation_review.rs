@@ -1353,7 +1353,7 @@ fn a_revived_answer_naming_another_agent_resumes_nothing() {
     let text = advised(&said);
     assert!(
         text.contains(&format!(
-            "A resumed round was not counted: SendMessage {LAST_SEND} to aa339dbce3244a139 (its answer did not name that agent as resumed). For the last: a fresh launch on this tree counts."
+            "A resumed round was not counted: SendMessage {LAST_SEND} to aa339dbce3244a139 (its answer did not name that agent as resumed). A fresh launch on this tree counts."
         )),
         "{text}"
     );
@@ -1420,7 +1420,7 @@ fn a_round_still_running_is_named_as_pending() {
         "{text}"
     );
     assert!(
-        text.contains("For the last: wait for its notification; if it ended without one"),
+        text.contains("Wait for its notification; if it ended without one, a fresh launch on this tree counts."),
         "{text}"
     );
 }
