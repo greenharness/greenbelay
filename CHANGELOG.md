@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **A stale implementation review names the resumed round it dropped**
+  (follow-ups f179). When a `SendMessage` Delta on the pushed tree did not
+  count, the `review=stale` reason now says so: `A resumed round was not
+  counted: SendMessage <id> to <agent> (<why>); a fresh launch on this tree
+  counts.`, before the delta command. The scanner also reads an answer that
+  carries no field it recognises, so such a round is named rather than lost.
+  push-browser-check and plan-apply gain `revivedAgentId`-only tests.
+
 - **Fixed: a reviewer resumed with `SendMessage` counts when Claude Code
   answers `revivedAgentId`** (follow-ups f133). Claude Code 2.1.330 and
   later answer some subagents' resumes with `revivedAgentId` alone, no
