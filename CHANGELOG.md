@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v6.18.5
+
+greenbelay 6.18.5: a stale implementation review names the resumed round it dropped (f179), and push-browser-check and plan-apply read revived-only resumes (#356 follow-ups).
+
 - **A stale implementation review names the resumed round it dropped**
   (follow-ups f179). When a `SendMessage` Delta on the pushed tree did not
   count, the `review=stale` reason now says so: `A resumed round was not
