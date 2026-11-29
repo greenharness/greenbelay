@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f133-resumed-review-delta-binds-tree
 repos: [greenbelay]
 adrs: [ADR-0080, ADR-0088]
@@ -82,7 +82,7 @@ ledger read the same scanner and get the same fix.
 - One whose only id names another agent, or with neither, does not resume.
 
 ## Phases
-- [ ] Phase 1 — accept `revivedAgentId` when `resumedAgentId` is absent,
+- [x] Phase 1 — accept `revivedAgentId` when `resumedAgentId` is absent,
   with tests, and the rule's text in the `scan` doc comment and the docs:
   `crates/greenbelay-process/src/plan_review.rs`,
   `tests/implementation_review.rs`, `tests/plan_review.rs`,
@@ -100,16 +100,43 @@ ledger read the same scanner and get the same fix.
   `revivedAgentId`, the test asserting the rename landed and no
   `resumedAgentId` is left), pushed from a main transcript and from a
   driver's side transcript → silent with the new tree's pass file; red
-  before the fix (`review=stale`) → <result>.
+  before the fix (`review=stale`) → `a_reviewer_revived_on_a_new_tree_passes_that_tree`
+  passes (Silent, pass file for the new tree, main and side transcript); with
+  the 6.18.4 predicate restored it fails at its first assertion
+  (`implementation_review.rs:1311`), the side-transcript half not reached.
 - Phase 1: a `revivedAgentId` naming another agent → still `review=stale`
-  → <result>.
+  → `a_revived_answer_naming_another_agent_resumes_nothing` passes (Advise,
+  `review=stale`). Also `a_null_resumed_id_falls_back_to_the_revived_one`
+  (null → Silent, pass file) and `a_non_string_resumed_id_does_not_fall_back`
+  (`resumedAgentId: 1` → Advise, `review=stale`; it failed before the
+  null-or-absent predicate, which the first draft got wrong).
 - Phase 1: `resumedAgentId` = another agent and `revivedAgentId` = `to` →
   still `review=stale` (the present field decides); red against an
-  either-field predicate → <result>.
+  either-field predicate → `a_resumed_id_naming_another_agent_is_not_overridden_by_a_revived_one`
+  passes; with `resumed == to || revived == to` it fails
+  (`implementation_review.rs:1372`).
 - Phase 1: a plan-review panel round resumed with `revivedAgentId` only
-  (`tests/plan_review.rs`) → counted as a round → <result>.
+  (`tests/plan_review.rs`) → counted as a round →
+  `a_revived_reviewer_counts_on_the_block_in_its_message` passes (Silent).
+  The full workspace suite passed before the closing commit (20 test
+  binaries, 0 failed); push-browser-check and plan-apply read the same
+  scanner and have no revived-only test of their own (carried).
 - Phase 1: replay of the real t25 side transcript cut at line 536 through
   the built `greenbelay` for decisions tree `828874a1…` → the round is read
-  as a review of that tree → <result>.
+  as a review of that tree → a probe test over the real cut (not kept)
+  printed `decisions c4629d7cf8ef approve-with-changes` and
+  `decisions 828874a13974 approve` with the fix, and only the first with
+  6.18.4's `plan_review.rs`.
+
+## Implementation review
+- implementation-review: approve-with-changes, then approve (rounds 1–3 on three trees); fixed the unticked box, the unfilled results, the pack in Phase 1's files and the non-string fall-through; ~47k, ~30 s per round.
+- code-review-backend: approve; low (non-string test) fixed; carried by ancestry.
+- code-review-language (rust): approve-with-changes, then approve; side effect in `map` fixed; shared test setup `deliberate: a style choice`.
+
+## Outcome
+Shipped: `revivedAgentId` stands in for an absent or null `resumedAgentId`;
+a present one decides alone. Not shipped: a trace in the stale message when
+a resumed round is dropped (tui, follow-up), tests for the browser-check and
+plan-apply readers (carried), the release (the next greenbelay patch).
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix,codex body-sha=966e905208d7 -->
