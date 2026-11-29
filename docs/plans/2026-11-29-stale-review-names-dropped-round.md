@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f179-greenbelay-release-revived-resume
 repos: [greenbelay]
 adrs: [ADR-0080, ADR-0088]
@@ -68,14 +68,17 @@ the release (tag-release) follows its merge and ships #356 with it.
   or side transcript), the reason names each such round right after
   `(stale).` and before the carry-over and delta sentences, so the
   `review-brief --interdiff` command stays last: `A resumed round was not
-  counted: SendMessage <tool-use id> to <agent id> (<why>); a fresh launch
-  on this tree counts.` At most the last 3, in transcript line order, with
-  `(N more not shown)` when more were dropped. Both ids are printed with
-  control characters escaped and cut to 64 characters. With none, the
-  message is as today.
+  counted: SendMessage <tool-use id> to <agent id> (<why>).` for each of the
+  last 3 (side transcripts first, then the main one, each in line order),
+  preceded by `N earlier resumed rounds are not shown` (`round is` for one).
+  Its next step is said once: `A fresh launch on this tree counts.`, or, for
+  a round that may still be running, `Wait for its notification; if it ended
+  without one, a fresh launch on this tree counts.`; with more than one
+  named, after `For the last:`. Both ids are printed cut to 64 characters
+  and then control characters escaped. With none, the message is as today.
 
 ## Phases
-- [ ] Phase 1 — the scanner reports dropped rounds, the stale message names
+- [x] Phase 1 — the scanner reports dropped rounds, the stale message names
   them, revived-only tests for the other readers:
   `crates/greenbelay-process/src/plan_review.rs`,
   `crates/greenbelay-process/src/implementation_review.rs`,
@@ -84,6 +87,9 @@ the release (tag-release) follows its merge and ships #356 with it.
   `.adr/packs/decisions.pack` (the fleet pack refresh, its own commit)
 
 ## Decision log
+- 2026-11-29 — the next step is said once per reason, not after each round:
+  a round that may still be running says to wait, since a fresh launch
+  would duplicate the reviewer (tui, round 1).
 - 2026-11-29 — the trace goes in the reason and not the excerpt: the
   excerpt's fields are parsed by journal readers (`review=…`), the reason
   is prose for the reader of the refusal.
@@ -97,7 +103,7 @@ the release (tag-release) follows its merge and ships #356 with it.
   names the id and `no notification of its own yet` → same file.
 - Phase 1: a dropped round whose block names another repository, and an answered SendMessage to an agent not launched under the prefix → no sentence → same file.
 - Phase 1: four dropped rounds, one agent id holding a newline → the
-  formatter names the last 3 in order, `(1 more not shown)`, no newline →
+  formatter names the last 3 in order, `1 earlier resumed round is not shown`, no newline →
   a unit test in `implementation_review.rs`; the stale sentence comes
   before the delta sentence → `tests/implementation_review.rs`.
 - Phase 1: the existing stale tests with no SendMessage → the reason has
@@ -108,5 +114,14 @@ the release (tag-release) follows its merge and ships #356 with it.
   `tests/push_browser_check.rs`.
 - Phase 1: a plan-review round 2 resumed with a `revivedAgentId`-only
   answer → its patches resolve, `round` 2 → `tests/plan_apply.rs`.
+
+## Implementation review
+- implementation-review: approve-with-changes, then approve-with-changes, then approve (three trees); fixed the no-SendMessage absence assertion, the phase tick, the plan text vs code; candidates all fine; ~74k/45k/46k.
+- code-review-backend: approve; low (cut before escape) fixed; "last 3" is per file, side first, as the docs say; an unreadable file adds none, `deliberate: it only explains a refusal`.
+- code-review-language (rust): approve-with-changes, then approve; escape cut fixed; public `Scanned`, `Display` and one read per file `deliberate: the plan pins Scanned private, two strings per reason`.
+- code-review-tui: approve-with-changes twice, then approve; a pending round says wait, singular count, next step once (after `For the last:` only for several rounds), id cut before escape.
+
+## Outcome
+Observed before the push: the stale reason names a dropped resumed round (`a_revived_answer_naming_another_agent_resumes_nothing`, pending, other repo, stranger, order before the delta command, formatter cap and escape, marker-free answer red without the prefilter); push-browser-check and plan-apply read a `revivedAgentId`-only answer (`a_check_revived_on_the_pushed_tree_binds_it`, `round_two_patches_resolve_from_a_revived_resume`). Carried: a round whose notification names another agent reads as "no notification of its own yet". The release follows the merge (tag-release).
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix,codex body-sha=52873949819d -->
