@@ -95,3 +95,18 @@ Closed plans (`done`, `abandoned`, `imported`) print nothing. A plan with no
 front matter, `greentopo check` included. Nothing from a plan's body beyond those
 two lines is loaded — an old plan is history, and loading it into every
 session would compete with the instructions that are current.
+
+## The size summary
+
+If the session opens at the root of a repository whose `greenspotter.toml`
+has a `[size]` section (ADR-0089), the notice adds what
+`greenspotter size summary` prints: counts and trends, never the file list,
+which stays behind `greenspotter size`. Without that section no process
+starts and nothing is printed.
+
+The summary gets one second. At most four of its lines are kept, each cut at
+200 characters with a trailing `…`, whatever greenspotter prints, so a newer
+or broken greenspotter cannot crowd out the other notices. A missing
+greenspotter, a non-zero exit, a timeout or empty output prints nothing; the
+journal records `greenspotter-unavailable` or `greenspotter-slow` once per
+session.

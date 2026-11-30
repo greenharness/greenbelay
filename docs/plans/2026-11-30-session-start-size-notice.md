@@ -40,8 +40,9 @@ At every session start that `on_session_start` handles:
   (`on_session_start`, a `size_notice` helper, its deadline constant and
   journal outcomes); one commit
 - [x] Phase 2 — tests for each case: `tests/hook.rs`; one commit
-- [ ] Phase 3 — docs and changelog: `CHANGELOG.md`, `docs/SPEC.md` (the
-  session-start list, if it names the notices); one commit
+- [x] Phase 3 — docs and changelog: `CHANGELOG.md`,
+  `docs/session-notice.md` (a section per notice; there is no
+  `docs/SPEC.md`); one commit
 
 ## Verification
 Checked after Phase 2, in the worktree:

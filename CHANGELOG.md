@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **The session notice shows the size summary** (decisions code-size-signals
+  t10, ADR-0089). In a repository whose `greenspotter.toml` has a `[size]`
+  section, the session start adds up to four lines from
+  `greenspotter size summary`, each cut at 200 characters; without that
+  section no process starts. A missing, failing or slow greenspotter (one
+  second) prints nothing and is journalled once per session as
+  `greenspotter-unavailable` or `greenspotter-slow`. Needs greenspotter
+  0.22.0 or later for the summary itself. See `docs/session-notice.md`.
+
 ## v6.18.5
 
 greenbelay 6.18.5: a stale implementation review names the resumed round it dropped (f179), and push-browser-check and plan-apply read revived-only resumes (#356 follow-ups).
