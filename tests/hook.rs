@@ -5603,6 +5603,7 @@ fn agent_preferred_model_reads_the_project_claude_code_gave() {
 }
 
 /// A `greenspotter` on a scratch PATH that prints `body` for `size summary`.
+#[cfg(unix)]
 fn fake_size_greenspotter(name: &str, body: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let bin = home().join(name);
@@ -5618,6 +5619,7 @@ fn fake_size_greenspotter(name: &str, body: &str) -> PathBuf {
 }
 
 #[test]
+#[cfg(unix)]
 fn startup_and_clear_show_at_most_four_lines_of_the_size_summary() {
     let (repo, _) = inbox_repo("size-summary-shown");
     let body = "size (greenspotter.toml, ADR-0089):\n  files    35 over 1000\n  growing  src/a.rs 1500 lines\n  groups   4 of 300+ lines\n  extra    never shown\n";
@@ -5638,6 +5640,7 @@ fn startup_and_clear_show_at_most_four_lines_of_the_size_summary() {
 }
 
 #[test]
+#[cfg(unix)]
 fn a_repository_without_a_size_config_shows_nothing() {
     let (repo, _) = inbox_repo("size-summary-none");
     let bin = fake_size_greenspotter("size-summary-empty-bin", "");
@@ -5649,6 +5652,7 @@ fn a_repository_without_a_size_config_shows_nothing() {
 }
 
 #[test]
+#[cfg(unix)]
 fn a_resume_does_not_show_the_size_summary() {
     let (repo, _) = inbox_repo("size-summary-resume");
     let bin = fake_size_greenspotter(
