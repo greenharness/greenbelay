@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit 8abc72a662cb222bbb931cbd562760ef46a2bdc2
+tree aca699d48963f515bb5ad1eab77660277a614ef5
+canon 675957fecce9ab088288962b5561931ead085105
+patch 417eb9d41c89ba3122946873ecba0c08cb153fec
+plan docs/plans/2026-11-30-session-start-size-notice.md 2f206b24c0407db3bbf005730fd37ca5862f4c698fb638b78b2a25b5d30bb5bb
+review reviewed 6158ba25014736224ca5318cd00ea29395e5f302ca9a0bd6c52ae6a86b7a9b4a
+code-review backend reviewed 6158ba25014736224ca5318cd00ea29395e5f302ca9a0bd6c52ae6a86b7a9b4a
+code-review lang:rust reviewed 6158ba25014736224ca5318cd00ea29395e5f302ca9a0bd6c52ae6a86b7a9b4a
+code-review unix reviewed 6158ba25014736224ca5318cd00ea29395e5f302ca9a0bd6c52ae6a86b7a9b4a
+preview not-required
+producer greenbelay 6.18.5
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABA5u0QXdJe4LBU9msA8QhJLGHSHCYP30O4y9BiuS65Lz
+iZInAcvvHsHQWJtfDqbaxB3Hn+FuYfbxL3sFuq2RYFCg==
+-----END SSH SIGNATURE-----
