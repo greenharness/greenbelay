@@ -971,14 +971,11 @@ fn doctor_prints_the_same_rules_sha_the_load_beacon_carries() {
 #[test]
 fn the_corpus_check_is_identical_with_and_without_consent() {
     let rig = Rig::new("corpus");
-    let run = |consenting: bool| {
+    let run = |extra: &[(&str, &str)]| {
         let mut command = rig.command("");
-        command.args(["corpus", "check"]);
-        if consenting {
-            command
-                .env("GREENBELAY_BEACONS", "on")
-                .env("GREENBELAY_BEACONS_ENDPOINT", ENDPOINT);
-        }
+        command
+            .args(["corpus", "check"])
+            .envs(extra.iter().copied());
         let out = command.output().expect("the binary runs");
         (
             out.status.code(),
@@ -986,8 +983,11 @@ fn the_corpus_check_is_identical_with_and_without_consent() {
             String::from_utf8_lossy(&out.stderr).into_owned(),
         )
     };
-    let off = run(false);
-    let on = run(true);
+    let off = run(&[]);
+    let on = run(&[
+        ("GREENBELAY_BEACONS", "on"),
+        ("GREENBELAY_BEACONS_ENDPOINT", ENDPOINT),
+    ]);
     assert_eq!(off, on);
     no_beacon_files(&rig);
 }
@@ -1007,10 +1007,7 @@ fn a_killed_lock_holder_does_not_wedge_the_spool() {
         .arg(&lock)
         .stdout(Stdio::piped())
         .spawn();
-    let Ok(mut holder) = holder else {
-        eprintln!("python3 is not available: the death test is skipped");
-        return;
-    };
+    let mut holder = holder.expect("python3 holds the lock for the death test");
     let mut line = String::new();
     std::io::BufRead::read_line(
         &mut std::io::BufReader::new(holder.stdout.take().unwrap()),

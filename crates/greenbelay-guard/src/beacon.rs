@@ -262,6 +262,11 @@ fn ends_on_a_line_break(path: &Path) -> bool {
 pub fn append_line(dir: &Path, line: &str, limits: Limits) -> Result<(), Dropped> {
     fs::create_dir_all(dir).map_err(|e| Dropped::io(&e))?;
     journal::private(dir, 0o700);
+    // The lock file is chmod-ed and opened by `lock::open`, which follows a
+    // symlink: refuse one here, as for the spool.
+    if fs::symlink_metadata(dir.join(LOCK_FILE)).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(Dropped::Io("the lock path is a symlink".to_string()));
+    }
     let held = crate::lock::lock_within(&dir.join(LOCK_FILE), std::time::Duration::ZERO)
         .map_err(|e| Dropped::io(&e))?;
     let Some(held) = held else {
@@ -576,6 +581,12 @@ pub fn spool_state(dir: &Path) -> SpoolState {
     if dir.exists() && !dir.is_dir() {
         return unwritable("the data directory path is not a directory".to_string());
     }
+    if path
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.file_type().is_symlink())
+    {
+        return unwritable("the spool path is a symlink".to_string());
+    }
     if path.symlink_metadata().is_ok() {
         if let Err(error) = fs::OpenOptions::new().append(true).open(&path) {
             return unwritable(error.to_string());
@@ -751,6 +762,19 @@ mod tests {
             Err(Dropped::Io(_))
         ));
         assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "");
+        assert!(matches!(spool_state(&dir), SpoolState::Unwritable { .. }));
+        fs::remove_file(dir.join(SPOOL_FILE)).unwrap();
+        fs::remove_file(dir.join(LOCK_FILE)).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, dir.join(LOCK_FILE)).unwrap();
+        assert!(matches!(
+            append_line(&dir, "x\n", LIMITS),
+            Err(Dropped::Io(_))
+        ));
+        assert_eq!(
+            fs::metadata(&elsewhere).unwrap().len(),
+            0,
+            "a symlinked lock is not written through"
+        );
         let _ = fs::remove_dir_all(&dir); // scratch cleanup
     }
 }

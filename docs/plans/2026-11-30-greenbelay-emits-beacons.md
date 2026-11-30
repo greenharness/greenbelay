@@ -59,9 +59,10 @@ process, after the env checks. The endpoint value is never written.
 Consent takes an env-lookup closure, so unit tests never mutate the process
 environment.
 
-**Spool.** `beacons.jsonl` beside `journal.log`, created 0600 with
-`O_NOFOLLOW` by `beacon.rs` itself (`journal::open_private` is private and opens
-only an existing file), directory 0700 via the pub `journal::private`. `beacon.rs` has
+**Spool.** `beacons.jsonl` beside `journal.log`, created 0600 by `beacon.rs` itself, refusing a symlinked spool or lock
+before the open (`symlink_metadata`; the 0700 directory is the user's own, and
+`O_NOFOLLOW` needs a per-platform constant or `libc`), directory 0700 via the
+pub `journal::private`. `beacon.rs` has
 its own append (not the journal's, which folds into the roll-up): one line
 built in memory with its newline, one `write_all` on an `O_APPEND` fd, line
 capped at 4 KiB (a sender skips a malformed or unterminated line). `event_id`
