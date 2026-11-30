@@ -104,9 +104,11 @@ has a `[size]` section (ADR-0089), the notice adds what
 which stays behind `greenspotter size`. Without that section no process
 starts and nothing is printed.
 
-The summary gets one second. At most four of its lines are kept, each cut at
-200 characters with a trailing `…`, whatever greenspotter prints, so a newer
-or broken greenspotter cannot crowd out the other notices. A missing
-greenspotter, a non-zero exit, a timeout or empty output prints nothing; the
-journal records `greenspotter-unavailable` or `greenspotter-slow` once per
-session.
+The summary gets about a second (a 1 s deadline, plus up to half a second to
+read a pipe a stray grandchild holds open). Control characters are dropped,
+then at most four of its lines are kept, each cut at 200 characters with a
+trailing `…`, whatever greenspotter prints, so a newer or broken greenspotter
+cannot crowd out the other notices. The header may carry a trailing `#`
+comment. A missing greenspotter, a non-zero exit, a timeout or empty output
+prints nothing; the journal records `greenspotter-unavailable` or
+`greenspotter-slow` once per session.

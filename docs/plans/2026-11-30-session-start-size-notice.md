@@ -52,6 +52,10 @@ Checked after Phase 2, in the worktree:
 - A real session start in a repository with a `[size]` section prints at
   most four size lines, and in one without prints none (`greenbelay hook`
   fed a SessionStart payload, run from each directory).
+  Observed 2026-11-30 with greenspotter 0.22.0: a scratch repository with
+  `[size]` `ceiling = 10` and one 40-line file printed 2 size lines
+  (`size (greenspotter.toml, ADR-0089):`, `files 1 over 10 …`); a scratch
+  repository with no `greenspotter.toml` printed 0.
 
 ## Decision log
 - 2026-11-30: plan written after the path was chosen (cap enforced in

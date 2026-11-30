@@ -6,8 +6,8 @@
   t10, ADR-0089). In a repository whose `greenspotter.toml` has a `[size]`
   section, the session start adds up to four lines from
   `greenspotter size summary`, each cut at 200 characters; without that
-  section no process starts. A missing, failing or slow greenspotter (one
-  second) prints nothing and is journalled once per session as
+  section no process starts. A missing, failing, empty or slow greenspotter
+  (about a second) prints nothing and is journalled once per session as
   `greenspotter-unavailable` or `greenspotter-slow`. Needs greenspotter
   0.22.0 or later for the summary itself. See `docs/session-notice.md`.
 
