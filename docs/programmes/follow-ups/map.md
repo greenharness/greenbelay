@@ -13,6 +13,10 @@ Reached when no ticket here is open.
 
 ## Decisions so far
 
+- [t07](t07-unqueued-on-greengate-only-hosts.md): a greengate-only host
+  already confirmed; the unqueued advice names the gate found, says `--now`
+  only from greengate 5.0, and marks an echoed command cut at eight words
+  (#352).
 - [t05](t05-clear-at-boundary-cap-test-flake.md): the cap test's clock was
   the Stop's 2-second deadline; the Stop tests pin
   `GREENBELAY_STOP_DEADLINE_MS` long, and the shipped deadline stays 2 s.
