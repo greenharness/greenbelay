@@ -125,6 +125,7 @@ fn the_rules_that_refuse_by_default() {
             "plan-phases-open",
             "plan-review-panel",
             "suppressions-override",
+            "survey-trimmed",
             "workspace-root-write"
         ]
     );

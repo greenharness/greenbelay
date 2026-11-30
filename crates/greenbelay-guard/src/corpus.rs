@@ -332,6 +332,10 @@ const EMBEDDED: &[(&str, &str)] = &[
         include_str!("../tests/corpus/test-output-trimmed.cases"),
     ),
     (
+        "survey-trimmed",
+        include_str!("../tests/corpus/survey-trimmed.cases"),
+    ),
+    (
         "heavy-build-unqueued",
         include_str!("../tests/corpus/heavy-build-unqueued.cases"),
     ),

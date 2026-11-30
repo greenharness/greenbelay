@@ -497,6 +497,7 @@ mod tests {
             rule(&rules::test_output_trimmed::RULE).replay(),
             Replay::Exact
         );
+        assert_eq!(rule(&rules::survey_trimmed::RULE).replay(), Replay::Exact);
     }
 
     #[test]

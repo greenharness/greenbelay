@@ -59,6 +59,7 @@ pub const RULES: &[Rule] = &[
     crate::rules::work_overlap::RULE,
     crate::rules::greenspotter_written::RULE,
     crate::rules::test_output_trimmed::RULE,
+    crate::rules::survey_trimmed::RULE,
     crate::rules::workspace_root_write::RULE,
     crate::rules::heavy_build_unqueued::RULE,
     crate::rules::land_detached::RULE,
@@ -213,7 +214,7 @@ mod tests {
     #[test]
     fn the_table_holds_every_rule_in_its_place() {
         let ids: Vec<&str> = RULES.iter().map(|r| r.id).collect();
-        assert_eq!(ids.len(), 59, "{ids:?}");
+        assert_eq!(ids.len(), 60, "{ids:?}");
         let at = |id: &str| {
             ids.iter()
                 .position(|x| *x == id)

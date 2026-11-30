@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- **The board reports a plan's ticket** (decisions ADR-0091, plan "A plan
+  names its ticket"). A plan on an unmerged branch whose front matter has
+  `ticket: <map-repo>:<slug>/<id>` (status `active` or `done`) shows
+  `ticket <key>` under its entry, and `--json` gains `tickets: [{key,
+  plan_id}]` (a pointer reports its `canonical-plan-id`) and `tip_age_secs`.
+  New `board --ticket <key>` (repeatable) prints only the entries holding
+  one of the keys; it exits 1, with nothing on stdout, when a requested
+  repository or a plan cannot be read. Each repository's text section opens
+  with a count line (`4 in flight (3 with a plan), 9 landed in 2d`). See
+  `docs/board.md`.
+
+- **New rule `survey-trimmed`, at `deny`.** `greenbelay board`,
+  `relais programme frontier`/`list`/`next` and `greengate slots` piped into
+  `head` or `tail` are refused: the cut hides rows another session is
+  working, silently. Run them bare, or filter with `grep` or `jq`; `pipefail`
+  exempts nothing. Demote with
+  `git config --global greenbelay.survey-trimmed.stance advise`.
+
+- **Owner tracking is unix only** (6.13.0): elsewhere no owner record is
+  made.
+
 ## v6.19.0
 
 greenbelay 6.19.0: an opt-in beacon spool (`harness.load` and `harness.fire`, blue-factory t09), and the session notice shows the size summary.
