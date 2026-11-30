@@ -684,11 +684,56 @@ fn on_session_start(session: &Session) -> Decision {
     if let Some(line) = inbox_notice(session) {
         lines.push(line);
     }
+    if let Some(text) = size_notice(session) {
+        lines.push(text);
+    }
     if lines.is_empty() {
         Decision::Silent
     } else {
         Decision::Context(lines.join("\n\n"))
     }
+}
+
+/// The most lines of `greenspotter size summary` the session start shows: the
+/// format's own cap (`greenspotter.size-summary/1`), kept here so a longer
+/// answer never grows the always-on notice (`guidance.always-on-is-an-index`).
+const SIZE_SUMMARY_LINES: usize = 4;
+/// How long `greenspotter size summary` gets.
+const SIZE_SUMMARY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// ADR-0089's size signals, as `greenspotter size summary` prints them, at a
+/// `startup` or `clear` only. A repository with no `[size]` config prints
+/// nothing, and so does a missing or failing greenspotter: no rule is
+/// involved, the notice only relays the count.
+fn size_notice(session: &Session) -> Option<String> {
+    if !matches!(session.source.as_str(), "startup" | "clear") {
+        return None;
+    }
+    let program = greenspotter_program();
+    let Ran::Exited {
+        code: Some(0),
+        stdout,
+    } = run_with_deadline(
+        &program,
+        &["size", "summary", "--no-color"],
+        &session.cwd,
+        SIZE_SUMMARY_DEADLINE,
+    )
+    else {
+        return None;
+    };
+    size_summary_text(&stdout)
+}
+
+/// The first `SIZE_SUMMARY_LINES` non-empty lines of a summary, or `None`.
+fn size_summary_text(stdout: &str) -> Option<String> {
+    let kept: Vec<&str> = stdout
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+        .take(SIZE_SUMMARY_LINES)
+        .collect();
+    (!kept.is_empty()).then(|| kept.join("\n"))
 }
 
 /// The unfiled inbox lines, at a `startup` or `clear` only, governed by the

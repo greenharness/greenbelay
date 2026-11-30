@@ -5601,3 +5601,63 @@ fn agent_preferred_model_reads_the_project_claude_code_gave() {
     preferred_expect_denied(&reply, "apm-project");
     let _ = std::fs::remove_dir_all(&base); // temp-dir cleanup: a leftover dir only costs disk
 }
+
+/// A `greenspotter` on a scratch PATH that prints `body` for `size summary`.
+fn fake_size_greenspotter(name: &str, body: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = home().join(name);
+    std::fs::create_dir_all(&bin).expect("bin dir");
+    let program = bin.join("greenspotter");
+    std::fs::write(
+        &program,
+        format!("#!/bin/sh\n[ \"$1 $2\" = \"size summary\" ] || exit 3\ncat <<'EOF_BODY'\n{body}EOF_BODY\n"),
+    )
+    .expect("fake greenspotter");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    bin
+}
+
+#[test]
+fn startup_and_clear_show_at_most_four_lines_of_the_size_summary() {
+    let (repo, _) = inbox_repo("size-summary-shown");
+    let body = "size (greenspotter.toml, ADR-0089):\n  files    35 over 1000\n  growing  src/a.rs 1500 lines\n  groups   4 of 300+ lines\n  extra    never shown\n";
+    let bin = fake_size_greenspotter("size-summary-bin", body);
+    for source in ["startup", "clear"] {
+        let reply = send_with_path(&session_start_of(source, "size-sess-a", &repo), Some(&bin));
+        let text = reply.reason();
+        assert!(
+            text.contains("size (greenspotter.toml, ADR-0089):"),
+            "{source}: {text}"
+        );
+        assert!(
+            text.contains("groups   4 of 300+ lines"),
+            "{source}: {text}"
+        );
+        assert!(!text.contains("never shown"), "{source}: {text}");
+    }
+}
+
+#[test]
+fn a_repository_without_a_size_config_shows_nothing() {
+    let (repo, _) = inbox_repo("size-summary-none");
+    let bin = fake_size_greenspotter("size-summary-empty-bin", "");
+    let reply = send_with_path(
+        &session_start_of("startup", "size-sess-b", &repo),
+        Some(&bin),
+    );
+    assert!(!reply.reason().contains("size ("), "{}", reply.reason());
+}
+
+#[test]
+fn a_resume_does_not_show_the_size_summary() {
+    let (repo, _) = inbox_repo("size-summary-resume");
+    let bin = fake_size_greenspotter(
+        "size-summary-resume-bin",
+        "size (greenspotter.toml, ADR-0089):\n  files 1 over 1000\n",
+    );
+    let reply = send_with_path(
+        &session_start_of("resume", "size-sess-c", &repo),
+        Some(&bin),
+    );
+    assert!(!reply.reason().contains("ADR-0089"), "{}", reply.reason());
+}
