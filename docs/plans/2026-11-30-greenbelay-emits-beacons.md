@@ -169,6 +169,13 @@ every off switch with examples. The CHANGELOG entry leads with the opt-in.
   sort -u` lists both kinds and `rules_sha` equals `doctor`'s; a second
   session without the variables leaves the file byte-identical.
 
+### Observed (before the push)
+- Phase 0: the hook saw `GREENBELAY_BEACONS` and `CLAUDE_CODE_ENABLE_TELEMETRY`, no `OTEL_*`; the gate moved to `GREENBELAY_BEACONS_ENDPOINT` (Decision log).
+- Phase 1: `cargo test --workspace --locked --features test-hooks` green (55 suites, `tests/beacons.rs` 18 tests, 30 repeat runs of the suite without a failure after the `LOCK_UN` fix).
+- Phase 1, piloted: the built binary, scratch `CLAUDE_CONFIG_DIR`, `GREENBELAY_BEACONS=on` and an endpoint: SessionStart → one `harness.load` (`version` 6.18.5, `rules_sha`, `rules` with stances); `git push … | tail` → deny, and one `harness.fire` (`rule` pipe-to-tail, `verdict` block, no command, `tool_use_id` null); the `work-owner` journal note → no beacon; the same push without the variables → the same deny, the spool still 2 lines.
+- Phase 2: `docs/refusals.md`, `docs/configuration.md#beacons`, README and CHANGELOG say the journal stays local and the beacon stream is opt-in.
+- Phase 3: after the merge, the release and the live session (next phase).
+
 ## Post-release measures
 - Hook p95, consent on vs off; to be judged by the owner: above +5 ms, default off.
 
