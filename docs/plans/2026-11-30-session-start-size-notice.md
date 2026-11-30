@@ -39,13 +39,14 @@ At every session start that `on_session_start` handles:
 - [x] Phase 1 — size notice in the session-start context: `src/hook.rs`
   (`on_session_start`, a `size_notice` helper, its deadline constant and
   journal outcomes); one commit
-- [ ] Phase 2 — tests for each case: `tests/hook.rs`; one commit
+- [x] Phase 2 — tests for each case: `tests/hook.rs`; one commit
 - [ ] Phase 3 — docs and changelog: `CHANGELOG.md`, `docs/SPEC.md` (the
   session-start list, if it names the notices); one commit
 
 ## Verification
 Checked after Phase 2, in the worktree:
-- `cargo test -p greenbelay --test hook size` passes (every case above).
+- `cargo test --locked --test hook size` and `… greenspotter` pass: the six
+  new tests (two of them have no `size` in their name).
 - `cargo test` passes for the workspace.
 - A real session start in a repository with a `[size]` section prints at
   most four size lines, and in one without prints none (`greenbelay hook`
@@ -59,3 +60,7 @@ Checked after Phase 2, in the worktree:
   2177611b); both relais verifications blocked on disk_low (8.3 GiB free,
   8.0 GiB floor). Salvaged by hand: fmt, clippy -D warnings and
   `cargo test --workspace --locked` (54 binaries, 0 failed) pass on it.
+- 2026-11-30: Phase 2 written by relais (run-66178b64f114c-11a5f, accepted).
+  Corrected by hand: the slow-stub test slept 3 s against a 2.5 s bound,
+  inside the 2.5 s budget a loaded host already broke once; now 10 s against
+  8 s. All six new tests pass; the slow one ends in about 1.3 s.

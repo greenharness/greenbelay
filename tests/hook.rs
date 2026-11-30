@@ -5601,3 +5601,130 @@ fn agent_preferred_model_reads_the_project_claude_code_gave() {
     preferred_expect_denied(&reply, "apm-project");
     let _ = std::fs::remove_dir_all(&base); // temp-dir cleanup: a leftover dir only costs disk
 }
+
+fn size_scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("greenbelay-size-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir); // fresh scratch: a missing dir is fine
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    dir
+}
+
+fn size_stub(dir: &std::path::Path, body: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join("greenspotter-stub");
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("stub");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    path
+}
+
+fn size_repo(name: &str, with_size_section: bool) -> PathBuf {
+    let repo = size_scratch(name);
+    let config = if with_size_section {
+        "[size]\n"
+    } else {
+        "[architecture]\n"
+    };
+    std::fs::write(repo.join("greenspotter.toml"), config).expect("config");
+    repo
+}
+
+/// A `SessionStart` for `repo` with `GREENBELAY_GREENSPOTTER` set to `program`.
+fn size_session(repo: &std::path::Path, program: &std::path::Path) -> Reply {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_greenbelay"))
+        .arg("hook")
+        .env("CLAUDE_CONFIG_DIR", home())
+        .env_remove("XDG_STATE_HOME")
+        .env_remove("GREENBELAY_OFF")
+        .env("GREENBELAY_GREENSPOTTER", program)
+        .env("GIT_CONFIG_GLOBAL", home().join("no-global-gitconfig"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the binary runs");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(session_start(repo).as_bytes())
+        .expect("write the payload");
+    let out = child.wait_with_output().expect("the hook exits");
+    Reply {
+        code: out.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+    }
+}
+
+#[test]
+fn size_summary_lines_join_the_session_context() {
+    let repo = size_repo("two-lines", true);
+    let stub = size_stub(&repo, "echo 'size line one'\necho 'size line two'");
+    let reply = size_session(&repo, &stub);
+    assert_eq!(reply.code, 0);
+    let text = reply.reason();
+    assert!(text.contains("size line one\nsize line two"), "{text}");
+}
+
+#[test]
+fn no_size_section_never_runs_greenspotter() {
+    let repo = size_repo("no-section", false);
+    let marker = repo.join("ran.marker");
+    let stub = size_stub(
+        &repo,
+        &format!("touch '{}'\necho 'size line one'", marker.display()),
+    );
+    let reply = size_session(&repo, &stub);
+    assert_eq!(reply.code, 0);
+    assert!(!marker.exists(), "the stub ran");
+    assert!(!reply.reason().contains("size line"), "{}", reply.stdout);
+}
+
+#[test]
+fn a_missing_greenspotter_says_nothing_and_exits_zero() {
+    let repo = size_repo("missing", true);
+    let reply = size_session(&repo, &repo.join("does-not-exist"));
+    assert_eq!(reply.code, 0);
+    assert!(!reply.reason().contains("size line"), "{}", reply.stdout);
+}
+
+#[test]
+fn a_failing_greenspotter_adds_no_size_line() {
+    let repo = size_repo("failing", true);
+    let stub = size_stub(&repo, "echo 'size line one'\nexit 3");
+    let reply = size_session(&repo, &stub);
+    assert_eq!(reply.code, 0);
+    assert!(!reply.reason().contains("size line"), "{}", reply.stdout);
+}
+
+#[test]
+fn a_slow_greenspotter_is_cut_off_at_the_deadline() {
+    let repo = size_repo("slow", true);
+    // 10 s against an 8 s bound: only the 1 s deadline passes, and a loaded
+    // host has seven seconds of margin before the test reads as flaky.
+    let stub = size_stub(&repo, "exec sleep 10");
+    let started = std::time::Instant::now();
+    let reply = size_session(&repo, &stub);
+    let elapsed = started.elapsed();
+    assert_eq!(reply.code, 0);
+    assert!(!reply.reason().contains("size line"), "{}", reply.stdout);
+    assert!(elapsed < std::time::Duration::from_secs(8), "{elapsed:?}");
+}
+
+#[test]
+fn the_size_summary_is_cut_to_four_lines_of_at_most_200_characters() {
+    let repo = size_repo("long", true);
+    let long = "x".repeat(250);
+    let stub = size_stub(
+        &repo,
+        &format!("echo 'size line one'\necho '{long}'\necho 'size line three'\necho 'size line four'\necho 'size line five'\necho 'size line six'"),
+    );
+    let reply = size_session(&repo, &stub);
+    assert_eq!(reply.code, 0);
+    let text = reply.reason();
+    assert!(text.contains("size line four"), "{text}");
+    assert!(!text.contains("size line five"), "{text}");
+    assert!(!text.contains("size line six"), "{text}");
+    let kept = format!("{}…", "x".repeat(200));
+    assert!(text.lines().any(|line| line == kept), "{text}");
+}
