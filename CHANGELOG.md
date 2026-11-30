@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v6.19.0
+
+greenbelay 6.19.0: an opt-in beacon spool (`harness.load` and `harness.fire`, blue-factory t09), and the session notice shows the size summary.
+
 - **The session notice shows the size summary** (decisions code-size-signals
   t10, ADR-0089). In a repository whose `greenspotter.toml` has a `[size]`
   section, the session start adds up to four lines from
