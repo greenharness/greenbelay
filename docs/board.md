@@ -96,7 +96,7 @@ so the journal holds one line per session and repository.
 ## `greenbelay board`
 
 ```text
-greenbelay board [--repo <name>...] [--since <dur>] [--fetch] [--json]
+greenbelay board [--repo <name>...] [--since <dur>] [--ticket <key>...] [--fetch] [--json]
 ```
 
 Read-only. It lists, per repository, the work in flight and what landed
@@ -137,6 +137,11 @@ unmerged branch, with or without a plan, costs no git call beyond the single
   tips and checked-out branches), so a sibling with no live branch costs
   exactly one git call; a live branch adds one merged-ness listing, then
   plans for it;
+- `ticket <key>`, under the plan lines, for each plan the branch adds whose
+  front matter has `ticket: <map-repo>:<slug>/<id>` and whose `status` is
+  `active` or `done` (worktree-task marks a plan `done` before the merge;
+  `abandoned` and `imported` never count). A pointer plan, which has no
+  heading, still counts here;
 - `programme <slug> ticket <id>` for a `prog/<slug>/<id>` branch;
 - the sessions whose latest activity line names that worktree, with the full
   session id and the age of the activity file's modification time;
@@ -175,12 +180,29 @@ failure is one stderr line starting `<repo>:`, in the order of the selected
 repositories. When stderr is a terminal a `fetching <n> repositories...` line
 comes first.
 
+**The count line**: in text, each repository's section opens with one line,
+for example `  greenbelay: 4 in flight (3 with a plan), 9 landed in 2d`, so a
+read cut short anyway still shows that rows are missing. It is not in the
+JSON.
+
+**`--ticket <key>`** (repeatable) asks who holds a programme ticket: only the
+entries with a `tickets` element whose `key` equals one of the given keys are
+kept, a merged branch is left out, a repository with no such entry is left
+out (so nothing matching prints `[]`, or no text), and the sibling scan and
+the landed list are skipped. relais `programme claim` asks it (decisions
+ADR-0091). An empty key is a usage error (exit 2).
+
 A repository with nothing in flight and nothing landed prints nothing unless
 it was named with `--repo`. `--json` prints an array of `{repo, path,
-worktrees: [{path, branch, merged, plans, programme_ticket, sessions: [{id,
-last_seen_secs}], owner, pushed}], landed: [{sha, subject, age_secs}]}`; `merged` is a boolean; `plans` is an array of titles (empty when none); `path` is null for a
+worktrees: [{path, branch, merged, plans, tickets: [{key, plan_id}],
+tip_age_secs, programme_ticket, sessions: [{id, last_seen_secs}], owner,
+pushed}], landed: [{sha, subject, age_secs}]}`; `merged` is a boolean; `plans` is an array of titles (empty when none); `tickets` is an array (empty when none), and `plan_id` names the undertaking, not the file: a pointer's `canonical-plan-id`, else the plan's `plan-id`, else null, so a canonical plan and its pointers in other repositories share one `plan_id`; `tip_age_secs` is the age of the branch's tip commit, null for a detached head; `path` is null for a
 branch with no worktree, `programme_ticket` is `<slug>/<id>` or null; `owner` is null or `{session,
 name, ref, pid, state, claimed_at, now_session?}` (`now_session` for a cleared
 owner), and `pushed` null or `{session, name, sha, at}`. Exit 0
-unless the command itself fails; an unreadable repository is reported on
-stderr and skipped.
+unless the command itself fails (2 on a usage error). Without `--ticket` an
+unreadable repository is reported on stderr and skipped. With `--ticket`, the
+command exits 1 and prints nothing on stdout when a requested repository is
+not a readable git repository, its default branch cannot be read, or a plan's
+`git diff` or `git show` fails or runs out of time: an empty answer always
+means the scan completed.

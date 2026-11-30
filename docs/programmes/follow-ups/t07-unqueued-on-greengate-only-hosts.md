@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "done"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -38,7 +38,7 @@ A test with only `greengate` on `PATH` shows the rule confirming (or the
 ticket records why it stays amont-only), and a nine-word command's advice
 does not drop arguments unmarked.
 
-## Outcome
+## Resolution
 
 2026-11-28: `confirm` already accepted a greengate-only host (`gate_binary()`
 prefers `greengate`; 4.x and 5.x pass the 1.62.0 floor), so the rule's
