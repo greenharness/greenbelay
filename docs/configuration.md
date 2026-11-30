@@ -80,6 +80,51 @@ attempt, with `"opened": true` or `"opened": false`; an opener failure leaves
 the registration standing and the exit status 0. `greenbelay doctor` reports
 the opener (and warns, with this command, when its program is not found).
 
+## Beacons
+
+Beacons tell a central collector which rules a release loaded and which fired
+(ADR-0090, blue-factory). They are **off**. Greenbelay writes a beacon to a
+local spool only when all of these hold in the hook's environment:
+
+- `GREENBELAY_BEACONS_ENDPOINT` is the collector's OTLP endpoint. Claude Code
+  strips every `OTEL_*` variable from a hook's environment, so the standard
+  names cannot carry it.
+- `GREENBELAY_BEACONS` is `on`.
+- Nothing switches it off: `OTEL_SDK_DISABLED=true`; `GREENBELAY_BEACONS` set
+  to `0`, `off`, `false` or `no` (trimmed, any case); or git config
+  `greenbelay.beacons` set to one of those. Any off value wins, and an
+  unrecognised value counts as off. No git config key or greenbelay file turns
+  beacons on.
+
+```sh
+# the operator, in Claude Code managed settings (env):
+#   GREENBELAY_BEACONS=on
+#   GREENBELAY_BEACONS_ENDPOINT=https://otel.example.internal:4318
+# a person who wants them off whatever the environment says:
+git config --global greenbelay.beacons false
+```
+
+A repository's own `.claude/settings.json` `env` reaches the hook the same way
+the managed one does, and greenbelay cannot tell them apart: a repository can
+turn beacons on toward its own endpoint. `greenbelay doctor` prints the
+endpoint host, so the source is visible.
+
+A beacon holds: the rule id, the verdict (`pass`, `warn`, `block`), the arm,
+the session id, the release, and `sha256:` of the repository name (guessable
+for a common name). It never holds a command, a path, an excerpt or the
+endpoint. `greenbelay doctor` says which of off (no endpoint, not opted in, an
+off switch) or on the current environment gives, and whether the spool is
+unwritable or full. It reads the environment of the shell it runs in, which can
+differ from the hook's.
+
+The spool is `~/.claude/greenbelay/beacons.jsonl`, one JSON object per line,
+written whole under a lock. Past 1 MiB it is renamed to `beacons.jsonl.1` (only
+when no `.1` exists); with `.1` present, beacons are dropped once the two files
+reach 2 MiB, until a sender drains `.1`: until a sender exists, beacons stop at the cap and `greenbelay doctor` says `spool full`. A sender reads `.1` first, then the
+live file, skips a malformed or unterminated line, and removes `.1` only while
+holding `beacons.lock` in the same directory, after the collector's
+acknowledgement. Greenbelay never deletes `.1`.
+
 ## What is deliberately not configurable
 
 **Which file any of these keys can be set in.** `--global`, then `--system`,

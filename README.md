@@ -67,8 +67,9 @@ the weekly firing counts the journal's rotation would delete. Demoting is one
 command with no questions. `greenbelay rules` lists every rule with the
 stance in force on your machine and its measured rate.
 
-It never emits `allow`, every failure path is silence, it does not phone home,
-and no repository can change a stance — stances live in your `--global` git
+It never emits `allow`, every failure path is silence, it does not phone home
+(an operator's opt-in [beacon stream](docs/configuration.md#beacons) is off
+by default), and no repository can change a stance — stances live in your `--global` git
 config only:
 
 ```sh

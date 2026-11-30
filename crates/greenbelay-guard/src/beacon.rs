@@ -1,0 +1,780 @@
+//! Beacons: a separate, redacted stream of what the guard did, spooled to a
+//! local file for a sender to read later (ADR-0090).
+//!
+//! The journal stays on the machine and holds command excerpts. A beacon holds
+//! none: a rule id, a verdict, the arm, the session id, the release and a
+//! hashed repository name. Nothing is written until the operator opts in, and
+//! nothing here may change a verdict or fail the hook: every failure is a
+//! dropped beacon, and this module writes to neither stdout nor stderr.
+//!
+//! ## Consent
+//!
+//! All of these hold, or no beacon is written and no spool I/O happens:
+//! `GREENBELAY_BEACONS_ENDPOINT` is non-empty (Claude Code strips every
+//! `OTEL_*` variable from a hook's environment, so the OTLP variables cannot
+//! carry it), `GREENBELAY_BEACONS` is `on`, and nothing tightens it:
+//! `OTEL_SDK_DISABLED=true`, an off value of `GREENBELAY_BEACONS`, or git
+//! config `greenbelay.beacons` set to an off value. Any off value wins; no
+//! file enables. The endpoint value is never written to the spool.
+//!
+//! ## The spool and the handoff to the sender
+//!
+//! `beacons.jsonl` sits beside `journal.log`: one JSON object per line, each
+//! written whole with one `write_all` on an `O_APPEND` descriptor. A reader
+//! skips a malformed or unterminated line.
+//!
+//! One advisory lock file, `beacons.lock`, serialises every writer: it is
+//! taken without waiting (contention drops that beacon) before sizes are
+//! checked, the file rotated, opened and appended, and the spool descriptor is
+//! closed before the lock is released. Past 1 MiB the active file is renamed
+//! to `beacons.jsonl.1`, but only when no `.1` exists. An append that would
+//! take both files past 2 MiB is dropped.
+//!
+//! The sender (t10) reads `.1` first, then the live file. It removes or
+//! drains `.1` only while holding the same lock, so no writer can append to
+//! an inode that was drained. It deletes `.1` after the collector's ack.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use crate::journal::{self, Bucket};
+use crate::{json, sha256};
+
+/// The collector's OTLP endpoint. Non-empty is the first condition of consent.
+pub const ENV_ENDPOINT: &str = crate::env_var!("BEACONS_ENDPOINT");
+/// `on` is the operator's opt-in; an off value switches beacons off.
+pub const ENV_OPT_IN: &str = crate::env_var!("BEACONS");
+/// The OpenTelemetry switch; `true` tightens consent.
+pub const ENV_OTEL_DISABLED: &str = "OTEL_SDK_DISABLED";
+/// The git config key whose off value tightens consent.
+pub const KEY_OFF: &str = crate::config_key!("beacons");
+
+/// The active spool, beside `journal.log`.
+pub const SPOOL_FILE: &str = "beacons.jsonl";
+/// The lock every writer and the sender's drain take.
+pub const LOCK_FILE: &str = "beacons.lock";
+/// The rotated generation, read first by the sender.
+pub const ROTATED_FILE: &str = "beacons.jsonl.1";
+
+const ROTATE_AT_BYTES: u64 = 1024 * 1024;
+const CAP_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_FIRE_LINE_BYTES: usize = 4 * 1024;
+const MAX_LOAD_LINE_BYTES: usize = 64 * 1024;
+
+/// A lookup of one environment variable. Consent takes it as a parameter so a
+/// unit test never mutates the process environment.
+pub type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+/// The process's own environment, for the hook.
+pub fn process_env(key: &str) -> Option<String> {
+    std::env::var(key).ok()
+}
+
+/// Whether beacons may be written, and if not, which condition says no.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Consent {
+    NoEndpoint,
+    NotOptedIn,
+    /// An off switch: the variable or the git key that says so.
+    OffBy(&'static str),
+    /// `GREENBELAY_BEACONS` holds a value that is neither on nor off.
+    Unrecognised(String),
+    /// Everything holds. `endpoint_host` is what `doctor` may print of the
+    /// endpoint: never the path, never credentials.
+    On {
+        endpoint_host: String,
+    },
+}
+
+fn is_off_word(value: &str) -> bool {
+    matches!(value, "0" | "off" | "false" | "no")
+}
+
+/// The pure decision. `git_says_off` runs only when every environment check
+/// has passed, so a process that is off by the environment never reads git.
+pub fn consent(env: Env, git_says_off: impl FnOnce() -> bool) -> Consent {
+    let endpoint = env(ENV_ENDPOINT).unwrap_or_default();
+    let endpoint = endpoint.trim();
+    if endpoint.is_empty() {
+        return Consent::NoEndpoint;
+    }
+    let lowered = |key: &str| env(key).map(|v| v.trim().to_ascii_lowercase());
+    if lowered(ENV_OTEL_DISABLED).as_deref() == Some("true") {
+        return Consent::OffBy(ENV_OTEL_DISABLED);
+    }
+    match lowered(ENV_OPT_IN).as_deref() {
+        None | Some("") => return Consent::NotOptedIn,
+        Some("on") => {}
+        Some(value) if is_off_word(value) => return Consent::OffBy(ENV_OPT_IN),
+        Some(_) => {
+            return Consent::Unrecognised(env(ENV_OPT_IN).unwrap_or_default().trim().to_string())
+        }
+    }
+    if git_says_off() {
+        return Consent::OffBy(KEY_OFF);
+    }
+    Consent::On {
+        endpoint_host: host_of(endpoint),
+    }
+}
+
+/// The host (and port) of an endpoint URL, without scheme, credentials or path.
+fn host_of(endpoint: &str) -> String {
+    let rest = endpoint
+        .split_once("://")
+        .map_or(endpoint, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    authority.rsplit('@').next().unwrap_or_default().to_string()
+}
+
+/// Whether git config tightens consent. `gitconfig` reads each scope once per
+/// process, so this costs no more than the first call.
+pub fn git_says_off() -> bool {
+    crate::gitconfig::values(KEY_OFF)
+        .iter()
+        .any(|value| is_off_word(&value.trim().to_ascii_lowercase()))
+}
+
+/// [`consent`] against the process's environment and the machine's git config.
+pub fn consent_now() -> Consent {
+    consent(&process_env, git_says_off)
+}
+
+/// What a fire beacon says the rule decided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Pass,
+    Warn,
+    Block,
+}
+
+impl Verdict {
+    /// The beacon verdict of a journal bucket.
+    pub fn of(bucket: Bucket) -> Verdict {
+        match bucket {
+            Bucket::Denied => Verdict::Block,
+            Bucket::Advised => Verdict::Warn,
+            Bucket::Watched | Bucket::Unconfirmed => Verdict::Pass,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Verdict::Pass => "pass",
+            Verdict::Warn => "warn",
+            Verdict::Block => "block",
+        }
+    }
+}
+
+/// Why a beacon was not written. Never shown to the hook: it only keeps the
+/// writing steps honest about what failed.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Dropped {
+    /// Another writer held the lock.
+    Contended,
+    /// `.1` is present and the two files are at the cap.
+    Full,
+    /// The line is over its size cap.
+    TooLong,
+    /// Not on this platform.
+    Unsupported,
+    Io(String),
+}
+
+impl Dropped {
+    fn io(error: &std::io::Error) -> Dropped {
+        Dropped::Io(error.to_string())
+    }
+}
+
+/// The two thresholds, parameters so a unit test needs no megabytes.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    pub rotate_at_bytes: u64,
+    pub cap_bytes: u64,
+}
+
+pub const LIMITS: Limits = Limits {
+    rotate_at_bytes: ROTATE_AT_BYTES,
+    cap_bytes: CAP_BYTES,
+};
+
+fn file_len(path: &Path) -> u64 {
+    fs::symlink_metadata(path).map_or(0, |meta| meta.len())
+}
+
+/// Whether `extra` more bytes would take the spool and its rotated generation
+/// past the cap. The writer and `doctor` ask this one question.
+fn over_cap(spool: u64, rotated: u64, extra: u64, limits: Limits) -> bool {
+    spool.saturating_add(rotated).saturating_add(extra) > limits.cap_bytes
+}
+
+/// Open the spool to append, creating it 0600. A symlink where the spool
+/// should be is refused: the directory is the user's own 0700, so the only
+/// one who could plant it is the user, and `O_NOFOLLOW` is a different value
+/// on each platform (a constant per `target_os`, or a dependency, for no more).
+#[cfg(unix)]
+fn open_spool_for_append(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    if fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(std::io::Error::other("the spool path is a symlink"));
+    }
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)
+}
+
+/// The spool lock, released by name when it goes out of scope: closing the
+/// file would too, but a lock lives as long as any duplicate of the descriptor,
+/// and a thread that forks meanwhile holds one until its exec.
+#[cfg(unix)]
+struct SpoolLock(fs::File);
+
+#[cfg(unix)]
+impl Drop for SpoolLock {
+    fn drop(&mut self) {
+        let _ = crate::lock::unlock(&self.0); // a failed unlock is still released by the close that follows
+    }
+}
+
+/// Whether the spool is empty or its last line is complete. A short write
+/// leaves an unterminated line, and the next beacon must not join it.
+#[cfg(unix)]
+fn ends_on_a_line_break(path: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = fs::File::open(path) else {
+        return true;
+    };
+    if file.metadata().map_or(0, |meta| meta.len()) == 0 || file.seek(SeekFrom::End(-1)).is_err() {
+        return true;
+    }
+    let mut last = [0u8; 1];
+    file.read_exact(&mut last).is_ok_and(|()| last[0] == b'\n')
+}
+
+/// Append one line to the spool under the lock, rotating first when due.
+#[cfg(unix)]
+pub fn append_line(dir: &Path, line: &str, limits: Limits) -> Result<(), Dropped> {
+    fs::create_dir_all(dir).map_err(|e| Dropped::io(&e))?;
+    journal::private(dir, 0o700);
+    // The lock file is chmod-ed and opened by `lock::open`, which follows a
+    // symlink: refuse one here, as for the spool.
+    if fs::symlink_metadata(dir.join(LOCK_FILE)).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(Dropped::Io("the lock path is a symlink".to_string()));
+    }
+    let held = crate::lock::lock_within(&dir.join(LOCK_FILE), std::time::Duration::ZERO)
+        .map_err(|e| Dropped::io(&e))?;
+    let Some(held) = held else {
+        return Err(Dropped::Contended);
+    };
+    let _lock = SpoolLock(held);
+    let spool = dir.join(SPOOL_FILE);
+    let rotated = dir.join(ROTATED_FILE);
+    if file_len(&spool) > limits.rotate_at_bytes && rotated.symlink_metadata().is_err() {
+        fs::rename(&spool, &rotated).map_err(|e| Dropped::io(&e))?;
+    }
+    let text = if ends_on_a_line_break(&spool) {
+        line.to_string()
+    } else {
+        format!("\n{line}")
+    };
+    // holds-until: a sender drains `.1` (blue-factory t10). Until one exists,
+    // the spool stops taking beacons at the cap, and `doctor` says so.
+    if over_cap(
+        file_len(&spool),
+        file_len(&rotated),
+        text.len() as u64,
+        limits,
+    ) {
+        return Err(Dropped::Full);
+    }
+    let mut file = open_spool_for_append(&spool).map_err(|e| Dropped::io(&e))?;
+    file.write_all(text.as_bytes()).map_err(|e| Dropped::io(&e))
+}
+
+#[cfg(not(unix))]
+pub fn append_line(_dir: &Path, _line: &str, _limits: Limits) -> Result<(), Dropped> {
+    Err(Dropped::Unsupported)
+}
+
+static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A UUID v4: 16 bytes from `/dev/urandom`, else a digest of the pid, the
+/// nanosecond clock and a counter.
+pub fn event_id() -> String {
+    let mut bytes = [0u8; 16];
+    let from_system = {
+        use std::io::Read;
+        fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes))
+    };
+    if from_system.is_err() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let count = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let digest = sha256::sha256(format!("{}:{nanos}:{count}", std::process::id()).as_bytes());
+        bytes.copy_from_slice(&digest[..16]);
+    }
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex = sha256::hex(&bytes);
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
+/// `YYYY-MM-DDTHH:MM:SSZ` for epoch seconds.
+pub fn rfc3339(epoch_seconds: u64) -> String {
+    let days = i64::try_from(epoch_seconds / 86_400).unwrap_or(0);
+    let (year, month, day) = crate::civil::civil_from_days(days);
+    let rest = epoch_seconds % 86_400;
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    )
+}
+
+fn now_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// `sha256:<hex of the repository name>`.
+pub fn repo_hash(repo: &str) -> String {
+    format!("sha256:{}", sha256::hex(&sha256::sha256(repo.as_bytes())))
+}
+
+/// What every beacon carries.
+struct Common<'a> {
+    event: &'static str,
+    event_id: &'a str,
+    occurred_at: &'a str,
+    session: &'a str,
+    arm: &'a str,
+    repo: &'a str,
+    dedup_key: &'a str,
+}
+
+fn common_fields(common: &Common) -> Vec<String> {
+    vec![
+        json::string_field("event", common.event),
+        json::string_field("event_id", common.event_id),
+        json::string_field("occurred_at", common.occurred_at),
+        json::string_field("session_id", common.session),
+        "\"tool_use_id\":null".to_string(),
+        json::string_field("tool", crate::names::RECORD_TOOL),
+        json::string_field("arm", common.arm),
+        json::string_field("repo", &repo_hash(common.repo)),
+        json::string_field("dedup_key", common.dedup_key),
+    ]
+}
+
+/// One `harness.fire` line, newline included. Pure.
+pub fn fire_line(
+    entry: &journal::Entry,
+    verdict: Verdict,
+    arm: &str,
+    event_id: &str,
+    occurred_at: &str,
+) -> String {
+    let dedup_key = format!("{}:{}:{event_id}", entry.session, entry.rule);
+    let mut fields = common_fields(&Common {
+        event: "harness.fire",
+        event_id,
+        occurred_at,
+        session: entry.session,
+        arm,
+        repo: entry.repo,
+        dedup_key: &dedup_key,
+    });
+    fields.push(json::string_field("rule", entry.rule));
+    fields.push(json::string_field("verdict", verdict.as_str()));
+    format!("{}\n", json::object(&fields))
+}
+
+/// Spool one `harness.fire` for a journal record, when the record is a firing
+/// (`Bucket::of` is `Some`) and the operator consented. Notes emit nothing.
+pub fn fire(dir: &Path, env: Env, entry: &journal::Entry) {
+    let Some(bucket) = Bucket::of(entry.stance, entry.outcome) else {
+        return;
+    };
+    if entry.session.is_empty() || entry.rule.is_empty() {
+        return;
+    }
+    if !matches!(consent(env, git_says_off), Consent::On { .. }) {
+        return;
+    }
+    let line = fire_line(
+        entry,
+        Verdict::of(bucket),
+        journal::Arm::of_part(entry.rule).name(),
+        &event_id(),
+        &rfc3339(now_seconds()),
+    );
+    if line.len() > MAX_FIRE_LINE_BYTES {
+        return;
+    }
+    let _ = append_line(dir, &line, LIMITS); // a dropped beacon never fails the hook
+}
+
+/// The release's identity and this machine's stances.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Inventory {
+    pub rules_sha: String,
+    /// Rule id to this machine's resolved stance.
+    pub rules: BTreeMap<String, String>,
+}
+
+/// Every part that can produce a classified firing, once, with its shipped
+/// default stance: the table's rules, `work-owner` (dispatched on its own) and
+/// the assertions.
+fn shipped(table: &[crate::rules::Rule]) -> BTreeMap<&'static str, &'static str> {
+    let mut parts = BTreeMap::new();
+    for rule in table.iter().chain([&crate::rules::work_owner::RULE]) {
+        parts.insert(rule.id, rule.default_stance.as_str());
+    }
+    for assertion in crate::assertions::ASSERTIONS {
+        parts.insert(assertion.id, assertion.default_stance.as_str());
+    }
+    parts
+}
+
+/// `sha256:` of the shipped inventory sorted by id, each `id=default-stance\n`.
+/// The release's identity: local stances do not move it.
+pub fn rules_sha(table: &[crate::rules::Rule]) -> String {
+    let text: String = shipped(table)
+        .iter()
+        .map(|(id, stance)| format!("{id}={stance}\n"))
+        .collect();
+    format!("sha256:{}", sha256::hex(&sha256::sha256(text.as_bytes())))
+}
+
+impl Inventory {
+    /// Resolve every part's stance on this machine. Reads git config, so the
+    /// caller runs it only after consent.
+    pub fn collect(table: &[crate::rules::Rule]) -> Inventory {
+        let mut rules = BTreeMap::new();
+        for rule in table.iter().chain([&crate::rules::work_owner::RULE]) {
+            rules.insert(
+                rule.id.to_string(),
+                crate::stance::resolve(rule).as_str().to_string(),
+            );
+        }
+        for assertion in crate::assertions::ASSERTIONS {
+            rules.insert(
+                assertion.id.to_string(),
+                crate::stance::resolve_assertion(assertion)
+                    .as_str()
+                    .to_string(),
+            );
+        }
+        Inventory {
+            rules_sha: rules_sha(table),
+            rules,
+        }
+    }
+}
+
+/// What a `harness.load` is about.
+pub struct LoadFacts<'a> {
+    pub session: &'a str,
+    pub repo: &'a str,
+    pub version: &'a str,
+}
+
+/// One `harness.load` line, newline included. Pure.
+pub fn load_line(
+    facts: &LoadFacts,
+    inventory: &Inventory,
+    event_id: &str,
+    occurred_at: &str,
+) -> String {
+    let dedup_key = format!("{}:{}:load", facts.session, crate::names::RECORD_TOOL);
+    let mut fields = common_fields(&Common {
+        event: "harness.load",
+        event_id,
+        occurred_at,
+        session: facts.session,
+        arm: journal::Arm::Live.name(),
+        repo: facts.repo,
+        dedup_key: &dedup_key,
+    });
+    fields.push(json::string_array_field(
+        "parts",
+        &[crate::names::RECORD_TOOL.to_string()],
+    ));
+    fields.push(json::string_field("version", facts.version));
+    fields.push(json::string_field("rules_sha", &inventory.rules_sha));
+    let rules: Vec<String> = inventory
+        .rules
+        .iter()
+        .map(|(id, stance)| json::string_field(id, stance))
+        .collect();
+    fields.push(format!("\"rules\":{}", json::object(&rules)));
+    format!("{}\n", json::object(&fields))
+}
+
+/// Spool one `harness.load`. `inventory` runs only after consent holds, so a
+/// session without consent resolves no stance for it.
+pub fn load(dir: &Path, env: Env, facts: &LoadFacts, inventory: impl FnOnce() -> Inventory) {
+    if env(journal::ENV_PROBE).is_some() || facts.session.is_empty() {
+        return;
+    }
+    if !matches!(consent(env, git_says_off), Consent::On { .. }) {
+        return;
+    }
+    let line = load_line(facts, &inventory(), &event_id(), &rfc3339(now_seconds()));
+    if line.len() > MAX_LOAD_LINE_BYTES {
+        return;
+    }
+    let _ = append_line(dir, &line, LIMITS); // a dropped beacon never fails the hook
+}
+
+/// What `doctor` can say about the spool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpoolState {
+    Writable {
+        path: PathBuf,
+        lines: usize,
+        last_write: Option<u64>,
+    },
+    Unwritable {
+        path: PathBuf,
+        reason: String,
+    },
+    Full,
+}
+
+/// The state of the spool in `dir`. It creates nothing: a spool that does not
+/// exist yet is writable with no lines, and only a path that is in the way, or
+/// a spool that cannot be opened to append, is not.
+pub fn spool_state(dir: &Path) -> SpoolState {
+    let path = dir.join(SPOOL_FILE);
+    let rotated_present = dir.join(ROTATED_FILE).symlink_metadata().is_ok();
+    if rotated_present
+        && over_cap(
+            file_len(&path),
+            file_len(&dir.join(ROTATED_FILE)),
+            1,
+            LIMITS,
+        )
+    {
+        return SpoolState::Full;
+    }
+    let unwritable = |reason: String| SpoolState::Unwritable {
+        path: path.clone(),
+        reason,
+    };
+    if dir.exists() && !dir.is_dir() {
+        return unwritable("the data directory path is not a directory".to_string());
+    }
+    if path
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.file_type().is_symlink())
+    {
+        return unwritable("the spool path is a symlink".to_string());
+    }
+    if path.symlink_metadata().is_ok() {
+        if let Err(error) = fs::OpenOptions::new().append(true).open(&path) {
+            return unwritable(error.to_string());
+        }
+    }
+    let lines = fs::read(&path).map_or(0, |bytes| bytes.iter().filter(|b| **b == b'\n').count());
+    let last_write = fs::metadata(&path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|elapsed| elapsed.as_secs());
+    SpoolState::Writable {
+        path,
+        lines,
+        last_write,
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn env_of<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |key| {
+            pairs
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| (*v).to_string())
+        }
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("greenbelay-beacon-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir); // scratch cleanup; absent is the normal case
+        fs::create_dir_all(&dir).expect("scratch dir");
+        dir
+    }
+
+    #[test]
+    fn host_drops_scheme_credentials_and_path() {
+        assert_eq!(
+            host_of("https://u:p@collector.example:4318/v1/x"),
+            "collector.example:4318"
+        );
+        assert_eq!(host_of("collector.example"), "collector.example");
+    }
+
+    #[test]
+    fn a_thousand_event_ids_are_distinct_uuids() {
+        let ids: std::collections::BTreeSet<String> = (0..1000).map(|_| event_id()).collect();
+        assert_eq!(ids.len(), 1000);
+        for id in &ids {
+            assert_eq!(id.len(), 36, "{id}");
+            assert_eq!(id.as_bytes()[14], b'4', "{id}");
+            assert!(
+                matches!(id.as_bytes()[19], b'8' | b'9' | b'a' | b'b'),
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn rfc3339_formats_a_known_instant() {
+        assert_eq!(rfc3339(0), "1970-01-01T00:00:00Z");
+        assert_eq!(rfc3339(1_700_000_000), "2023-11-14T22:13:20Z");
+    }
+
+    #[test]
+    fn git_is_not_read_when_the_environment_already_says_no() {
+        let none = env_of(&[]);
+        let verdict = consent(&none, || panic!("git read without an endpoint"));
+        assert_eq!(verdict, Consent::NoEndpoint);
+        let env = env_of(&[(ENV_ENDPOINT, "http://x"), (ENV_OPT_IN, "off")]);
+        assert_eq!(
+            consent(&env, || panic!("git read after an off switch")),
+            Consent::OffBy(ENV_OPT_IN)
+        );
+    }
+
+    #[test]
+    fn rotation_moves_the_file_once_and_never_over_an_existing_generation() {
+        let dir = scratch("rotate");
+        let limits = Limits {
+            rotate_at_bytes: 50,
+            cap_bytes: 10_000,
+        };
+        let line = format!("{}\n", "x".repeat(30));
+        append_line(&dir, &line, limits).unwrap();
+        append_line(&dir, &line, limits).unwrap();
+        assert!(
+            !dir.join(ROTATED_FILE).exists(),
+            "60 bytes is not yet past 50 before the second append"
+        );
+        append_line(&dir, &line, limits).unwrap();
+        assert_eq!(file_len(&dir.join(ROTATED_FILE)), 62);
+        assert_eq!(file_len(&dir.join(SPOOL_FILE)), 31);
+        for _ in 0..4 {
+            append_line(&dir, &line, limits).unwrap();
+        }
+        assert_eq!(
+            file_len(&dir.join(ROTATED_FILE)),
+            62,
+            "an existing .1 is never replaced"
+        );
+        assert_eq!(file_len(&dir.join(SPOOL_FILE)), 31 * 5);
+        let _ = fs::remove_dir_all(&dir); // scratch cleanup
+    }
+
+    #[test]
+    fn the_cap_counts_both_files_and_the_new_line() {
+        let dir = scratch("cap");
+        let limits = Limits {
+            rotate_at_bytes: 10,
+            cap_bytes: 100,
+        };
+        fs::write(dir.join(ROTATED_FILE), vec![b'a'; 60]).unwrap();
+        fs::write(dir.join(SPOOL_FILE), format!("{}\n", "b".repeat(29))).unwrap();
+        assert_eq!(append_line(&dir, &"c".repeat(10), limits), Ok(()));
+        assert_eq!(append_line(&dir, "d", limits), Err(Dropped::Full));
+        let _ = fs::remove_dir_all(&dir); // scratch cleanup
+    }
+
+    #[test]
+    fn a_held_lock_drops_the_beacon_and_a_released_one_does_not() {
+        let dir = scratch("lock");
+        let lock = crate::lock::lock_within(&dir.join(LOCK_FILE), std::time::Duration::ZERO)
+            .unwrap()
+            .expect("the lock is free");
+        assert_eq!(append_line(&dir, "x\n", LIMITS), Err(Dropped::Contended));
+        assert!(!dir.join(SPOOL_FILE).exists());
+        drop(lock);
+        assert_eq!(append_line(&dir, "x\n", LIMITS), Ok(()));
+        let _ = fs::remove_dir_all(&dir); // scratch cleanup
+    }
+
+    #[test]
+    fn a_torn_last_line_is_closed_before_the_next_beacon() {
+        let dir = scratch("torn");
+        fs::write(dir.join(SPOOL_FILE), "{\"event\":\"cut").unwrap();
+        append_line(&dir, "{\"event\":\"whole\"}\n", LIMITS).unwrap();
+        let text = fs::read_to_string(dir.join(SPOOL_FILE)).unwrap();
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(lines, ["{\"event\":\"cut", "{\"event\":\"whole\"}"]);
+        let _ = fs::remove_dir_all(&dir); // scratch cleanup
+    }
+
+    #[test]
+    fn doctor_and_the_writer_agree_on_full() {
+        let limits = Limits {
+            rotate_at_bytes: 10,
+            cap_bytes: 100,
+        };
+        assert!(!over_cap(30, 60, 10, limits));
+        assert!(over_cap(30, 60, 11, limits));
+    }
+
+    #[test]
+    fn the_spool_and_lock_are_private_and_refuse_a_symlink() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("mode");
+        append_line(&dir, "x\n", LIMITS).unwrap();
+        for name in [SPOOL_FILE, LOCK_FILE] {
+            let mode = fs::metadata(dir.join(name)).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{name}");
+        }
+        let elsewhere = dir.join("elsewhere");
+        fs::write(&elsewhere, "").unwrap();
+        fs::remove_file(dir.join(SPOOL_FILE)).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, dir.join(SPOOL_FILE)).unwrap();
+        assert!(matches!(
+            append_line(&dir, "x\n", LIMITS),
+            Err(Dropped::Io(_))
+        ));
+        assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "");
+        assert!(matches!(spool_state(&dir), SpoolState::Unwritable { .. }));
+        fs::remove_file(dir.join(SPOOL_FILE)).unwrap();
+        fs::remove_file(dir.join(LOCK_FILE)).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, dir.join(LOCK_FILE)).unwrap();
+        assert!(matches!(
+            append_line(&dir, "x\n", LIMITS),
+            Err(Dropped::Io(_))
+        ));
+        assert_eq!(
+            fs::metadata(&elsewhere).unwrap().len(),
+            0,
+            "a symlinked lock is not written through"
+        );
+        let _ = fs::remove_dir_all(&dir); // scratch cleanup
+    }
+}

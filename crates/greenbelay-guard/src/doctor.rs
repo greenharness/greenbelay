@@ -92,8 +92,99 @@ pub fn run(table: &[rules::Rule], extra: Option<Finding>, found: &Scan) -> Vec<F
     out.push(journal_span());
     out.push(lsp_rules());
     out.extend(shadow_settings(table));
+    out.extend(beacons(table));
     out.extend(migration());
     out.extend(extra);
+    out
+}
+
+/// The beacon lines, for this shell's environment: a hook sees the settings
+/// `env`, which this process may not. Status never changes the exit code.
+fn beacons(table: &[rules::Rule]) -> Vec<Finding> {
+    let consent = crate::beacon::consent_now();
+    // Only with consent: probing the spool creates it.
+    let spool = matches!(consent, crate::beacon::Consent::On { .. })
+        .then(|| crate::journal::dir().map(|dir| crate::beacon::spool_state(&dir)))
+        .flatten();
+    beacon_findings(consent, spool, &crate::beacon::rules_sha(table))
+}
+
+/// The path with the home directory written as `~`.
+fn tilde(path: &std::path::Path) -> String {
+    let text = path.display().to_string();
+    match std::env::var("HOME") {
+        Ok(home) if !home.is_empty() => match text.strip_prefix(&home) {
+            Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("~{rest}"),
+            _ => text,
+        },
+        _ => text,
+    }
+}
+
+fn beacon_findings(
+    consent: crate::beacon::Consent,
+    spool: Option<crate::beacon::SpoolState>,
+    rules_sha: &str,
+) -> Vec<Finding> {
+    use crate::beacon::{Consent, SpoolState, ENV_ENDPOINT, ENV_OPT_IN};
+    let read_from = "read from this shell; a hook sees the settings `env`";
+    let off = |line: String, how: String| Finding {
+        detail: Some(format!("{how}\n{read_from}")),
+        ..Finding::good(line)
+    };
+    let mut out = Vec::new();
+    match consent {
+        Consent::NoEndpoint => out.push(off(
+            "beacons: off (no endpoint)".into(),
+            format!("to send, set {ENV_ENDPOINT}\nand {ENV_OPT_IN}=on"),
+        )),
+        Consent::NotOptedIn => out.push(off(
+            "beacons: off (not opted in)".into(),
+            format!("to send, set {ENV_OPT_IN}=on"),
+        )),
+        Consent::OffBy(switch) => out.push(off(
+            format!("beacons: off by {switch}"),
+            "an off switch beats every enable".into(),
+        )),
+        Consent::Unrecognised(value) => out.push(Finding::warn(
+            format!("beacons: off ({ENV_OPT_IN} is {value:?})"),
+            format!("an unrecognised value counts as off; use on\n{read_from}"),
+        )),
+        Consent::On { endpoint_host } => {
+            match spool {
+                Some(SpoolState::Writable {
+                    path,
+                    lines,
+                    last_write,
+                }) => {
+                    let last =
+                        last_write.map_or_else(|| "never".to_string(), crate::beacon::rfc3339);
+                    out.push(Finding::good(format!(
+                        "beacons: on (spool {}, {lines} lines, last write {last})",
+                        tilde(&path)
+                    )));
+                }
+                Some(SpoolState::Unwritable { path, reason }) => out.push(Finding::warn(
+                    format!("beacons: spool unwritable: {}: {reason}", tilde(&path)),
+                    "beacons are dropped; the guard is unaffected",
+                )),
+                Some(SpoolState::Full) => out.push(Finding::warn(
+                    "beacons: spool full: beacons dropped",
+                    "beacons.jsonl.1 is present and both files are at 2 MiB",
+                )),
+                None => out.push(Finding::warn(
+                    "beacons: spool unwritable: no data directory",
+                    "beacons are dropped; the guard is unaffected",
+                )),
+            }
+            out.push(Finding::good(format!(
+                "beacons: endpoint host {endpoint_host}"
+            )));
+        }
+    }
+    let mut sha = Finding::good("beacons: rules_sha");
+    sha.detail = Some(rules_sha.to_string());
+    out.push(sha);
     out
 }
 
