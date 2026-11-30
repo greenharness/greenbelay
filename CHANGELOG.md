@@ -11,6 +11,16 @@
   `greenspotter-unavailable` or `greenspotter-slow`. Needs greenspotter
   0.22.0 or later for the summary itself. See `docs/session-notice.md`.
 
+- **New: an opt-in beacon spool** (blue-factory t09, ADR-0090). Off unless
+  `GREENBELAY_BEACONS=on` and `GREENBELAY_BEACONS_ENDPOINT` are both set in the
+  hook's environment (Claude Code strips `OTEL_*`, so the endpoint has its own
+  name). Then greenbelay writes `harness.load` at SessionStart (release,
+  `rules_sha`, each rule's stance) and one `harness.fire` per firing to
+  `~/.claude/greenbelay/beacons.jsonl`, to the governance-contract schema. No
+  command, path or excerpt; the repository is hashed. Nothing is sent: the
+  sender is a later ticket. Verdicts do not change. `doctor` shows the state.
+  Unix only. See [Beacons](docs/configuration.md#beacons).
+
 ## v6.18.5
 
 greenbelay 6.18.5: a stale implementation review names the resumed round it dropped (f179), and push-browser-check and plan-apply read revived-only resumes (#356 follow-ups).

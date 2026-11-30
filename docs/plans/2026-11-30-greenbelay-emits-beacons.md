@@ -114,7 +114,7 @@ every off switch with examples. The CHANGELOG entry leads with the opt-in.
   `crates/greenbelay-guard/src/lib.rs`, `crates/greenbelay-guard/src/journal.rs`,
   `crates/greenbelay-guard/src/names.rs`, `crates/greenbelay-guard/src/doctor.rs`,
   `src/hook.rs`, `src/rule_table.rs`, `tests/beacons.rs`
-- [ ] Phase 2 — docs and notes: `docs/refusals.md`, `docs/configuration.md`,
+- [x] Phase 2 — docs and notes: `docs/refusals.md`, `docs/configuration.md`,
   `CHANGELOG.md`
 - [ ] Phase 3 — release (tag-release), install, live proof: `Cargo.toml`,
   `Cargo.lock`, `CHANGELOG.md`

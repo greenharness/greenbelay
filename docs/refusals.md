@@ -37,10 +37,12 @@ And a finding from a partly-read command never refuses: it advises, whatever
 stance the rule carries. Total opacity would have let the command run, so
 blocking on half a reading is the worst outcome available.
 
-**It does not phone home.** No telemetry, no update checks, no fetches — with
-one exception, which is `git fetch` against your own remote for the
+**It does not phone home by itself.** No update checks, no fetches — with one
+exception, which is `git fetch` against your own remote for the
 [session notice](session-notice.md), and `greenbelay.fetch false` switches
-that off.
+that off. Nothing leaves the machine on greenbelay's own account. A separate,
+redacted [beacon stream](configuration.md#beacons) exists for an operator who
+runs a collector; it is off until that operator opts in (see below).
 
 **No repository can change a stance.** Stances are read from `--global` and
 `--system` git config only — never from a committed file, and never from the
@@ -49,8 +51,12 @@ agent could write. See [stances](stances.md#why-git-config-and-not-a-committed-f
 
 ## The journal
 
-Every firing is recorded at `~/.claude/greenbelay/journal.log`, redacted, and
-never transmitted anywhere.
+Every firing is recorded at `~/.claude/greenbelay/journal.log`, redacted. The
+journal stays on the machine: it is never transmitted, and it is never the
+source of a beacon. A beacon is a separate, smaller record (see
+[Beacons](configuration.md#beacons)): a rule id, a verdict, the arm, the
+session id, the release and a hashed repository name, and never a command, a
+path or an excerpt.
 
 It only **counts**. Nothing in it may participate in a decision — the rules
 read the command in front of them and nothing else. A guard whose verdict
