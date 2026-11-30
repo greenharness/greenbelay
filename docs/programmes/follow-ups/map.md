@@ -49,6 +49,9 @@ Released as greenbelay 6.13.0 and installed here.
 - Filed from relais f08, 2026-11-28: [t10](t10-drift-known-writers.md),
   name the known writers in `home-fingerprint-drift`.
 
+- Filed from the inbox, 2026-11-30: [t11](t11-work-overlap-sees-bash-writes.md),
+  `work-overlap` sees writes made through Bash.
+
 ## Not yet specified
 
 - Whether the resume check should also read `implement <plan> in <repo>`
