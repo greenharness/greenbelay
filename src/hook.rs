@@ -681,6 +681,9 @@ fn on_session_start(session: &Session) -> Decision {
     if let Some(line) = crate::plans::notice(&session.cwd) {
         lines.push(line);
     }
+    if let Some(line) = size_notice(session) {
+        lines.push(line);
+    }
     if let Some(line) = inbox_notice(session) {
         lines.push(line);
     }
@@ -688,6 +691,97 @@ fn on_session_start(session: &Session) -> Decision {
         Decision::Silent
     } else {
         Decision::Context(lines.join("\n\n"))
+    }
+}
+
+/// Most lines of `greenspotter size summary` that join the session context.
+const SIZE_SUMMARY_MAX_LINES: usize = 4;
+/// Longest a summary line may be, in characters, before it is cut.
+const SIZE_SUMMARY_MAX_CHARS: usize = 200;
+/// How long `greenspotter size summary` gets at a session start.
+const GREENSPOTTER_SUMMARY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The repository's size summary, from `greenspotter size summary`, when its
+/// `greenspotter.toml` has a `[size]` section. Anything but a clean exit with
+/// output prints nothing and is journalled once per session and outcome.
+fn size_notice(session: &Session) -> Option<String> {
+    let config = std::fs::read_to_string(session.cwd.join("greenspotter.toml")).ok()?;
+    if !config.lines().any(is_size_header) {
+        return None;
+    }
+    let directory = session.cwd.display().to_string();
+    let ran = run_with_deadline(
+        &greenspotter_program(),
+        &["size", "summary", "-C", &directory, "--no-color"],
+        &session.cwd,
+        GREENSPOTTER_SUMMARY_DEADLINE,
+    );
+    let (outcome, excerpt) = match ran {
+        Ran::Exited {
+            code: Some(0),
+            stdout,
+        } => match summary_lines(&stdout) {
+            Some(summary) => return Some(summary),
+            None => ("greenspotter-unavailable", "empty output".to_string()),
+        },
+        Ran::Exited {
+            code: Some(code), ..
+        } => ("greenspotter-unavailable", format!("exit {code}")),
+        Ran::Exited { code: None, .. } => {
+            ("greenspotter-unavailable", "killed by signal".to_string())
+        }
+        Ran::Failed(why) => ("greenspotter-unavailable", why),
+        Ran::TimedOut => ("greenspotter-slow", directory),
+    };
+    let key = format!("greenspotter-written {outcome} size-summary");
+    match crate::lsp::told(&session.session, &key) {
+        crate::lsp::Told::Before => return None,
+        crate::lsp::Told::First | crate::lsp::Told::Unrecorded(_) => {}
+    }
+    journal::record(&journal::Entry {
+        rule: rules::greenspotter_written::RULE.id,
+        stance: "-",
+        outcome,
+        session: &session.session,
+        repo: &repo_name(&session.cwd),
+        mode: "-",
+        excerpt: &excerpt,
+    });
+    None
+}
+
+/// Whether a `greenspotter.toml` line is the `[size]` table header, with
+/// optional trailing whitespace and `#` comment.
+fn is_size_header(line: &str) -> bool {
+    let Some(rest) = line.trim().strip_prefix("[size]") else {
+        return false;
+    };
+    let rest = rest.trim_start();
+    rest.is_empty() || rest.starts_with('#')
+}
+
+/// The lines of a size summary that join the session context: control
+/// characters dropped, blank lines skipped, at most `SIZE_SUMMARY_MAX_LINES`
+/// lines, each cut to `SIZE_SUMMARY_MAX_CHARS` characters with an ellipsis.
+fn summary_lines(stdout: &str) -> Option<String> {
+    let lines: Vec<String> = stdout
+        .lines()
+        .map(|line| line.chars().filter(|c| !c.is_control()).collect::<String>())
+        .filter(|line| !line.trim().is_empty())
+        .take(SIZE_SUMMARY_MAX_LINES)
+        .map(|line| {
+            if line.chars().count() > SIZE_SUMMARY_MAX_CHARS {
+                let kept: String = line.chars().take(SIZE_SUMMARY_MAX_CHARS).collect();
+                format!("{kept}…")
+            } else {
+                line
+            }
+        })
+        .collect();
+    if lines.is_empty() {
+        None
+    } else {
+        Some(lines.join("\n"))
     }
 }
 
@@ -4163,5 +4257,50 @@ mod secret_read_tests {
             None
         );
         assert!(!marked, "an observing rule must not use up the one telling");
+    }
+}
+
+#[cfg(test)]
+mod size_summary_tests {
+    use super::*;
+
+    #[test]
+    fn control_characters_are_dropped_and_blank_lines_skipped() {
+        assert_eq!(
+            summary_lines("a\u{1b}[0m b\n\n  \n\u{7}\nsecond\n").as_deref(),
+            Some("a[0m b\nsecond")
+        );
+    }
+
+    #[test]
+    fn at_most_four_lines_are_kept() {
+        assert_eq!(
+            summary_lines("1\n2\n3\n4\n5\n").as_deref(),
+            Some("1\n2\n3\n4")
+        );
+    }
+
+    #[test]
+    fn a_long_line_is_cut_with_an_ellipsis() {
+        let cut = summary_lines(&"y".repeat(201)).expect("a line");
+        assert_eq!(cut, format!("{}…", "y".repeat(200)));
+        let exact = "y".repeat(200);
+        assert_eq!(summary_lines(&exact).as_deref(), Some(exact.as_str()));
+    }
+
+    #[test]
+    fn nothing_left_is_none() {
+        assert_eq!(summary_lines(""), None);
+        assert_eq!(summary_lines("\n \n\u{1b}\n"), None);
+    }
+
+    #[test]
+    fn the_size_header_may_carry_a_comment() {
+        assert!(is_size_header("[size]"));
+        assert!(is_size_header("  [size]  "));
+        assert!(is_size_header("[size] # note"));
+        assert!(!is_size_header("[size.extra]"));
+        assert!(!is_size_header("[sizes]"));
+        assert!(!is_size_header("[size] x"));
     }
 }
