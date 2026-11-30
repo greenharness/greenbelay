@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/blue-factory/t09-greenbelay-emits
 repos: [greenbelay, governance-contract]
 adrs: [ADR-0090, ADR-0036, ADR-0011]
@@ -117,7 +117,7 @@ every off switch with examples. The CHANGELOG entry leads with the opt-in.
   `src/hook.rs`, `src/rule_table.rs`, `tests/beacons.rs`
 - [x] Phase 2 — docs and notes: `docs/refusals.md`, `docs/configuration.md`,
   `CHANGELOG.md`
-- [ ] Phase 3 — release (tag-release), install, live proof: `Cargo.toml`,
+- [x] Phase 3 — release (tag-release), install, live proof: `Cargo.toml`,
   `Cargo.lock`, `CHANGELOG.md`
 
 ### 🧑 Your steps
@@ -179,10 +179,11 @@ every off switch with examples. The CHANGELOG entry leads with the opt-in.
 - Phase 1, the inventory: input `RULES`, `work-owner` and every assertion → expected each in `Inventory::collect` → actual (`every_part_that_can_fire_is_in_the_beacon_inventory`).
 - Phase 1, piloted: the built binary, scratch `CLAUDE_CONFIG_DIR`, `GREENBELAY_BEACONS=on` and an endpoint: SessionStart → one `harness.load` (`version` 6.18.5, `rules_sha`, `rules` with stances); `git push … | tail` → deny, and one `harness.fire` (`rule` pipe-to-tail, `verdict` block, no command, `tool_use_id` null); the `work-owner` journal note → no beacon; the same push without the variables → the same deny, the spool still 2 lines.
 - Phase 2: `docs/refusals.md`, `docs/configuration.md#beacons`, README and CHANGELOG say the journal stays local and the beacon stream is opt-in.
-- Phase 3: after the merge, the release and the live session (next phase).
+- Phase 3, the live session: input the installed 6.19.0 (brew), a real `claude -p` session with `GREENBELAY_BEACONS=on` and a throwaway `GREENBELAY_BEACONS_ENDPOINT` in its settings `env`, asked to run `git push origin main 2>&1 | tail -3` → expected a deny, and `beacons.jsonl` holding a `harness.load` and a `harness.fire` with the release's `rules_sha` → actual: `jq -r .event beacons.jsonl | sort -u` lists both; the load has `version` 6.19.0, `rules_sha` `sha256:9d6912e1…cc0a6` (equal to the one `doctor` prints) and 65 rules; the fire is `pipe-to-tail`, `block`, `live`; the endpoint is not in the file. A second session without the variables left the file byte-identical (same `cksum`, 2,745 bytes).
+- Phase 3, the release: PR #364, tag `v6.19.0`, the Release workflow `success` on all 15 jobs, 8 assets, `greenbelay-guard` 6.19.0 on crates.io, `brew upgrade` to 6.19.0.
 
 ## Implementation review
-- implementation-review: approve-with-changes (4 blocking: flag argument, `libc` where `lock.rs` owns flock, swallowed unlock, an `OnceLock`; high: three plan checks without a test), then approve-with-changes (a flag closure in a test), then approve on the final tree; all fixed; 40 candidates ruled fine, one violation fixed; ~110k/66k/76k.
+- implementation-review: approve-with-changes (4 blocking: flag argument, `libc` where `lock.rs` owns flock, swallowed unlock, an `OnceLock`; high: three plan checks without a test), then approve-with-changes (blocking: a flag closure in a test; medium: a symlinked lock file, a death test skipped without python3; low: doctor read through a symlinked spool, the plan's `O_NOFOLLOW` text), then approve on the final tree and again on the rebased one; all fixed except two lows left `deliberate: doctor_and_the_writer_agree_on_full tests the shared predicate and each caller has its own test`, and a length assert that proves less than its message says; 40 candidates ruled fine, one violation fixed; ~110k/66k/76k.
 - code-review-backend: approve-with-changes (4 low: torn line, silent cap, doctor/writer predicate, doctor created the spool), delta approve-with-changes (3 low: a doctor-creates-nothing test, symlink race `deliberate: user-owned 0700 directory`, non-unix doctor state `deliberate: unix only`); ~70k/31k.
 - code-review-lang:rust: approve-with-changes (5 low), delta approve; wide `pub` surface and `Dropped::Io(String)` `deliberate: tests and doctor use them, nothing reads the cause yet`; ~57k/32k.
 - code-review-unix: approve-with-changes (3 low), delta approve; doctor made read-only, guarded unlock; symlink check before open `deliberate: user-owned 0700 directory`; ~63k/33k.
@@ -191,5 +192,8 @@ every off switch with examples. The CHANGELOG entry leads with the opt-in.
 - Hook p95, consent on vs off; to be judged by the owner: above +5 ms, default off.
 
 ## Outcome
+Shipped in greenbelay 6.19.0 (PR #363, release #364), with governance-contract#2 (merged first). Phase 0 changed the design: Claude Code strips `OTEL_*` from a hook's environment, so consent is `GREENBELAY_BEACONS=on` plus `GREENBELAY_BEACONS_ENDPOINT`. The author found a real lock bug before review (a forked child's copy of the descriptor kept the lock held), fixed by unlocking by name; the review then dropped the `libc` dependency, so `lock.rs` owns that unlock.
+
+Not done, carried as blue-factory tickets: `tool_use_id` on fires (null now, a session-level join) is t40; validating emitted lines against the pinned schema with a real validator in CI, and a `rules_sha` test vector in the contract battery, is t41; the post-release measures (hook p95 with consent on vs off, spool bytes and drops per session) are t39, due 2026-12-14. The sender that drains `.1` is t10.
 
 <!-- panel: repos=greenbelay,governance-contract adds=contract reviewers=architect,backend,lang:rust,po,tui,unix,codex body-sha=fa0c9633c209 -->
