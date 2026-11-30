@@ -934,17 +934,6 @@ fn interdiff_with(
     head: &str,
     more: &[&str],
 ) -> Output {
-    interdiff_env(bin, repo, head, more, &[])
-}
-
-#[cfg(unix)]
-fn interdiff_env(
-    bin: &std::path::Path,
-    repo: &std::path::Path,
-    head: &str,
-    more: &[&str],
-    extra_env: &[(&str, &str)],
-) -> Output {
     let mut cmd = greenbelay_command();
     cmd.args([
         "review-brief",
@@ -962,9 +951,6 @@ fn interdiff_env(
     cmd.env("PATH", std::env::join_paths(dirs).unwrap());
     cmd.env("GREENBELAY_GREENSPOTTER", bin.join("greenspotter"));
     cmd.env("CLAUDE_CONFIG_DIR", bin.join("config"));
-    for (key, value) in extra_env {
-        cmd.env(key, value);
-    }
     cmd.output().expect("greenbelay runs")
 }
 
