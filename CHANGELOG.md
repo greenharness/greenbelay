@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v6.20.0
+
+greenbelay 6.20.0: the board reports a plan's ticket (`--ticket`, `tickets`, a count line), and the new rule `survey-trimmed` refuses a survey cut by `head` or `tail` (decisions ADR-0091).
+
 - **The board reports a plan's ticket** (decisions ADR-0091, plan "A plan
   names its ticket"). A plan on an unmerged branch whose front matter has
   `ticket: <map-repo>:<slug>/<id>` (status `active` or `done`) shows
