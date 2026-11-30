@@ -36,7 +36,7 @@ At every session start that `on_session_start` handles:
 - The notice is placed after `plans::notice` and before `inbox_notice`.
 
 ## Phases
-- [ ] Phase 1 — size notice in the session-start context: `src/hook.rs`
+- [x] Phase 1 — size notice in the session-start context: `src/hook.rs`
   (`on_session_start`, a `size_notice` helper, its deadline constant and
   journal outcomes); one commit
 - [ ] Phase 2 — tests for each case: `tests/hook.rs`; one commit
@@ -55,3 +55,7 @@ Checked after Phase 2, in the worktree:
 - 2026-11-30: plan written after the path was chosen (cap enforced in
   greenbelay; Opus review of that choice in the session). The plan-review
   panel did not run on this plan, recorded here.
+- 2026-11-30: Phase 1 written by relais (run-661729cbf9311-173d0, candidate
+  2177611b); both relais verifications blocked on disk_low (8.3 GiB free,
+  8.0 GiB floor). Salvaged by hand: fmt, clippy -D warnings and
+  `cargo test --workspace --locked` (54 binaries, 0 failed) pass on it.

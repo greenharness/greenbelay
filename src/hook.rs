@@ -681,6 +681,9 @@ fn on_session_start(session: &Session) -> Decision {
     if let Some(line) = crate::plans::notice(&session.cwd) {
         lines.push(line);
     }
+    if let Some(line) = size_notice(session) {
+        lines.push(line);
+    }
     if let Some(line) = inbox_notice(session) {
         lines.push(line);
     }
@@ -689,6 +692,75 @@ fn on_session_start(session: &Session) -> Decision {
     } else {
         Decision::Context(lines.join("\n\n"))
     }
+}
+
+/// Most lines of `greenspotter size summary` that join the session context.
+const SIZE_SUMMARY_MAX_LINES: usize = 4;
+/// Longest a summary line may be, in characters, before it is cut.
+const SIZE_SUMMARY_MAX_CHARS: usize = 200;
+/// How long `greenspotter size summary` gets at a session start.
+const GREENSPOTTER_SUMMARY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The repository's size summary, from `greenspotter size summary`, when its
+/// `greenspotter.toml` has a `[size]` section. Anything but a clean exit with
+/// output prints nothing and is journalled once per session and outcome.
+fn size_notice(session: &Session) -> Option<String> {
+    let config = std::fs::read_to_string(session.cwd.join("greenspotter.toml")).ok()?;
+    if !config.lines().any(|line| line.trim() == "[size]") {
+        return None;
+    }
+    let directory = session.cwd.display().to_string();
+    let ran = run_with_deadline(
+        &greenspotter_program(),
+        &["size", "summary", "-C", &directory, "--no-color"],
+        &session.cwd,
+        GREENSPOTTER_SUMMARY_DEADLINE,
+    );
+    let (outcome, excerpt) = match ran {
+        Ran::Exited {
+            code: Some(0),
+            stdout,
+        } => {
+            let lines: Vec<String> = stdout
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .take(SIZE_SUMMARY_MAX_LINES)
+                .map(|line| {
+                    if line.chars().count() > SIZE_SUMMARY_MAX_CHARS {
+                        let kept: String = line.chars().take(SIZE_SUMMARY_MAX_CHARS).collect();
+                        format!("{kept}…")
+                    } else {
+                        line.to_string()
+                    }
+                })
+                .collect();
+            return if lines.is_empty() {
+                None
+            } else {
+                Some(lines.join("\n"))
+            };
+        }
+        Ran::Exited { code, .. } => ("greenspotter-unavailable", format!("exit {code:?}")),
+        Ran::Failed(why) => ("greenspotter-unavailable", why),
+        Ran::TimedOut => ("greenspotter-slow", directory),
+    };
+    let key = format!("greenspotter-written {outcome} size-summary");
+    if matches!(
+        crate::lsp::told(&session.session, &key),
+        crate::lsp::Told::Before
+    ) {
+        return None;
+    }
+    journal::record(&journal::Entry {
+        rule: rules::greenspotter_written::RULE.id,
+        stance: "-",
+        outcome,
+        session: &session.session,
+        repo: &repo_name(&session.cwd),
+        mode: "-",
+        excerpt: &excerpt,
+    });
+    None
 }
 
 /// The unfiled inbox lines, at a `startup` or `clear` only, governed by the
