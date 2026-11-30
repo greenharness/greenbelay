@@ -181,6 +181,12 @@ every off switch with examples. The CHANGELOG entry leads with the opt-in.
 - Phase 2: `docs/refusals.md`, `docs/configuration.md#beacons`, README and CHANGELOG say the journal stays local and the beacon stream is opt-in.
 - Phase 3: after the merge, the release and the live session (next phase).
 
+## Implementation review
+- implementation-review: approve-with-changes (4 blocking: flag argument, `libc` where `lock.rs` owns flock, swallowed unlock, an `OnceLock`; high: three plan checks without a test), then approve-with-changes (a flag closure in a test), then approve on the final tree; all fixed; 40 candidates ruled fine, one violation fixed; ~110k/66k/76k.
+- code-review-backend: approve-with-changes (4 low: torn line, silent cap, doctor/writer predicate, doctor created the spool), delta approve-with-changes (3 low: a doctor-creates-nothing test, symlink race `deliberate: user-owned 0700 directory`, non-unix doctor state `deliberate: unix only`); ~70k/31k.
+- code-review-lang:rust: approve-with-changes (5 low), delta approve; wide `pub` surface and `Dropped::Io(String)` `deliberate: tests and doctor use them, nothing reads the cause yet`; ~57k/32k.
+- code-review-unix: approve-with-changes (3 low), delta approve; doctor made read-only, guarded unlock; symlink check before open `deliberate: user-owned 0700 directory`; ~63k/33k.
+
 ## Post-release measures
 - Hook p95, consent on vs off; to be judged by the owner: above +5 ms, default off.
 
