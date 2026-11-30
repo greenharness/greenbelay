@@ -10,6 +10,7 @@ pub mod assertions;
 pub mod atomic;
 pub mod backtest;
 pub mod batch_cwd;
+pub mod beacon;
 pub mod civil;
 pub mod compliance;
 pub mod corpus;

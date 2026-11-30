@@ -146,6 +146,22 @@ fn on_stop(stop: &payload::Stop) -> Decision {
     })
 }
 
+/// Spool the `harness.load` beacon when the operator consented. It decides
+/// nothing: whatever it does or fails to do, the session's answer is the same.
+fn emit_load_beacon(session: &payload::Session) {
+    let Some(dir) = journal::dir() else { return };
+    greenbelay_guard::beacon::load(
+        &dir,
+        &greenbelay_guard::beacon::process_env,
+        &greenbelay_guard::beacon::LoadFacts {
+            session: &session.session,
+            repo: &repo_name(&session.cwd),
+            version: env!("CARGO_PKG_VERSION"),
+        },
+        crate::rule_table::beacon_inventory,
+    );
+}
+
 fn decide(raw: &str) -> Decision {
     // Name the session before any stance is looked up (ADR-0042 shadow arm).
     if let Some(session) = serde_json::from_str::<serde_json::Value>(raw)
@@ -172,6 +188,7 @@ fn decide(raw: &str) -> Decision {
                 crate::clear_boundary::on_session_start_clear(&session.session, &session.cwd);
             }
             crate::attestations::sweep();
+            emit_load_beacon(&session);
             on_session_start(&session)
         }
         Event::NotOurs => Decision::Silent,

@@ -67,6 +67,13 @@ pub const RULES: &[Rule] = &[
     crate::rules::secret_read::RULE,
 ];
 
+/// The inventory a `harness.load` beacon carries: every part that can produce
+/// a classified firing, with this machine's stances. Assembled here because the
+/// guard cannot name the whole table (ADR-0011); called only after consent.
+pub fn beacon_inventory() -> greenbelay_guard::beacon::Inventory {
+    greenbelay_guard::beacon::Inventory::collect(RULES)
+}
+
 /// The tests that read the whole table live here, where the whole table is:
 /// the guard sees only its own rules.
 #[cfg(test)]

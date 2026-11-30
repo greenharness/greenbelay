@@ -109,7 +109,7 @@ every off switch with examples. The CHANGELOG entry leads with the opt-in.
 - [x] Phase 0 — spike: log in a real Claude Code session whether the hook
   process sees the settings `env` endpoint; if not, name the fallback key
   in `docs/plans/2026-11-30-greenbelay-emits-beacons.md` before Phase 1
-- [ ] Phase 1 — the emitter, `doctor` line and tests:
+- [x] Phase 1 — the emitter, `doctor` line and tests:
   `crates/greenbelay-guard/src/beacon.rs` (new),
   `crates/greenbelay-guard/src/lib.rs`, `crates/greenbelay-guard/src/journal.rs`,
   `crates/greenbelay-guard/src/names.rs`, `crates/greenbelay-guard/src/doctor.rs`,

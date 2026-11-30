@@ -28,8 +28,8 @@
 //! persists command text, so redaction is not optional, and the byte cap is a
 //! second line of defence for the shapes nobody anticipated.
 //!
-//! Never pushed, never transmitted. The project's no-telemetry promise applies
-//! in full.
+//! Never pushed, never transmitted: the journal stays on the machine. A
+//! separate, redacted beacon stream (`beacon.rs`) exists, off until opted in.
 
 use std::fs;
 use std::io::Write;
@@ -325,7 +325,7 @@ impl Arm {
     }
 
     /// The arm a part is in for this process's session.
-    fn of_part(id: &str) -> Arm {
+    pub(crate) fn of_part(id: &str) -> Arm {
         if crate::shadow::is_marked(id) {
             Arm::Shadow
         } else {
@@ -427,10 +427,21 @@ pub fn record(entry: &Entry) {
 /// directory (the attestations sweep's `Env`) and must not write the process's
 /// own: its tests then write into their scratch tree, never the real journal.
 pub fn record_in(dir: &std::path::Path, entry: &Entry) {
-    if std::env::var_os(ENV_PROBE).is_some() {
+    record_in_with(dir, entry, &crate::beacon::process_env);
+}
+
+/// [`record_in`] with the environment as a parameter, so a test decides what
+/// consents a beacon without touching the process's own.
+///
+/// The journal line is written first and decides nothing: a `harness.fire`
+/// beacon follows it for a record `Bucket::of` calls a firing, and the beacon's
+/// own failures are swallowed. The probe return comes before both.
+pub fn record_in_with(dir: &std::path::Path, entry: &Entry, env: crate::beacon::Env) {
+    if env(ENV_PROBE).is_some() {
         return;
     }
     let _ = try_record(&dir.join("journal.log"), entry); // a journal that cannot be written never fails the caller
+    crate::beacon::fire(dir, env, entry);
 }
 
 fn try_record(path: &std::path::Path, entry: &Entry) -> Option<()> {
