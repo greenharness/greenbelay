@@ -48,11 +48,10 @@ opts in; no verdict changes. The sender (t10) reads the spool later.
 - governance-contract: none — merged before this branch as governance-contract#2 (schema data only, no code)
 
 ## Behaviour
-**Consent.** A beacon is written only when all hold: an OTLP endpoint
-(`OTEL_EXPORTER_OTLP_ENDPOINT` or `…_LOGS_ENDPOINT`) is non-empty in the
-hook's environment; `GREENBELAY_BEACONS` is `on`; and nothing tightens it.
-The endpoint is a standard variable other tools set, so it alone is not
-consent. Managed settings `env` is the intended place to set both; the hook cannot tell it from a project `.claude/settings.json` `env`, so a repository can enable beacons toward its own endpoint (a beacon holds only the redacted fields below, and `doctor` prints the endpoint host). Tighten: `OTEL_SDK_DISABLED=true`,
+**Consent.** A beacon is written only when all hold: `GREENBELAY_BEACONS_ENDPOINT`
+(the collector's OTLP endpoint; Claude Code strips every `OTEL_*` variable from a
+hook's environment, Phase 0) is non-empty in the hook's environment;
+`GREENBELAY_BEACONS` is `on`; and nothing tightens it. Managed settings `env` is the intended place to set both; the hook cannot tell it from a project `.claude/settings.json` `env`, so a repository can enable beacons toward its own endpoint (a beacon holds only the redacted fields below, and `doctor` prints the endpoint host). Tighten: `OTEL_SDK_DISABLED=true`,
 `GREENBELAY_BEACONS` `0`/`off`/`false`/`no`, or git config
 `greenbelay.beacons = false`; any off value wins; no git config or file enables. Values are trimmed and case-insensitive; an unrecognised value
 counts as off and `doctor` says so. Without consent the beacon path does no spool I/O, spawns no additional git process and creates no beacon file or lock. Existing journal, heartbeat and other hook behavior continues unchanged. The git key is read once per
@@ -107,7 +106,7 @@ what it never holds (command, path, excerpt), the off switches and the
 every off switch with examples. The CHANGELOG entry leads with the opt-in.
 
 ## Phases
-- [ ] Phase 0 — spike: log in a real Claude Code session whether the hook
+- [x] Phase 0 — spike: log in a real Claude Code session whether the hook
   process sees the settings `env` endpoint; if not, name the fallback key
   in `docs/plans/2026-11-30-greenbelay-emits-beacons.md` before Phase 1
 - [ ] Phase 1 — the emitter, `doctor` line and tests:
@@ -121,7 +120,7 @@ every off switch with examples. The CHANGELOG entry leads with the opt-in.
   `Cargo.lock`, `CHANGELOG.md`
 
 ### 🧑 Your steps
-- `GREENBELAY_BEACONS=on` and `OTEL_EXPORTER_OTLP_ENDPOINT` in Claude Code managed settings `env`, for each machine that should send — because beacons are off until the operator sets both (the live proof uses throwaway values)
+- `GREENBELAY_BEACONS=on` and `GREENBELAY_BEACONS_ENDPOINT` in Claude Code managed settings `env`, for each machine that should send — because beacons are off until the operator sets both (the live proof uses throwaway values)
 
 ## Decision log
 - 2026-11-30 — governance-contract#2 first (additive `version`, `rules_sha`,
@@ -136,9 +135,18 @@ every off switch with examples. The CHANGELOG entry leads with the opt-in.
   the review: the endpoint is shared with other OTLP users (panel, backend).
 - 2026-11-30 — emit inside `record_in`, not at its 25 call sites: one witness
   (architect proposed call sites; rejected).
+- 2026-11-30 Phase 0 — a real `claude -p` session with a settings `env`
+  holding `GREENBELAY_BEACONS=on` and `OTEL_EXPORTER_OTLP_ENDPOINT`, and a
+  SessionStart hook dumping its environment: the hook saw `GREENBELAY_BEACONS`
+  and `CLAUDE_CODE_ENABLE_TELEMETRY` but no `OTEL_*` variable, also when the
+  parent shell exported it. The consent gate therefore uses
+  `GREENBELAY_BEACONS_ENDPOINT` in place of the OTLP variables (OTEL_SDK_DISABLED
+  is then moot). t10's sender reads the same variable and passes it to its OTLP
+  client; it does not run as a hook, so it may also use the OTEL ones.
 
 ## Verification
-- Phase 0: a logged hook run shows the endpoint variable present or absent →
+- Phase 0: a logged hook run shows the endpoint variable present or absent → observed (see the Decision log, 2026-11-30 Phase 0)
+  →
   the gate's source, or the fallback.
 - Phase 1: every outcome literal grepped from `hook.rs`, through the mapping →
   only `denied`/`advised`/`watched`/`unconfirmed` emit → `tests/beacons.rs`.
