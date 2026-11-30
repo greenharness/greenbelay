@@ -35,6 +35,21 @@ fn flock(file: &File, operation: i32) -> io::Result<()> {
     }
 }
 
+/// Release a lock taken with [`lock`] or [`lock_within`] by name. Closing the
+/// file does it too, but a lock lives as long as any duplicate of the
+/// descriptor, and a thread that forks while the file is open holds one until
+/// its exec; unlocking first does not wait for that.
+#[cfg(unix)]
+pub fn unlock(file: &File) -> io::Result<()> {
+    const LOCK_UN: i32 = 8;
+    flock(file, LOCK_UN)
+}
+
+#[cfg(not(unix))]
+pub fn unlock(_file: &File) -> io::Result<()> {
+    Ok(())
+}
+
 /// Take the lock on `path`, waiting as long as it takes. Held until the
 /// returned file is dropped.
 #[cfg(unix)]

@@ -120,7 +120,7 @@ differ from the hook's.
 The spool is `~/.claude/greenbelay/beacons.jsonl`, one JSON object per line,
 written whole under a lock. Past 1 MiB it is renamed to `beacons.jsonl.1` (only
 when no `.1` exists); with `.1` present, beacons are dropped once the two files
-reach 2 MiB, until a sender drains `.1`. A sender reads `.1` first, then the
+reach 2 MiB, until a sender drains `.1`: until a sender exists, beacons stop at the cap and `greenbelay doctor` says `spool full`. A sender reads `.1` first, then the
 live file, skips a malformed or unterminated line, and removes `.1` only while
 holding `beacons.lock` in the same directory, after the collector's
 acknowledgement. Greenbelay never deletes `.1`.

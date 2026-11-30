@@ -129,14 +129,12 @@ fn host_of(endpoint: &str) -> String {
     authority.rsplit('@').next().unwrap_or_default().to_string()
 }
 
-/// Whether git config tightens consent. Read once per process.
+/// Whether git config tightens consent. `gitconfig` reads each scope once per
+/// process, so this costs no more than the first call.
 pub fn git_says_off() -> bool {
-    static SAID_OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SAID_OFF.get_or_init(|| {
-        crate::gitconfig::values(KEY_OFF)
-            .iter()
-            .any(|value| is_off_word(&value.trim().to_ascii_lowercase()))
-    })
+    crate::gitconfig::values(KEY_OFF)
+        .iter()
+        .any(|value| is_off_word(&value.trim().to_ascii_lowercase()))
 }
 
 /// [`consent`] against the process's environment and the machine's git config.
@@ -208,39 +206,55 @@ fn file_len(path: &Path) -> u64 {
     fs::symlink_metadata(path).map_or(0, |meta| meta.len())
 }
 
+/// Whether `extra` more bytes would take the spool and its rotated generation
+/// past the cap. The writer and `doctor` ask this one question.
+fn over_cap(spool: u64, rotated: u64, extra: u64, limits: Limits) -> bool {
+    spool.saturating_add(rotated).saturating_add(extra) > limits.cap_bytes
+}
+
+/// Open the spool to append, creating it 0600. A symlink where the spool
+/// should be is refused: the directory is the user's own 0700, so the only
+/// one who could plant it is the user, and `O_NOFOLLOW` is a different value
+/// on each platform (a constant per `target_os`, or a dependency, for no more).
 #[cfg(unix)]
-fn open_private(path: &Path, append: bool) -> std::io::Result<fs::File> {
+fn open_spool_for_append(path: &Path) -> std::io::Result<fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
+    if fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(std::io::Error::other("the spool path is a symlink"));
+    }
     fs::OpenOptions::new()
         .create(true)
-        .write(true)
-        .append(append)
+        .append(true)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
         .open(path)
 }
 
+/// The spool lock, released by name when it goes out of scope: closing the
+/// file would too, but a lock lives as long as any duplicate of the descriptor,
+/// and a thread that forks meanwhile holds one until its exec.
 #[cfg(unix)]
-fn try_lock(file: &fs::File) -> std::io::Result<bool> {
-    use std::os::unix::io::AsRawFd;
-    // SAFETY: `flock` takes a descriptor owned by `file` and an operation
-    // flag, and touches no memory.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-        return Ok(true);
-    }
-    let error = std::io::Error::last_os_error();
-    if error.kind() == std::io::ErrorKind::WouldBlock {
-        Ok(false)
-    } else {
-        Err(error)
+struct SpoolLock(fs::File);
+
+#[cfg(unix)]
+impl Drop for SpoolLock {
+    fn drop(&mut self) {
+        let _ = crate::lock::unlock(&self.0); // a failed unlock is still released by the close that follows
     }
 }
 
+/// Whether the spool is empty or its last line is complete. A short write
+/// leaves an unterminated line, and the next beacon must not join it.
 #[cfg(unix)]
-fn unlock(file: &fs::File) {
-    use std::os::unix::io::AsRawFd;
-    // SAFETY: as in `try_lock`. A failed unlock leaves the close to release it.
-    let _ = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+fn ends_on_a_line_break(path: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = fs::File::open(path) else {
+        return true;
+    };
+    if file.metadata().map_or(0, |meta| meta.len()) == 0 || file.seek(SeekFrom::End(-1)).is_err() {
+        return true;
+    }
+    let mut last = [0u8; 1];
+    file.read_exact(&mut last).is_ok_and(|()| last[0] == b'\n')
 }
 
 /// Append one line to the spool under the lock, rotating first when due.
@@ -248,29 +262,34 @@ fn unlock(file: &fs::File) {
 pub fn append_line(dir: &Path, line: &str, limits: Limits) -> Result<(), Dropped> {
     fs::create_dir_all(dir).map_err(|e| Dropped::io(&e))?;
     journal::private(dir, 0o700);
-    let lock = open_private(&dir.join(LOCK_FILE), false).map_err(|e| Dropped::io(&e))?;
-    if !try_lock(&lock).map_err(|e| Dropped::io(&e))? {
+    let held = crate::lock::lock_within(&dir.join(LOCK_FILE), std::time::Duration::ZERO)
+        .map_err(|e| Dropped::io(&e))?;
+    let Some(held) = held else {
         return Err(Dropped::Contended);
-    }
+    };
+    let _lock = SpoolLock(held);
     let spool = dir.join(SPOOL_FILE);
     let rotated = dir.join(ROTATED_FILE);
     if file_len(&spool) > limits.rotate_at_bytes && rotated.symlink_metadata().is_err() {
         fs::rename(&spool, &rotated).map_err(|e| Dropped::io(&e))?;
     }
-    let combined = file_len(&spool)
-        .saturating_add(file_len(&rotated))
-        .saturating_add(line.len() as u64);
-    if combined > limits.cap_bytes {
+    let text = if ends_on_a_line_break(&spool) {
+        line.to_string()
+    } else {
+        format!("\n{line}")
+    };
+    // holds-until: a sender drains `.1` (blue-factory t10). Until one exists,
+    // the spool stops taking beacons at the cap, and `doctor` says so.
+    if over_cap(
+        file_len(&spool),
+        file_len(&rotated),
+        text.len() as u64,
+        limits,
+    ) {
         return Err(Dropped::Full);
     }
-    let mut file = open_private(&spool, true).map_err(|e| Dropped::io(&e))?;
-    let written = file.write_all(line.as_bytes());
-    drop(file);
-    // Released by name, not left to the close: a thread that forks while this
-    // descriptor is open (a test binary, a future sender) holds a duplicate of
-    // it until its exec, and a lock lives as long as any duplicate does.
-    unlock(&lock);
-    written.map_err(|e| Dropped::io(&e))
+    let mut file = open_spool_for_append(&spool).map_err(|e| Dropped::io(&e))?;
+    file.write_all(text.as_bytes()).map_err(|e| Dropped::io(&e))
 }
 
 #[cfg(not(unix))]
@@ -534,30 +553,33 @@ pub enum SpoolState {
     Full,
 }
 
-/// The state of the spool in `dir`. Only called with consent: it creates the
-/// directory and the spool file when they are missing, to find out.
+/// The state of the spool in `dir`. It creates nothing: a spool that does not
+/// exist yet is writable with no lines, and only a path that is in the way, or
+/// a spool that cannot be opened to append, is not.
 pub fn spool_state(dir: &Path) -> SpoolState {
     let path = dir.join(SPOOL_FILE);
-    let rotated_len = file_len(&dir.join(ROTATED_FILE));
     let rotated_present = dir.join(ROTATED_FILE).symlink_metadata().is_ok();
-    if rotated_present && file_len(&path).saturating_add(rotated_len) >= CAP_BYTES {
+    if rotated_present
+        && over_cap(
+            file_len(&path),
+            file_len(&dir.join(ROTATED_FILE)),
+            1,
+            LIMITS,
+        )
+    {
         return SpoolState::Full;
     }
-    let opened = fs::create_dir_all(dir).and_then(|()| {
-        #[cfg(unix)]
-        {
-            open_private(&path, true).map(drop)
+    let unwritable = |reason: String| SpoolState::Unwritable {
+        path: path.clone(),
+        reason,
+    };
+    if dir.exists() && !dir.is_dir() {
+        return unwritable("the data directory path is not a directory".to_string());
+    }
+    if path.symlink_metadata().is_ok() {
+        if let Err(error) = fs::OpenOptions::new().append(true).open(&path) {
+            return unwritable(error.to_string());
         }
-        #[cfg(not(unix))]
-        {
-            Err(std::io::Error::other("beacons are written on unix only"))
-        }
-    });
-    if let Err(error) = opened {
-        return SpoolState::Unwritable {
-            path,
-            reason: error.to_string(),
-        };
     }
     let lines = fs::read(&path).map_or(0, |bytes| bytes.iter().filter(|b| **b == b'\n').count());
     let last_write = fs::metadata(&path)
@@ -671,7 +693,7 @@ mod tests {
             cap_bytes: 100,
         };
         fs::write(dir.join(ROTATED_FILE), vec![b'a'; 60]).unwrap();
-        fs::write(dir.join(SPOOL_FILE), vec![b'b'; 30]).unwrap();
+        fs::write(dir.join(SPOOL_FILE), format!("{}\n", "b".repeat(29))).unwrap();
         assert_eq!(append_line(&dir, &"c".repeat(10), limits), Ok(()));
         assert_eq!(append_line(&dir, "d", limits), Err(Dropped::Full));
         let _ = fs::remove_dir_all(&dir); // scratch cleanup
@@ -680,13 +702,35 @@ mod tests {
     #[test]
     fn a_held_lock_drops_the_beacon_and_a_released_one_does_not() {
         let dir = scratch("lock");
-        let lock = open_private(&dir.join(LOCK_FILE), false).unwrap();
-        assert!(try_lock(&lock).unwrap());
+        let lock = crate::lock::lock_within(&dir.join(LOCK_FILE), std::time::Duration::ZERO)
+            .unwrap()
+            .expect("the lock is free");
         assert_eq!(append_line(&dir, "x\n", LIMITS), Err(Dropped::Contended));
         assert!(!dir.join(SPOOL_FILE).exists());
         drop(lock);
         assert_eq!(append_line(&dir, "x\n", LIMITS), Ok(()));
         let _ = fs::remove_dir_all(&dir); // scratch cleanup
+    }
+
+    #[test]
+    fn a_torn_last_line_is_closed_before_the_next_beacon() {
+        let dir = scratch("torn");
+        fs::write(dir.join(SPOOL_FILE), "{\"event\":\"cut").unwrap();
+        append_line(&dir, "{\"event\":\"whole\"}\n", LIMITS).unwrap();
+        let text = fs::read_to_string(dir.join(SPOOL_FILE)).unwrap();
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(lines, ["{\"event\":\"cut", "{\"event\":\"whole\"}"]);
+        let _ = fs::remove_dir_all(&dir); // scratch cleanup
+    }
+
+    #[test]
+    fn doctor_and_the_writer_agree_on_full() {
+        let limits = Limits {
+            rotate_at_bytes: 10,
+            cap_bytes: 100,
+        };
+        assert!(!over_cap(30, 60, 10, limits));
+        assert!(over_cap(30, 60, 11, limits));
     }
 
     #[test]

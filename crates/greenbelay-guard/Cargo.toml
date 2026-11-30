@@ -41,15 +41,6 @@ serde = "1"
 # in this repository's history.
 amont-quiet = "1.60"
 
-# `flock` and `O_NOFOLLOW` for the beacon spool's lock and files (`beacon.rs`).
-# `File::lock` needs Rust 1.89, above the 1.85 floor, and `O_NOFOLLOW` has a
-# different value on each platform. What this owns: one maintained crate of
-# bare FFI declarations, no build script that compiles code, and a tree of one.
-# If it were abandoned, the two constants and one extern declaration are small
-# enough to inline.
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
 [features]
 # Failure injection for the binary's integration tests (see the root
 # manifest). Never on in a build that ships.

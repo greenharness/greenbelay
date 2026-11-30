@@ -965,3 +965,68 @@ fn doctor_prints_the_same_rules_sha_the_load_beacon_carries() {
     let sha = rig.lines()[0]["rules_sha"].as_str().unwrap().to_string();
     assert!(rig.doctor(&[]).contains(&sha));
 }
+
+/// The corpus check is the verdict backtest: the same reviewed judgements, the
+/// same output, whether or not the operator opted in, and no spool is touched.
+#[test]
+fn the_corpus_check_is_identical_with_and_without_consent() {
+    let rig = Rig::new("corpus");
+    let run = |consenting: bool| {
+        let mut command = rig.command("");
+        command.args(["corpus", "check"]);
+        if consenting {
+            command
+                .env("GREENBELAY_BEACONS", "on")
+                .env("GREENBELAY_BEACONS_ENDPOINT", ENDPOINT);
+        }
+        let out = command.output().expect("the binary runs");
+        (
+            out.status.code(),
+            out.stdout,
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let off = run(false);
+    let on = run(true);
+    assert_eq!(off, on);
+    no_beacon_files(&rig);
+}
+
+/// A holder that dies releases the lock: the next hook takes it. While the
+/// holder lives, a writer drops its beacon and exits 0 with the same Decision.
+#[test]
+fn a_killed_lock_holder_does_not_wedge_the_spool() {
+    let rig = Rig::new("death");
+    std::fs::create_dir_all(rig.data()).unwrap();
+    let lock = rig.data().join(beacon::LOCK_FILE);
+    let holder = Command::new("python3")
+        .args([
+            "-c",
+            "import fcntl,sys,time\nf=open(sys.argv[1],'a')\nfcntl.flock(f,2)\nprint('held',flush=True)\ntime.sleep(60)",
+        ])
+        .arg(&lock)
+        .stdout(Stdio::piped())
+        .spawn();
+    let Ok(mut holder) = holder else {
+        eprintln!("python3 is not available: the death test is skipped");
+        return;
+    };
+    let mut line = String::new();
+    std::io::BufRead::read_line(
+        &mut std::io::BufReader::new(holder.stdout.take().unwrap()),
+        &mut line,
+    )
+    .unwrap();
+    assert_eq!(line.trim(), "held");
+    let held = rig.hook(&denied_bash(), ON);
+    assert_eq!(held.code, 0);
+    assert!(rig.lines().is_empty(), "contended: the beacon is dropped");
+    holder.kill().unwrap();
+    holder.wait().unwrap();
+    let after = rig.hook(&denied_bash(), ON);
+    assert_eq!(
+        after.stdout, held.stdout,
+        "the Decision does not depend on the lock"
+    );
+    assert_eq!(rig.lines().len(), 1, "a dead holder's lock is free");
+}

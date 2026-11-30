@@ -133,6 +133,7 @@ every off switch with examples. The CHANGELOG entry leads with the opt-in.
 - 2026-11-30 — opt-in is endpoint plus `GREENBELAY_BEACONS=on` (stricter than
   ADR-0090's endpoint-only text, which a local setting may not loosen), after
   the review: the endpoint is shared with other OTLP users (panel, backend).
+- 2026-11-30 (review) — `libc` dropped: `lock.rs` already owns `flock` (it gains `unlock`), the spool refuses a symlink by `symlink_metadata` instead of `O_NOFOLLOW` (a per-platform constant), and the guard's `Inventory::collect` takes the table the root passes in. Left as they are, deliberate: the wider `pub` surface of `beacon.rs` (the tests and `doctor` use it) and `Dropped::Io(String)` (nothing reads the cause yet).
 - 2026-11-30 — emit inside `record_in`, not at its 25 call sites: one witness
   (architect proposed call sites; rejected).
 - 2026-11-30 Phase 0 — a real `claude -p` session with a settings `env`
@@ -171,7 +172,10 @@ every off switch with examples. The CHANGELOG entry leads with the opt-in.
 
 ### Observed (before the push)
 - Phase 0: the hook saw `GREENBELAY_BEACONS` and `CLAUDE_CODE_ENABLE_TELEMETRY`, no `OTEL_*`; the gate moved to `GREENBELAY_BEACONS_ENDPOINT` (Decision log).
-- Phase 1: `cargo test --workspace --locked --features test-hooks` green (55 suites, `tests/beacons.rs` 18 tests, 30 repeat runs of the suite without a failure after the `LOCK_UN` fix).
+- Phase 1, tests: input `cargo test --workspace --locked --features test-hooks` → expected all green → actual 55 suites ok before review; after review, `tests/beacons.rs` 20 tests and the `beacon` unit tests ok, and 30 repeat runs of the beacons binary with no failure after the fork-safe unlock (the failure it fixed: a lock still held through a forked child's copy of the descriptor).
+- Phase 1, the corpus: input `greenbelay corpus check` with and without consent → expected identical output, exit code and no spool → actual identical (`the_corpus_check_is_identical_with_and_without_consent`).
+- Phase 1, a killed holder: input a python process holding `beacons.lock`, then killed → expected the hook drops and exits 0 with the same Decision while held, and writes after the kill → actual as expected (`a_killed_lock_holder_does_not_wedge_the_spool`).
+- Phase 1, the inventory: input `RULES`, `work-owner` and every assertion → expected each in `Inventory::collect` → actual (`every_part_that_can_fire_is_in_the_beacon_inventory`).
 - Phase 1, piloted: the built binary, scratch `CLAUDE_CONFIG_DIR`, `GREENBELAY_BEACONS=on` and an endpoint: SessionStart → one `harness.load` (`version` 6.18.5, `rules_sha`, `rules` with stances); `git push … | tail` → deny, and one `harness.fire` (`rule` pipe-to-tail, `verdict` block, no command, `tool_use_id` null); the `work-owner` journal note → no beacon; the same push without the variables → the same deny, the spool still 2 lines.
 - Phase 2: `docs/refusals.md`, `docs/configuration.md#beacons`, README and CHANGELOG say the journal stays local and the beacon stream is opt-in.
 - Phase 3: after the merge, the release and the live session (next phase).
