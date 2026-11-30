@@ -85,3 +85,4 @@ Checked after Phase 2, in the worktree:
 - backend (sonnet): approve-with-changes → approve; empty-output journal, journal assertions, commented header, "about a second" docs fixed. 51k+29k tokens, 21+8 s.
 - lang:rust (sonnet): approve-with-changes → approve; pure `summary_lines`, `exit N`/signal excerpt, exhaustive `told` match fixed; deliberate: tabs dropped as control characters, greenspotter aligns with spaces. 46k+28k tokens, 16+9 s.
 - unix (sonnet): approve-with-changes → approve; control characters dropped, commented header fixed; deliberate: ESC removed leaves `[0m` text, no control byte reaches the context. 47k+29k tokens, 18+8 s.
+- Windows CI fix (cf7ab64d, `#[cfg(unix)] mod size_notice`): rebase and fix Deltas, all four seats approve; deliberate: the size tests stay unix only (the stub is a `/bin/sh` script), Windows keeps `size_notice` untested. 21-38k tokens each, 5-27 s.
