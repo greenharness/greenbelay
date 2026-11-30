@@ -73,6 +73,12 @@ Checked after Phase 2, in the worktree:
   Corrected by hand: the slow-stub test slept 3 s against a 2.5 s bound,
   inside the 2.5 s budget a loaded host already broke once; now 10 s against
   8 s. All six new tests pass; the slow one ends in about 1.3 s.
+- 2026-11-30: CI on PR #362 failed `tests (windows-latest)`: the size tests'
+  stub uses `std::os::unix::fs::PermissionsExt`, which does not compile
+  there. The size helpers and tests now sit in a `#[cfg(unix)] mod
+  size_notice`, as the file's other unix-only tests are gated; the stub is a
+  `/bin/sh` script, so the cases cannot run on Windows. Observed: the 8
+  `size_notice::` tests pass, clippy `--all-targets -D warnings` clean.
 
 ## Implementation review
 - implementation-review (opus): approve-with-changes, round 1 → Delta approve-with-changes; flag-argument helper, empty-output journal, journal-reading tests fixed; Verification rows rewritten with observed counts here. 52k+39k tokens, 55+40 s.
