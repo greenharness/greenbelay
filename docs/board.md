@@ -196,7 +196,7 @@ A repository with nothing in flight and nothing landed prints nothing unless
 it was named with `--repo`. `--json` prints an array of `{repo, path,
 worktrees: [{path, branch, merged, plans, tickets: [{key, plan_id}],
 tip_age_secs, programme_ticket, sessions: [{id, last_seen_secs}], owner,
-pushed}], landed: [{sha, subject, age_secs}]}`; `merged` is a boolean; `plans` is an array of titles (empty when none); `tickets` is an array (empty when none), and `plan_id` is a pointer's `canonical-plan-id`, else the plan's `plan-id`, else null; `tip_age_secs` is the age of the branch's tip commit, null for a detached head; `path` is null for a
+pushed}], landed: [{sha, subject, age_secs}]}`; `merged` is a boolean; `plans` is an array of titles (empty when none); `tickets` is an array (empty when none), and `plan_id` names the undertaking, not the file: a pointer's `canonical-plan-id`, else the plan's `plan-id`, else null, so a canonical plan and its pointers in other repositories share one `plan_id`; `tip_age_secs` is the age of the branch's tip commit, null for a detached head; `path` is null for a
 branch with no worktree, `programme_ticket` is `<slug>/<id>` or null; `owner` is null or `{session,
 name, ref, pid, state, claimed_at, now_session?}` (`now_session` for a cleared
 owner), and `pushed` null or `{session, name, sha, at}`. Exit 0

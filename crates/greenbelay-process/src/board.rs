@@ -111,8 +111,17 @@ fn parse(args: &[String]) -> Parsed {
         fetch: false,
         json: false,
     };
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        return Parsed::Help;
+    // `--help` anywhere wins over a usage error, but never as an option's
+    // value: `--ticket -h` asks about the key `-h`.
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "--help" | "-h" => return Parsed::Help,
+            "--repo" | "--since" | "--ticket" => {
+                words.next();
+            }
+            _ => {}
+        }
     }
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -239,12 +248,11 @@ pub fn run(args: &[OsString]) -> ExitCode {
         }
         Parsed::Run(options) => options,
     };
-    let named = !options.repos.is_empty();
     let root = crate::plan_review::root();
     let Some(selected) = select(&options.repos, root.as_deref()) else {
         return ExitCode::from(1);
     };
-    let Some(output) = build(&options, selected, named, root.as_deref()) else {
+    let Some(output) = build(&options, selected, root.as_deref()) else {
         return ExitCode::from(1);
     };
     let mut out = std::io::stdout();
@@ -261,12 +269,8 @@ pub fn run(args: &[OsString]) -> ExitCode {
 /// The board's whole stdout for the selected repositories, or `None` (after
 /// saying why on stderr) when the command must exit 1: only under `--ticket`,
 /// when a repository or its plans cannot be read.
-fn build(
-    options: &Options,
-    selected: Vec<PathBuf>,
-    named: bool,
-    plan_root: Option<&Path>,
-) -> Option<String> {
+fn build(options: &Options, selected: Vec<PathBuf>, plan_root: Option<&Path>) -> Option<String> {
+    let named = !options.repos.is_empty();
     let filtering = !options.tickets.is_empty();
     // Listing the whole root already shows every repository, so the
     // per-repository scan of the others for plans that name it is skipped,
@@ -447,8 +451,9 @@ struct Worktree {
     bare: bool,
 }
 
-fn worktrees(dir: &Path) -> Vec<Worktree> {
-    let text = git::stdout_in(dir, &["worktree", "list", "--porcelain"]).unwrap_or_default();
+/// The worktrees git lists, or `None` when `git worktree list` fails.
+fn worktrees(dir: &Path) -> Option<Vec<Worktree>> {
+    let text = git::stdout_in(dir, &["worktree", "list", "--porcelain"])?;
     let mut found: Vec<Worktree> = Vec::new();
     for line in text.lines() {
         if let Some(path) = line.strip_prefix("worktree ") {
@@ -470,7 +475,7 @@ fn worktrees(dir: &Path) -> Vec<Worktree> {
             }
         }
     }
-    found
+    Some(found)
 }
 
 /// A branch the listing found, with its tip time and the full ref to read.
@@ -490,7 +495,8 @@ fn reference_of(listed: &[Unmerged], branch: &str) -> String {
 
 /// Branches not merged into `default`, with their tip commit time in epoch
 /// seconds, freshest first. A local branch and its `origin/` twin are one.
-fn unmerged_branches(dir: &Path, default: &str, default_name: &str) -> Vec<Unmerged> {
+/// `None` when the listing fails.
+fn unmerged_branches(dir: &Path, default: &str, default_name: &str) -> Option<Vec<Unmerged>> {
     let listing = git::stdout_in(
         dir,
         &[
@@ -501,8 +507,7 @@ fn unmerged_branches(dir: &Path, default: &str, default_name: &str) -> Vec<Unmer
             "refs/heads",
             "refs/remotes/origin",
         ],
-    )
-    .unwrap_or_default();
+    )?;
     let mut found: Vec<Unmerged> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     for line in listing.lines() {
@@ -536,7 +541,7 @@ fn unmerged_branches(dir: &Path, default: &str, default_name: &str) -> Vec<Unmer
         }
     }
     found.sort_by(|a, b| b.tip.cmp(&a.tip).then_with(|| a.name.cmp(&b.name)));
-    found
+    Some(found)
 }
 
 /// An active plan file a branch adds, and the repositories it names.
@@ -574,8 +579,8 @@ fn ticketed_plans(
     dir: &Path,
     default: &str,
     reference: &str,
+    deadline: Instant,
 ) -> Result<Vec<(String, Ticket)>, String> {
-    let deadline = Instant::now() + LOOKUP_BUDGET;
     git::ticketed_added_plans(dir, default, reference, deadline).map(|plans| {
         plans
             .into_iter()
@@ -734,10 +739,13 @@ fn report(
             })
             .collect()
     };
-    let listed = if default.is_some() {
-        unmerged_branches(dir, &default_ref_name, &default_name)
-    } else {
-        Vec::new()
+    let listed = match default {
+        Some(_) => match unmerged_branches(dir, &default_ref_name, &default_name) {
+            Some(listed) => listed,
+            None if filtering => return Err("cannot list the unmerged branches".to_string()),
+            None => Vec::new(),
+        },
+        None => Vec::new(),
     };
     let plans_of = |branch: &str| {
         if default.is_some() {
@@ -747,22 +755,21 @@ fn report(
         }
     };
     let mut own_plan_files: Vec<String> = Vec::new();
-    let failure: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
-    // The plans' tickets on a branch: an unreadable plan is an error only when
-    // tickets were asked for, as `plans_of` hides it today.
-    let tickets_of = |branch: &str| -> Vec<(String, Ticket)> {
+    // Under --ticket every plan read shares one deadline, so the answer comes
+    // within one budget however many branches are live; the full board keeps a
+    // budget per branch, as its plan reads do.
+    let ticket_deadline = filtering.then(|| Instant::now() + LOOKUP_BUDGET);
+    let tickets_of = |branch: &str| -> Result<Vec<(String, Ticket)>, String> {
         if default.is_none() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        match ticketed_plans(dir, &default_ref_name, &reference_of(&listed, branch)) {
-            Ok(found) => found,
-            Err(why) => {
-                if filtering {
-                    failure.borrow_mut().get_or_insert(why);
-                }
-                Vec::new()
-            }
-        }
+        let deadline = ticket_deadline.unwrap_or_else(|| Instant::now() + LOOKUP_BUDGET);
+        ticketed_plans(
+            dir,
+            &default_ref_name,
+            &reference_of(&listed, branch),
+            deadline,
+        )
     };
     let wanted = |tickets: &[(String, Ticket)]| {
         tickets
@@ -770,7 +777,11 @@ fn report(
             .any(|(_, t)| options.tickets.contains(&t.key))
     };
 
-    let trees: Vec<Worktree> = worktrees(dir).into_iter().filter(|t| !t.bare).collect();
+    let trees: Vec<Worktree> = match worktrees(dir) {
+        Some(trees) => trees.into_iter().filter(|t| !t.bare).collect(),
+        None if filtering => return Err("cannot list the worktrees".to_string()),
+        None => Vec::new(),
+    };
     let checked_out: HashSet<&str> = trees.iter().filter_map(|t| t.branch.as_deref()).collect();
     let window = options.since.as_secs();
     let live: Vec<(&Unmerged, Vec<Session>)> = listed
@@ -793,13 +804,10 @@ fn report(
     let mut held: HashMap<String, Vec<(String, Ticket)>> = HashMap::new();
     if filtering {
         for (branch, _) in &candidates {
-            let tickets = tickets_of(branch);
+            let tickets = tickets_of(branch)?;
             if wanted(&tickets) {
                 held.insert(branch.clone(), tickets);
             }
-        }
-        if let Some(why) = failure.borrow_mut().take() {
-            return Err(why);
         }
         candidates.retain(|(branch, _)| held.contains_key(branch));
     }
@@ -830,7 +838,13 @@ fn report(
         let tickets = match held.remove(&branch) {
             Some(tickets) => tickets,
             None if filtering => Vec::new(),
-            None => tree.branch.as_deref().map(tickets_of).unwrap_or_default(),
+            // The full board lists what it can read: an unreadable plan only
+            // drops that branch's tickets, as `plans_of` drops its titles.
+            None => tree
+                .branch
+                .as_deref()
+                .map(|b| tickets_of(b).unwrap_or_default())
+                .unwrap_or_default(),
         };
         let tip_age_secs = tree.branch.as_ref().and_then(|b| {
             let committed: u64 = git::stdout_in(
@@ -874,7 +888,7 @@ fn report(
         let tickets = match held.remove(branch.as_str()) {
             Some(tickets) => tickets,
             None if filtering => continue,
-            None => tickets_of(branch),
+            None => tickets_of(branch).unwrap_or_default(),
         };
         let plan_refs = plans_of(branch);
         own_plan_files.extend(plan_refs.iter().map(|p| p.file.clone()));
@@ -890,9 +904,6 @@ fn report(
             owner: None,
             pushed: pushed_of(branch),
         });
-    }
-    if let Some(why) = failure.borrow_mut().take() {
-        return Err(why);
     }
     entries.extend(sibling_plans(
         identity.clone().unwrap_or_else(|| real(&dir.join(".git"))),
@@ -1084,15 +1095,19 @@ fn sibling_plans(
                 .into_iter()
                 .filter(|p| p.repos.iter().any(|r| r == name) && !own_plan_files.contains(&p.file))
                 .collect();
-            let tickets: Vec<Ticket> = ticketed_plans(&sibling, &refs.default_ref_name, &reference)
-                .unwrap_or_default() // a sibling's unreadable plans only drop its tickets from the listing
-                .into_iter()
-                .filter(|(file, _)| {
-                    let base = file.rsplit('/').next().unwrap_or(file);
-                    named.iter().any(|p| p.file == base)
-                })
-                .map(|(_, t)| t)
-                .collect();
+            let deadline = Instant::now() + LOOKUP_BUDGET;
+            // The sibling scan runs only on the full board (never under
+            // --ticket), so an unreadable plan only drops its tickets here.
+            let tickets: Vec<Ticket> =
+                ticketed_plans(&sibling, &refs.default_ref_name, &reference, deadline)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|(file, _)| {
+                        let base = file.rsplit('/').next().unwrap_or(file);
+                        named.iter().any(|p| p.file == base)
+                    })
+                    .map(|(_, t)| t)
+                    .collect();
             let titles: Vec<String> = named.into_iter().map(|p| p.title).collect();
             if !titles.is_empty() {
                 found.push(Entry {

@@ -730,6 +730,10 @@ fn an_unreadable_requested_repository_exits_one_with_nothing_on_stdout() {
     assert_eq!(out.status.code(), Some(0));
     let out = world.board(&world.top, &["--repo", "a", "--ticket", "", "--json"]);
     assert_eq!(out.status.code(), Some(2));
+    // An option's value is never read as --help.
+    let out = world.board(&world.top, &["--repo", "a", "--ticket", "-h", "--json"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "[]");
 }
 
 #[test]

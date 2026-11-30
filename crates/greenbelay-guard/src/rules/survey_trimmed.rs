@@ -12,7 +12,12 @@
 //! The rule is a text match on command names: it imports nothing from relais
 //! or greengate (ADR-0091, under the tool boundaries of ADR-0075). The
 //! surveyed commands are one table, [`SURVEYS`]. `pipefail` exempts nothing,
-//! because the defect is the cut rows, not the exit status.
+//! because the defect is the cut rows, not the exit status. A `grep` before
+//! the cut does not exempt it either: `board | grep x | head` still cuts.
+//!
+//! Known limit: the subcommand is read as the leading words that are not
+//! flags, so a global option with a value before it (`relais --dir d
+//! programme list | head`) is not matched.
 
 use std::ops::Range;
 

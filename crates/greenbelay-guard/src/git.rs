@@ -744,7 +744,8 @@ pub fn ticketed_added_plans(
                     dir.display()
                 )
             })?;
-        if let Some((key, plan_id)) = ticket_of(&text) {
+        let ticket = ticket_of(&text).map_err(|why| format!("{file} at {reference}: {why}"))?;
+        if let Some((key, plan_id)) = ticket {
             found.push(TicketedPlan {
                 file: file.to_string(),
                 key,
@@ -755,10 +756,14 @@ pub fn ticketed_added_plans(
     Ok(found)
 }
 
-/// One front-matter value: the key compared exactly after trimming, the value
-/// after the first colon, without a trailing `# comment` or surrounding quotes.
+/// One top-level front-matter value: the key compared exactly after trimming
+/// (an indented line is a nested key and never matches), the value after the
+/// first colon, without a trailing `# comment` or surrounding quotes.
 fn front_value(front: &str, wanted: &str) -> Option<String> {
     front.lines().find_map(|line| {
+        if line.starts_with([' ', '\t']) {
+            return None;
+        }
         let (key, value) = line.split_once(':')?;
         if key.trim() != wanted {
             return None;
@@ -774,17 +779,32 @@ fn front_value(front: &str, wanted: &str) -> Option<String> {
     })
 }
 
-/// `(ticket, plan id)` of a plan that is `active` or `done` and has a ticket.
-fn ticket_of(text: &str) -> Option<(String, Option<String>)> {
-    let rest = text.strip_prefix("---\n")?;
-    let (front, _) = rest.split_once("\n---\n")?;
-    let status = front_value(front, "status")?;
+/// `(ticket, plan id)` of a plan that is `active` or `done` and has a ticket;
+/// `Ok(None)` for any other plan, or one with no front matter. A front matter
+/// that opens but never closes is an error: read as "no ticket", it would
+/// answer "nobody holds it" for a plan that may hold one.
+fn ticket_of(text: &str) -> Result<Option<(String, Option<String>)>, String> {
+    let text = text.replace("\r\n", "\n");
+    let Some(rest) = text.strip_prefix("---\n") else {
+        return Ok(None);
+    };
+    let front = match rest.split_once("\n---\n") {
+        Some((front, _)) => front,
+        None => rest
+            .strip_suffix("\n---")
+            .ok_or("its front matter does not close")?,
+    };
+    let Some(status) = front_value(front, "status") else {
+        return Ok(None);
+    };
     if status != "active" && status != "done" {
-        return None;
+        return Ok(None);
     }
-    let key = front_value(front, "ticket")?;
+    let Some(key) = front_value(front, "ticket") else {
+        return Ok(None);
+    };
     let plan_id = front_value(front, "canonical-plan-id").or_else(|| front_value(front, "plan-id"));
-    Some((key, plan_id))
+    Ok(Some((key, plan_id)))
 }
 
 /// The title of an `active` plan, `None` for any other status or no heading.
@@ -884,7 +904,30 @@ mod tests {
     use super::*;
 
     fn ticket(front: &str) -> Option<(String, Option<String>)> {
-        ticket_of(&format!("---\n{front}\n---\nbody\n"))
+        ticket_of(&format!("---\n{front}\n---\nbody\n")).expect("front matter closes")
+    }
+
+    #[test]
+    fn crlf_and_a_closing_fence_at_the_end_still_read() {
+        let crlf = ticket_of("---\r\nstatus: active\r\nticket: a:b/c\r\n---\r\n# T\r\n");
+        assert_eq!(crlf.unwrap().unwrap().0, "a:b/c");
+        let at_end = ticket_of("---\nstatus: done\nticket: a:b/c\n---");
+        assert_eq!(at_end.unwrap().unwrap().0, "a:b/c");
+    }
+
+    #[test]
+    fn an_unclosed_front_matter_is_an_error_and_none_at_all_is_no_ticket() {
+        assert!(ticket_of("---\nstatus: active\nticket: a:b/c\n# T\n").is_err());
+        assert_eq!(ticket_of("# A plan with no front matter\n"), Ok(None));
+    }
+
+    #[test]
+    fn an_indented_key_is_nested_and_never_the_top_level_one() {
+        assert_eq!(
+            ticket("status: active\nextra:\n  ticket: a:b/c"),
+            None,
+            "a nested ticket is not the plan's"
+        );
     }
 
     #[test]
