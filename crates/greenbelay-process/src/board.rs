@@ -1,6 +1,12 @@
-//! `amont-agent board [--repo <name>...] [--since <dur>] [--fetch] [--json]`:
+//! `greenbelay board [--repo <name>...] [--since <dur>] [--ticket <key>...]
+//! [--fetch] [--json]`:
 //! the work in flight per repository and what landed recently, derived from
 //! git and the session activity files on every call (decisions ADR-0051).
+//! Each entry also reports the `ticket:` keys of the plans its branch adds
+//! (status `active` or `done`) and the age of its tip commit. With `--ticket`
+//! only the entries holding a requested key are kept, and the command exits 1,
+//! printing nothing on stdout, when a requested repository or its plans cannot
+//! be read.
 //! Read-only: `--fetch` (`git fetch --prune origin -q`) updates and prunes
 //! remote-tracking refs and nothing else; the
 //! activity files are only read, through `greenbelay_guard::activity`.
@@ -31,7 +37,7 @@ pub const USAGE: &str = concat!(
     "\
 usage: ",
     greenbelay_guard::bin!(),
-    " board [--repo <name>...] [--since <dur>] [--fetch] [--json]
+    " board [--repo <name>...] [--since <dur>] [--ticket <key>...] [--fetch] [--json]
 
 The work in flight per repository, and what landed recently, derived from git
 and the session activity files on every call. Read-only.
@@ -42,7 +48,8 @@ checked out in a worktree, or a session's latest activity line names it. A
 branch whose whole change is already on the default branch as one commit
 (same stable patch-id: a squash merge) is merged: left out, or, when a worktree
 holds it, listed with `(merged: git worktree remove <path>)`. Per entry: the
-path, the branch, the active plan's title, `programme <slug> ticket <id>` for a prog/<slug>/<id>
+path, the branch, the active plan's title, `ticket <key>` for each plan that
+names the programme ticket it resolves, `programme <slug> ticket <id>` for a prog/<slug>/<id>
 branch, and the sessions whose latest activity line names that worktree, each
 with its last-seen age. A branch older than --since that is not
 checked out and that no session names is left out. The sibling repositories
@@ -57,21 +64,35 @@ Just landed: the first-parent commits of the default branch within --since.
                   repeatable. Without it: the working directory's repository,
                   else every repository directly under the plan root.
   --since <dur>   the window: 45s, 90m, 3h, 2d (default 48h)
+  --ticket <key>  keep only the entries whose plans name this ticket key
+                  (`<map-repo>:<slug>/<id>`, exact); repeatable. Skips the
+                  sibling scan and the landed list, and leaves out a branch
+                  that reads as merged. A repository with no matching entry
+                  is left out, so nothing matching prints `[]` with --json.
   --fetch         run `git fetch --prune origin -q` on the selected
                   repositories first (up to 4 at once)
   --json          one JSON array on stdout: {repo, path, worktrees: [{path,
-                  branch, merged, plans: [title], programme_ticket, sessions:
-                  [{id, last_seen_secs}]}], landed: [{sha, subject, age_secs}]}
+                  branch, merged, plans: [title], tickets: [{key, plan_id}],
+                  tip_age_secs, programme_ticket, sessions: [{id,
+                  last_seen_secs}]}], landed: [{sha, subject, age_secs}]}.
+                  tip_age_secs is null for a detached head or when unknown;
+                  plan_id is null when the plan has none. In text, each
+                  repository opens with a count line: entries in flight, how
+                  many have a plan, and the commits landed.
 
 A repository with nothing in flight and nothing landed prints nothing unless
 it was named with --repo. Exit 0 unless the command itself fails (2 on a usage
-error); an unreadable repository is reported on stderr and skipped.
+error); without --ticket an unreadable repository is reported on stderr and
+skipped. With --ticket, exit 1 (nothing on stdout) when a requested repository
+is not a readable git repository, its default branch cannot be read, or a
+plan cannot be read.
 "
 );
 
 struct Options {
     repos: Vec<String>,
     since: Duration,
+    tickets: Vec<String>,
     fetch: bool,
     json: bool,
 }
@@ -86,6 +107,7 @@ fn parse(args: &[String]) -> Parsed {
     let mut options = Options {
         repos: Vec::new(),
         since: DEFAULT_SINCE,
+        tickets: Vec::new(),
         fetch: false,
         json: false,
     };
@@ -101,11 +123,16 @@ fn parse(args: &[String]) -> Parsed {
         match flag {
             "--fetch" => options.fetch = true,
             "--json" => options.json = true,
-            "--repo" | "--since" => {
+            "--repo" | "--since" | "--ticket" => {
                 let Some(value) = inline.or_else(|| rest.next().cloned()) else {
                     return Parsed::Usage(format!("{flag} needs a value"));
                 };
-                if flag == "--repo" {
+                if flag == "--ticket" {
+                    if value.trim().is_empty() {
+                        return Parsed::Usage("--ticket needs a non-empty key".to_string());
+                    }
+                    options.tickets.push(value);
+                } else if flag == "--repo" {
                     if !crate::plan_review::valid_name(&value) {
                         return Parsed::Usage(format!("`{value}` is not a repository name"));
                     }
@@ -136,6 +163,10 @@ struct Entry {
     path: Option<PathBuf>,
     branch: String,
     plans: Vec<String>,
+    /// The programme tickets the branch's plans name.
+    tickets: Vec<Ticket>,
+    /// Seconds since the branch tip commit, when known.
+    tip_age_secs: Option<u64>,
     sessions: Vec<Session>,
     /// The branch's whole change is already on the default branch.
     merged: bool,
@@ -143,6 +174,13 @@ struct Entry {
     owner: Option<SeenOwner>,
     /// The newest recorded push of this branch in this repository.
     pushed: Option<owner::pushes::Pushed>,
+}
+
+/// A `ticket:` key a plan carries, with the plan's id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Ticket {
+    key: String,
+    plan_id: Option<String>,
 }
 
 /// A worktree's owner record as the board read it.
@@ -206,13 +244,43 @@ pub fn run(args: &[OsString]) -> ExitCode {
     let Some(selected) = select(&options.repos, root.as_deref()) else {
         return ExitCode::from(1);
     };
+    let Some(output) = build(&options, selected, named, root.as_deref()) else {
+        return ExitCode::from(1);
+    };
+    let mut out = std::io::stdout();
+    match write!(out, "{output}") {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{BIN}: board: cannot write output: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// The board's whole stdout for the selected repositories, or `None` (after
+/// saying why on stderr) when the command must exit 1: only under `--ticket`,
+/// when a repository or its plans cannot be read.
+fn build(
+    options: &Options,
+    selected: Vec<PathBuf>,
+    named: bool,
+    plan_root: Option<&Path>,
+) -> Option<String> {
+    let filtering = !options.tickets.is_empty();
     // Listing the whole root already shows every repository, so the
-    // per-repository scan of the others for plans that name it is skipped.
+    // per-repository scan of the others for plans that name it is skipped,
+    // as it is when only the entries holding a ticket are wanted.
     let whole_root = !named && selected.len() > 1;
-    let sibling_root = if whole_root { None } else { root.as_deref() };
+    let sibling_root = if whole_root || filtering {
+        None
+    } else {
+        plan_root
+    };
     let sessions = activity::latest_all();
     let now = SystemTime::now();
     let mut readable: Vec<PathBuf> = Vec::new();
+    let mut failed = false;
     for dir in selected {
         if git::stdout_in(&dir, &["rev-parse", "--git-dir"]).is_none() {
             eprintln!(
@@ -222,35 +290,40 @@ pub fn run(args: &[OsString]) -> ExitCode {
                 ),
                 dir.display()
             );
+            failed |= filtering;
             continue;
         }
         readable.push(dir);
     }
+    if failed {
+        return None;
+    }
     if options.fetch {
         fetch_all(&readable);
     }
-    let reports: Vec<Report> = readable
-        .iter()
-        .map(|dir| report(dir, &options, &sessions, now, sibling_root))
-        .collect();
-    let mut reports = reports;
-    if !named {
-        reports.retain(|r| !r.entries.is_empty() || !r.landed.is_empty());
-    }
-    let mut out = std::io::stdout();
-    let written = if options.json {
-        writeln!(out, "{}", to_json(&reports))
-    } else {
-        write!(out, "{}", to_text(&reports, options.since))
-    };
-    match written {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("{BIN}: board: cannot write output: {e}");
-            ExitCode::from(1)
+    let mut reports: Vec<Report> = Vec::new();
+    for dir in &readable {
+        match report(dir, options, &sessions, now, sibling_root) {
+            Ok(report) => reports.push(report),
+            Err(why) => {
+                eprintln!("{BIN}: board: {}: {why}", repo_name(dir));
+                failed = true;
+            }
         }
     }
+    if failed {
+        return None;
+    }
+    if filtering {
+        reports.retain(|r| !r.entries.is_empty());
+    } else if !named {
+        reports.retain(|r| !r.entries.is_empty() || !r.landed.is_empty());
+    }
+    Some(if options.json {
+        format!("{}\n", to_json(&reports))
+    } else {
+        to_text(&reports, options.since)
+    })
 }
 
 /// The repository directories to report on, or `None` (after saying why)
@@ -496,6 +569,29 @@ fn active_plans(dir: &Path, default: &str, reference: &str) -> Vec<PlanRef> {
         .collect()
 }
 
+/// The tickets the plans `reference` adds name, mapped from the git reading.
+fn ticketed_plans(
+    dir: &Path,
+    default: &str,
+    reference: &str,
+) -> Result<Vec<(String, Ticket)>, String> {
+    let deadline = Instant::now() + LOOKUP_BUDGET;
+    git::ticketed_added_plans(dir, default, reference, deadline).map(|plans| {
+        plans
+            .into_iter()
+            .map(|plan| {
+                (
+                    plan.file,
+                    Ticket {
+                        key: plan.key,
+                        plan_id: plan.plan_id,
+                    },
+                )
+            })
+            .collect()
+    })
+}
+
 /// The branches among `candidates` (name, ref) whose whole change from the
 /// merge-base is already on `default` as one non-merge commit: the same
 /// `git patch-id --stable`. A squash merge reads as merged this way. Nothing is
@@ -581,12 +677,16 @@ fn report(
     sessions: &[Seen],
     now: SystemTime,
     plan_root: Option<&Path>,
-) -> Report {
+) -> Result<Report, String> {
+    let filtering = !options.tickets.is_empty();
     let name = dir
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let default = git::default_ref(dir, Instant::now() + LOOKUP_BUDGET);
+    if filtering && default.is_none() {
+        return Err("cannot read the default branch".to_string());
+    }
     let (default_ref_name, default_name) = default.clone().unwrap_or_default();
     let now_epoch = now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let store = Store::ambient();
@@ -647,6 +747,28 @@ fn report(
         }
     };
     let mut own_plan_files: Vec<String> = Vec::new();
+    let failure: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
+    // The plans' tickets on a branch: an unreadable plan is an error only when
+    // tickets were asked for, as `plans_of` hides it today.
+    let tickets_of = |branch: &str| -> Vec<(String, Ticket)> {
+        if default.is_none() {
+            return Vec::new();
+        }
+        match ticketed_plans(dir, &default_ref_name, &reference_of(&listed, branch)) {
+            Ok(found) => found,
+            Err(why) => {
+                if filtering {
+                    failure.borrow_mut().get_or_insert(why);
+                }
+                Vec::new()
+            }
+        }
+    };
+    let wanted = |tickets: &[(String, Ticket)]| {
+        tickets
+            .iter()
+            .any(|(_, t)| options.tickets.contains(&t.key))
+    };
 
     let trees: Vec<Worktree> = worktrees(dir).into_iter().filter(|t| !t.bare).collect();
     let checked_out: HashSet<&str> = trees.iter().filter_map(|t| t.branch.as_deref()).collect();
@@ -660,12 +782,27 @@ fn report(
             (recent || !named.is_empty()).then_some((b, named))
         })
         .collect();
-    let candidates: Vec<(String, String)> = listed
+    let mut candidates: Vec<(String, String)> = listed
         .iter()
         .filter(|b| checked_out.contains(b.name.as_str()))
         .chain(live.iter().map(|(b, _)| *b))
         .map(|b| (b.name.clone(), b.reference.clone()))
         .collect();
+    // Tickets are read per candidate first, so the costly merged check runs
+    // only on the entries that hold a requested key.
+    let mut held: HashMap<String, Vec<(String, Ticket)>> = HashMap::new();
+    if filtering {
+        for (branch, _) in &candidates {
+            let tickets = tickets_of(branch);
+            if wanted(&tickets) {
+                held.insert(branch.clone(), tickets);
+            }
+        }
+        if let Some(why) = failure.borrow_mut().take() {
+            return Err(why);
+        }
+        candidates.retain(|(branch, _)| held.contains_key(branch));
+    }
     let merged = if default.is_some() {
         merged_branches(dir, &default_ref_name, &candidates)
     } else {
@@ -680,10 +817,31 @@ fn report(
         if index == 0 && on_default && tree_sessions.is_empty() {
             continue;
         }
+        if filtering && !tree.branch.as_ref().is_some_and(|b| held.contains_key(b)) {
+            continue;
+        }
         let branch = tree
             .branch
             .clone()
             .unwrap_or_else(|| "detached".to_string());
+        if filtering && merged.contains(&branch) {
+            continue;
+        }
+        let tickets = match held.remove(&branch) {
+            Some(tickets) => tickets,
+            None if filtering => Vec::new(),
+            None => tree.branch.as_deref().map(tickets_of).unwrap_or_default(),
+        };
+        let tip_age_secs = tree.branch.as_ref().and_then(|b| {
+            let committed: u64 = git::stdout_in(
+                dir,
+                &["log", "-1", "--format=%ct", &format!("refs/heads/{b}")],
+            )?
+            .trim()
+            .parse()
+            .ok()?;
+            Some(now_epoch.saturating_sub(committed))
+        });
         let plan_refs = tree.branch.as_deref().map(plans_of).unwrap_or_default();
         own_plan_files.extend(plan_refs.iter().map(|p| p.file.clone()));
         let plans = plan_refs.into_iter().map(|p| p.title).collect();
@@ -697,14 +855,27 @@ fn report(
             pushed,
             branch,
             plans,
+            tickets: tickets.into_iter().map(|(_, t)| t).collect(),
+            tip_age_secs,
             sessions: tree_sessions,
             owner,
         });
     }
-    for (Unmerged { name: branch, .. }, named) in live {
+    for (
+        Unmerged {
+            name: branch, tip, ..
+        },
+        named,
+    ) in live
+    {
         if merged.contains(branch.as_str()) {
             continue;
         }
+        let tickets = match held.remove(branch.as_str()) {
+            Some(tickets) => tickets,
+            None if filtering => continue,
+            None => tickets_of(branch),
+        };
         let plan_refs = plans_of(branch);
         own_plan_files.extend(plan_refs.iter().map(|p| p.file.clone()));
         let plans: Vec<String> = plan_refs.into_iter().map(|p| p.title).collect();
@@ -712,11 +883,16 @@ fn report(
             path: None,
             branch: branch.clone(),
             plans,
+            tickets: tickets.into_iter().map(|(_, t)| t).collect(),
+            tip_age_secs: Some(now_epoch.saturating_sub(*tip)),
             sessions: named,
             merged: false,
             owner: None,
             pushed: pushed_of(branch),
         });
+    }
+    if let Some(why) = failure.borrow_mut().take() {
+        return Err(why);
     }
     entries.extend(sibling_plans(
         identity.clone().unwrap_or_else(|| real(&dir.join(".git"))),
@@ -726,17 +902,17 @@ fn report(
         options.since,
         now_epoch,
     ));
-    let landed = if default.is_some() {
+    let landed = if default.is_some() && !filtering {
         landed(dir, &default_ref_name, options.since, now_epoch)
     } else {
         Vec::new()
     };
-    Report {
+    Ok(Report {
         name,
         path: dir.to_path_buf(),
         entries,
         landed,
-    }
+    })
 }
 
 /// What one `for-each-ref` call reads of a sibling repository.
@@ -894,7 +1070,7 @@ fn sibling_plans(
         }
         let command: Vec<&str> = command.iter().map(String::as_str).collect();
         let unmerged = git::stdout_in(&sibling, &command).unwrap_or_default();
-        for (branch, _, _) in live {
+        for (branch, tip, _) in live {
             let local = format!("refs/heads/{branch}");
             let remote = format!("refs/remotes/origin/{branch}");
             let reference = if unmerged.lines().any(|l| l == local) {
@@ -904,16 +1080,27 @@ fn sibling_plans(
             } else {
                 continue;
             };
-            let titles: Vec<String> = active_plans(&sibling, &refs.default_ref_name, &reference)
+            let named: Vec<PlanRef> = active_plans(&sibling, &refs.default_ref_name, &reference)
                 .into_iter()
                 .filter(|p| p.repos.iter().any(|r| r == name) && !own_plan_files.contains(&p.file))
-                .map(|p| p.title)
                 .collect();
+            let tickets: Vec<Ticket> = ticketed_plans(&sibling, &refs.default_ref_name, &reference)
+                .unwrap_or_default() // a sibling's unreadable plans only drop its tickets from the listing
+                .into_iter()
+                .filter(|(file, _)| {
+                    let base = file.rsplit('/').next().unwrap_or(file);
+                    named.iter().any(|p| p.file == base)
+                })
+                .map(|(_, t)| t)
+                .collect();
+            let titles: Vec<String> = named.into_iter().map(|p| p.title).collect();
             if !titles.is_empty() {
                 found.push(Entry {
                     path: None,
                     branch: format!("{sibling_name}:{branch}"),
                     plans: titles,
+                    tickets,
+                    tip_age_secs: Some(now_epoch.saturating_sub(*tip)),
                     sessions: Vec::new(),
                     merged: false,
                     owner: None,
@@ -1049,6 +1236,18 @@ fn to_text_at(reports: &[Report], since: Duration, now_epoch: u64) -> String {
     let mut out = String::new();
     for report in reports {
         out.push_str(&format!("{} ({})\n", report.name, report.path.display()));
+        let with_plan = report
+            .entries
+            .iter()
+            .filter(|e| !e.plans.is_empty() || !e.tickets.is_empty())
+            .count();
+        out.push_str(&format!(
+            "  {}: {} in flight ({with_plan} with a plan), {} landed in {}\n",
+            report.name,
+            report.entries.len(),
+            report.landed.len(),
+            ago(since.as_secs())
+        ));
         if report.entries.is_empty() && report.landed.is_empty() {
             out.push_str("  nothing in flight, nothing landed\n");
             continue;
@@ -1096,6 +1295,9 @@ fn to_text_at(reports: &[Report], since: Duration, now_epoch: u64) -> String {
             for plan in &entry.plans {
                 out.push_str(&format!("      plan: {plan}\n"));
             }
+            for ticket in &entry.tickets {
+                out.push_str(&format!("      ticket {}\n", ticket.key));
+            }
             for session in &entry.sessions {
                 out.push_str(&format!(
                     "      session {} (seen {} ago)\n",
@@ -1138,6 +1340,8 @@ fn to_json(reports: &[Report]) -> String {
                         "branch": entry.branch,
                         "merged": entry.merged,
                         "plans": entry.plans,
+                        "tickets": entry.tickets.iter().map(|t| json!({"key": t.key, "plan_id": t.plan_id})).collect::<Vec<_>>(),
+                        "tip_age_secs": entry.tip_age_secs,
                         "programme_ticket": entry.programme_ticket(),
                         "sessions": sessions,
                         "owner": entry.owner.as_ref().map(owner_json),
@@ -1176,6 +1380,8 @@ mod tests {
             path: None,
             branch: branch.to_string(),
             plans: Vec::new(),
+            tickets: Vec::new(),
+            tip_age_secs: None,
             sessions: Vec::new(),
             merged: false,
             owner: None,
@@ -1309,6 +1515,8 @@ mod tests {
                         path: Some(path),
                         branch: format!("feat/{tree}"),
                         plans: Vec::new(),
+                        tickets: Vec::new(),
+                        tip_age_secs: None,
                         sessions: Vec::new(),
                         merged: false,
                         pushed: None,

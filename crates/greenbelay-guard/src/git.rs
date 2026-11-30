@@ -692,6 +692,101 @@ pub fn active_added_plans(
         .collect()
 }
 
+/// A plan a ref adds that names the programme ticket it resolves.
+#[derive(Debug, PartialEq, Eq)]
+pub struct TicketedPlan {
+    /// The path relative to the repository root.
+    pub file: String,
+    /// The front matter's `ticket:` value, whole.
+    pub key: String,
+    /// The canonical plan's id for a pointer plan, else the plan's own.
+    pub plan_id: Option<String>,
+}
+
+/// The plans `reference` adds under `docs/plans` relative to `default` whose
+/// status is `active` or `done` and that carry a `ticket:` key, in path order.
+/// Unlike [`added_plans`], a failed or overdue diff or `show` is an error: the
+/// caller must not read a partial answer as complete.
+pub fn ticketed_added_plans(
+    dir: &std::path::Path,
+    default: &str,
+    reference: &str,
+    deadline: Instant,
+) -> Result<Vec<TicketedPlan>, String> {
+    let range = format!("{default}...{reference}");
+    let added = stdout_bounded(
+        dir,
+        &[
+            "diff",
+            "--name-only",
+            "--diff-filter=A",
+            &range,
+            "--",
+            "docs/plans",
+        ],
+        deadline,
+    )
+    .ok_or_else(|| {
+        format!(
+            "`git diff {range}` failed or timed out in {}",
+            dir.display()
+        )
+    })?;
+    let mut found = Vec::new();
+    for file in added
+        .lines()
+        .filter(|file| file.ends_with(".md") && !file.ends_with("README.md"))
+    {
+        let text = stdout_bounded(dir, &["show", &format!("{reference}:{file}")], deadline)
+            .ok_or_else(|| {
+                format!(
+                    "`git show {reference}:{file}` failed or timed out in {}",
+                    dir.display()
+                )
+            })?;
+        if let Some((key, plan_id)) = ticket_of(&text) {
+            found.push(TicketedPlan {
+                file: file.to_string(),
+                key,
+                plan_id,
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// One front-matter value: the key compared exactly after trimming, the value
+/// after the first colon, without a trailing `# comment` or surrounding quotes.
+fn front_value(front: &str, wanted: &str) -> Option<String> {
+    front.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        if key.trim() != wanted {
+            return None;
+        }
+        let value = value
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_matches(['"', '\''])
+            .trim();
+        (!value.is_empty()).then(|| value.to_string())
+    })
+}
+
+/// `(ticket, plan id)` of a plan that is `active` or `done` and has a ticket.
+fn ticket_of(text: &str) -> Option<(String, Option<String>)> {
+    let rest = text.strip_prefix("---\n")?;
+    let (front, _) = rest.split_once("\n---\n")?;
+    let status = front_value(front, "status")?;
+    if status != "active" && status != "done" {
+        return None;
+    }
+    let key = front_value(front, "ticket")?;
+    let plan_id = front_value(front, "canonical-plan-id").or_else(|| front_value(front, "plan-id"));
+    Some((key, plan_id))
+}
+
 /// The title of an `active` plan, `None` for any other status or no heading.
 fn active_plan_title(text: &str) -> Option<String> {
     let rest = text.strip_prefix("---\n")?;
@@ -787,6 +882,45 @@ mod tests {
     }
 
     use super::*;
+
+    fn ticket(front: &str) -> Option<(String, Option<String>)> {
+        ticket_of(&format!("---\n{front}\n---\nbody\n"))
+    }
+
+    #[test]
+    fn a_done_plan_keeps_its_ticket_and_other_statuses_drop_it() {
+        let done = ticket("status: done\nplan-id: p-1\nticket: m:s/t1");
+        assert_eq!(done, Some(("m:s/t1".into(), Some("p-1".into()))));
+        assert!(ticket("status: active\nticket: m:s/t1").is_some());
+        assert_eq!(ticket("status: abandoned\nticket: m:s/t1"), None);
+        assert_eq!(ticket("status: imported\nticket: m:s/t1"), None);
+        assert_eq!(ticket("status: active"), None);
+    }
+
+    #[test]
+    fn a_pointer_names_the_canonical_plan_and_no_id_is_none() {
+        let pointer =
+            ticket("status: active\nplan-id: p-own\ncanonical-plan-id: p-X\nticket: a:b/c");
+        assert_eq!(pointer.unwrap().1.as_deref(), Some("p-X"));
+        let bare = ticket("status: active\nticket: a:b/c").unwrap();
+        assert_eq!(bare.1, None);
+    }
+
+    #[test]
+    fn the_value_keeps_its_colons_and_loses_comments_and_quotes() {
+        let long = ticket("status: active\nticket: decisions:code-size-signals/t10-x");
+        assert_eq!(long.unwrap().0, "decisions:code-size-signals/t10-x");
+        let quoted = ticket("status: \"active\"\nticket: 'a:b/c' # why");
+        assert_eq!(quoted.unwrap().0, "a:b/c");
+    }
+
+    #[test]
+    fn keys_compare_exactly_so_plan_id_never_reads_canonical_plan_id() {
+        let only_canonical = ticket("status: active\nticket: a:b/c\ncanonical-plan-id: p-C");
+        assert_eq!(only_canonical.unwrap().1.as_deref(), Some("p-C"));
+        let own = ticket("status: active\nticket: a:b/c\nplan-id: p-own");
+        assert_eq!(own.unwrap().1.as_deref(), Some("p-own"));
+    }
 
     #[test]
     fn transient_covers_the_fork_pressure_kinds_and_nothing_else() {

@@ -257,6 +257,7 @@ fn the_plain_board_of_a_repository_is_written_word_for_word() {
     let got = scene.world.stdout(&["--repo", "a"]);
     let want = format!(
         "a ({a})
+  a: 3 in flight (1 with a plan), 1 landed in 2d
   in flight:
     {other_tree} [feat/other]
       session {two} (seen 2h 5m ago)
@@ -557,4 +558,196 @@ fn fetch_prunes_in_parallel_and_names_only_the_failing_repository() {
     assert_eq!(lines.len(), 1, "{stderr}");
     assert!(lines[0].starts_with("b:"), "{stderr}");
     assert!(!String::from_utf8_lossy(&out.stdout).contains("feat/gone"));
+}
+
+fn ticket_plan(status: &str, ticket: &str, id_line: &str) -> String {
+    format!("---\nstatus: {status}\n{id_line}\nticket: {ticket}\n---\n# Ticket plan\n")
+}
+
+/// A linked worktree `a-<slug>` on `branch` whose one commit adds a plan.
+fn tree_with_plan(world: &World, repo: &Path, slug: &str, branch: &str, plan: &str) -> PathBuf {
+    let tree = world.top.join(format!("a-{slug}"));
+    git(
+        repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            branch,
+            tree.to_str().unwrap(),
+        ],
+    );
+    commit_file(
+        &tree,
+        &format!("docs/plans/2026-11-30-{slug}.md"),
+        plan,
+        120,
+    );
+    tree
+}
+
+fn ticket_json(world: &World, args: &[&str]) -> serde_json::Value {
+    serde_json::from_str(&world.stdout(args)).expect("json")
+}
+
+#[test]
+fn ticket_keeps_the_done_plan_that_names_it_and_nothing_else() {
+    let world = World::new("ticket-done");
+    let a = world.repo("a");
+    let tree = tree_with_plan(
+        &world,
+        &a,
+        "x",
+        "feat/x",
+        &ticket_plan("done", "maprepo:slug/t1", "plan-id: p-1"),
+    );
+    tree_with_plan(&world, &a, "plain", "feat/plain", PLAN);
+    let got = ticket_json(
+        &world,
+        &["--repo", "a", "--ticket", "maprepo:slug/t1", "--json"],
+    );
+    let rows = got.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{got}");
+    assert_eq!(rows[0]["landed"], serde_json::json!([]), "{got}");
+    let trees = rows[0]["worktrees"].as_array().unwrap();
+    assert_eq!(trees.len(), 1, "{got}");
+    assert_eq!(trees[0]["path"], tree.display().to_string());
+    assert_eq!(
+        trees[0]["tickets"],
+        serde_json::json!([{"key": "maprepo:slug/t1", "plan_id": "p-1"}])
+    );
+    assert!(trees[0]["tip_age_secs"].as_u64().is_some(), "{got}");
+
+    let other = world.stdout(&["--repo", "a", "--ticket", "maprepo:slug/t2", "--json"]);
+    assert_eq!(other.trim(), "[]");
+    let text = world.stdout(&["--repo", "a", "--ticket", "maprepo:slug/t2"]);
+    assert_eq!(text, "");
+}
+
+#[test]
+fn an_abandoned_plan_holds_nothing() {
+    let world = World::new("ticket-abandoned");
+    let a = world.repo("a");
+    tree_with_plan(
+        &world,
+        &a,
+        "x",
+        "feat/x",
+        &ticket_plan("abandoned", "maprepo:slug/t1", "plan-id: p-1"),
+    );
+    let got = world.stdout(&["--repo", "a", "--ticket", "maprepo:slug/t1", "--json"]);
+    assert_eq!(got.trim(), "[]");
+}
+
+#[test]
+fn two_ticket_keys_keep_both_holders() {
+    let world = World::new("ticket-two");
+    let a = world.repo("a");
+    for (slug, key, id) in [
+        ("one", "m:s/t1", "plan-id: p-1"),
+        ("two", "m:s/t2", "plan-id: p-2"),
+        ("three", "m:s/t3", "plan-id: p-3"),
+    ] {
+        let branch = format!("feat/{slug}");
+        tree_with_plan(&world, &a, slug, &branch, &ticket_plan("active", key, id));
+    }
+    let got = ticket_json(
+        &world,
+        &[
+            "--repo",
+            "a",
+            "--ticket",
+            "m:s/t1",
+            "--ticket=m:s/t2",
+            "--json",
+        ],
+    );
+    let mut branches: Vec<&str> = got[0]["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["branch"].as_str().unwrap())
+        .collect();
+    branches.sort_unstable();
+    assert_eq!(branches, ["feat/one", "feat/two"], "{got}");
+}
+
+#[test]
+fn a_merged_holder_holds_nothing() {
+    let world = World::new("ticket-merged");
+    let a = world.repo("a");
+    git(&a, &["checkout", "-q", "-b", "feat/x"]);
+    commit_file(
+        &a,
+        "docs/plans/2026-11-30-x.md",
+        &ticket_plan("done", "m:s/t1", "plan-id: p-1"),
+        3600,
+    );
+    git(&a, &["checkout", "-q", "main"]);
+    git(&a, &["merge", "--squash", "-q", "feat/x"]);
+    git_at(&a, &["commit", "-q", "-m", "land x"], 1800);
+    let tree = world.top.join("a-x");
+    git(
+        &a,
+        &["worktree", "add", "-q", tree.to_str().unwrap(), "feat/x"],
+    );
+    let got = world.stdout(&["--repo", "a", "--ticket", "m:s/t1", "--json"]);
+    assert_eq!(got.trim(), "[]");
+}
+
+#[test]
+fn a_pointer_reports_its_canonical_plan_id() {
+    let world = World::new("ticket-pointer");
+    let a = world.repo("a");
+    let pointer = "---\ncanonical: d:docs/plans/x.md\nphases: [2]\nstatus: active\n\
+                   canonical-plan-id: p-X\nticket: d:s/t1\n---\nPart of the plan.\n";
+    tree_with_plan(&world, &a, "ptr", "feat/ptr", pointer);
+    let got = ticket_json(&world, &["--repo", "a", "--ticket", "d:s/t1", "--json"]);
+    assert_eq!(
+        got[0]["worktrees"][0]["tickets"][0]["plan_id"], "p-X",
+        "{got}"
+    );
+}
+
+#[test]
+fn an_unreadable_requested_repository_exits_one_with_nothing_on_stdout() {
+    let world = World::new("ticket-unreadable");
+    world.repo("a");
+    std::fs::create_dir_all(world.root.join("plain")).unwrap();
+    let out = world.board(
+        &world.top,
+        &["--repo", "plain", "--ticket", "m:s/t1", "--json"],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stdout.is_empty());
+    let out = world.board(&world.top, &["--repo", "plain", "--json"]);
+    assert_eq!(out.status.code(), Some(0));
+    let out = world.board(&world.top, &["--repo", "a", "--ticket", "", "--json"]);
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn the_text_board_opens_with_the_count_and_shows_the_ticket_line() {
+    let world = World::new("ticket-text");
+    let a = world.repo("a");
+    let plan = ticket_plan("active", "m:s/t1", "plan-id: p-1");
+    tree_with_plan(&world, &a, "x", "feat/x", &plan);
+    let text = world.stdout(&["--repo", "a"]);
+    let mut lines = text.lines();
+    assert!(lines.next().unwrap().starts_with("a ("), "{text}");
+    assert_eq!(
+        lines.next(),
+        Some("  a: 1 in flight (1 with a plan), 0 landed in 2d"),
+        "{text}"
+    );
+    assert!(
+        text.contains("      plan: Ticket plan\n      ticket m:s/t1\n"),
+        "{text}"
+    );
 }
