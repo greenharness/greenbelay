@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/blue-factory/t40-beacon-fire-tool-use-id
 repos: [greenbelay]
 adrs: [ADR-0090]
@@ -95,6 +95,12 @@ has no such field. Ticket: blue-factory t40.
   of its own (implementation review, out of the plan's scope).
 - 2026-12-01 — a rejected id degrades silently to `null` (quiet by default, no
   new output); `docs/configuration.md` states the rule.
+
+## Implementation review
+- implementation-review (opus): approve after two deltas; fixed relais.toml scope, plan claims, a same-line `let _` reason, `pub(crate)`; 115k tok, 116 s.
+- backend (sonnet): approve; weak `decide` test removed (it touched the real home); silent `null` deliberate; 49k tok, 26 s.
+- lang:rust (sonnet): approve; `enter(Option<&str>)`, `fire_line` validates, `try_with` in `Drop`; newtype deliberate: not needed; 53k tok, 24 s.
+- unix, tui (sonnet): approve; consent docs list the id; "A beacon never holds" wording; 51k + 53k tok, 28 s + 20 s.
 
 ## Outcome
 Shipped in three commits: the scope guard and wiring, the tests, and the docs and changelog. The pre-commit gate ran the full suite on each. Round-2 carried findings were done in Phase 2 (nested invalid scope, `catch_unwind`, same-env subprocess case). Surprise: relais verify timed out twice behind the heavy_local queue; the `relais.toml` budget raise for that goes in its own PR.
