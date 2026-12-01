@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v6.21.0
+
+greenbelay 6.21.0: a `harness.fire` beacon carries its call's `tool_use_id` (ADR-0090, blue-factory t40).
+
 - **A fire beacon carries its call's `tool_use_id`** (ADR-0090, blue-factory
   t40). A `harness.fire` spooled from a tool-call hook now holds the payload's
   `tool_use_id`, so the collector joins it to Claude Code's events per call,
