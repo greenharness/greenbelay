@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **A fire beacon carries its call's `tool_use_id`** (ADR-0090, blue-factory
+  t40). A `harness.fire` spooled from a tool-call hook now holds the payload's
+  `tool_use_id`, so the collector joins it to Claude Code's events per call,
+  not only per session. An id that is not 1 to 128 bytes of `[A-Za-z0-9_-]`,
+  or none, is written as `null` with no message; `harness.load` stays `null`.
+  The journal format and the beacon schema are unchanged. See
+  `docs/configuration.md`.
+
 ## v6.20.0
 
 greenbelay 6.20.0: the board reports a plan's ticket (`--ticket`, `tickets`, a count line), and the new rule `survey-trimmed` refuses a survey cut by `head` or `tail` (decisions ADR-0091).

@@ -74,7 +74,7 @@ has no such field. Ticket: blue-factory t40.
   case in `tests/beacons.rs` with a PreToolUse payload that asserts the
   spooled id and that stdout, stderr and exit code equal those of the same
   run without `tool_use_id`; one commit
-- [ ] Phase 3 — docs and changelog: `CHANGELOG.md`, `docs/configuration.md`
+- [x] Phase 3 — docs and changelog: `CHANGELOG.md`, `docs/configuration.md`
   where it describes the beacon fields, including that an id outside 1 to
   128 bytes of `[A-Za-z0-9_-]` is written as `null`; one commit
 
