@@ -396,7 +396,8 @@ impl Drop for CallScope {
     }
 }
 
-fn current_tool_use_id() -> Option<String> {
+/// The id of the call being decided on this thread, when it has a valid one.
+pub fn current_tool_use_id() -> Option<String> {
     CURRENT_TOOL_USE_ID.with(|cell| cell.borrow().clone())
 }
 
@@ -828,5 +829,58 @@ mod tests {
             "a symlinked lock is not written through"
         );
         let _ = fs::remove_dir_all(&dir); // scratch cleanup
+    }
+
+    #[test]
+    fn a_scope_carries_a_valid_id_and_restores_none_on_drop() {
+        assert_eq!(current_tool_use_id(), None);
+        {
+            let _scope = CallScope::enter("toolu_01-ab");
+            assert_eq!(current_tool_use_id().as_deref(), Some("toolu_01-ab"));
+        }
+        assert_eq!(current_tool_use_id(), None);
+    }
+
+    #[test]
+    fn the_id_is_one_to_128_bytes_of_a_safe_charset() {
+        let longest = "a".repeat(128);
+        let too_long = "a".repeat(129);
+        for (id, valid) in [
+            (longest.as_str(), true),
+            (too_long.as_str(), false),
+            ("", false),
+            ("has space", false),
+            ("quote\"id", false),
+            ("new\nline", false),
+            ("snow\u{2603}", false),
+        ] {
+            let _scope = CallScope::enter(id);
+            assert_eq!(current_tool_use_id().is_some(), valid, "{id:?}");
+        }
+    }
+
+    #[test]
+    fn a_nested_scope_restores_the_outer_id_even_when_the_inner_one_is_invalid() {
+        let _outer = CallScope::enter("outer");
+        {
+            let _inner = CallScope::enter("bad id");
+            assert_eq!(current_tool_use_id(), None);
+        }
+        assert_eq!(current_tool_use_id().as_deref(), Some("outer"));
+        {
+            let _inner = CallScope::enter("inner");
+            assert_eq!(current_tool_use_id().as_deref(), Some("inner"));
+        }
+        assert_eq!(current_tool_use_id().as_deref(), Some("outer"));
+    }
+
+    #[test]
+    fn a_panic_clears_the_scope_when_it_unwinds() {
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _scope = CallScope::enter("doomed");
+            panic!("the hook panicked");
+        }));
+        assert!(caught.is_err());
+        assert_eq!(current_tool_use_id(), None);
     }
 }

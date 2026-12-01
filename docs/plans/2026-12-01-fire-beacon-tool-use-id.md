@@ -64,7 +64,7 @@ has no such field. Ticket: blue-factory t40.
 - [x] Phase 1 — scope guard and wiring: `crates/greenbelay-guard/src/beacon.rs`,
   `src/hook.rs`; `CallScope` is `pub` and reachable from `tests/beacons.rs`
   (else those cases become unit tests); one commit
-- [ ] Phase 2 — tests: `tests/beacons.rs` (`CallScope::enter` plus
+- [x] Phase 2 — tests: `tests/beacons.rs` (`CallScope::enter` plus
   `journal::record_in_with`: the id is carried; null after the guard drops;
   129-byte and quote or newline ids give null with the beacon still spooled;
   a 128-byte id keeps one valid JSON line under the cap), unit tests in

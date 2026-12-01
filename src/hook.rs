@@ -4328,3 +4328,19 @@ mod size_summary_tests {
         assert!(!is_size_header("[size] x"));
     }
 }
+
+#[cfg(test)]
+mod call_scope_tests {
+    use super::*;
+
+    #[test]
+    fn decide_leaves_no_call_id_behind_for_the_next_call() {
+        let with_id = r#"{"hook_event_name":"PreToolUse","tool_name":"Read","session_id":"s","tool_use_id":"toolu_9","tool_input":{}}"#;
+        let _ = decide(with_id);
+        assert_eq!(greenbelay_guard::beacon::current_tool_use_id(), None);
+        let _ = decide(
+            r#"{"hook_event_name":"SessionStart","source":"startup","session_id":"s","cwd":"/tmp"}"#,
+        );
+        assert_eq!(greenbelay_guard::beacon::current_tool_use_id(), None);
+    }
+}

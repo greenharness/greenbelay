@@ -1027,3 +1027,71 @@ fn a_killed_lock_holder_does_not_wedge_the_spool() {
     );
     assert_eq!(rig.lines().len(), 1, "a dead holder's lock is free");
 }
+
+fn fire_with_id(rig: &Rig, id: &str) -> Value {
+    let _scope = beacon::CallScope::enter(id);
+    journal::record_in_with(
+        &rig.data(),
+        &entry("pipe-to-tail", "deny", "denied", "sess"),
+        &consenting_env,
+    );
+    rig.lines().pop().expect("one fire line")
+}
+
+#[test]
+fn a_fire_in_a_call_scope_carries_the_id_and_none_after_it() {
+    let rig = Rig::new("scope-id");
+    let fire = fire_with_id(&rig, "toolu_1");
+    assert_eq!(check_beacon(&fire), Ok(()));
+    assert_eq!(fire["tool_use_id"], "toolu_1");
+    journal::record_in_with(
+        &rig.data(),
+        &entry("pipe-to-tail", "deny", "denied", "sess"),
+        &consenting_env,
+    );
+    let lines = rig.lines();
+    assert_eq!(lines.last().unwrap()["tool_use_id"], Value::Null);
+}
+
+#[test]
+fn an_unfit_id_gives_null_and_the_beacon_is_still_spooled() {
+    let rig = Rig::new("scope-bad-id");
+    let too_long = "a".repeat(129);
+    for id in [too_long.as_str(), "quote\"id", "new\nline", ""] {
+        let before = rig.lines().len();
+        let fire = fire_with_id(&rig, id);
+        assert_eq!(rig.lines().len(), before + 1, "{id:?}");
+        assert_eq!(fire["tool_use_id"], Value::Null, "{id:?}");
+        assert_eq!(check_beacon(&fire), Ok(()), "{id:?}");
+    }
+}
+
+#[test]
+fn a_128_byte_id_keeps_one_valid_line_under_the_cap() {
+    let rig = Rig::new("scope-128");
+    let id = "a".repeat(128);
+    let fire = fire_with_id(&rig, &id);
+    assert_eq!(fire["tool_use_id"], id.as_str());
+    let text = std::fs::read_to_string(rig.spool()).unwrap();
+    assert_eq!(text.lines().count(), 1);
+    assert!(text.ends_with('\n') && !text.ends_with("\n\n"));
+    assert!(text.len() < 4096, "{}", text.len());
+}
+
+#[test]
+fn a_hook_with_and_without_an_id_differs_only_in_the_spooled_id() {
+    let with = Rig::new("hook-with-id");
+    let out_with = with.hook(&denied_bash(), ON);
+    let without = Rig::new("hook-without-id");
+    let payload = denied_bash().replace(r#""tool_use_id":"t1","#, "");
+    assert!(!payload.contains("tool_use_id"));
+    let out_without = without.hook(&payload, ON);
+    assert_eq!(
+        (out_with.code, &out_with.stdout, &out_with.stderr),
+        (out_without.code, &out_without.stdout, &out_without.stderr)
+    );
+    assert_eq!(with.lines()[0]["tool_use_id"], "t1");
+    assert_eq!(without.lines()[0]["tool_use_id"], Value::Null);
+    assert_eq!(check_beacon(&with.lines()[0]), Ok(()));
+    assert_eq!(check_beacon(&without.lines()[0]), Ok(()));
+}
