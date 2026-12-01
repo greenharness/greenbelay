@@ -2235,20 +2235,31 @@ pub fn judge_push(ctx: &Context, cmd: &Simple, stance: Stance) -> Judged {
     if git::nothing_new(&repo, pushed) {
         return Judged::Decline("nothing-new");
     }
-    let Some(base) = default_base(&repo, &target.remote) else {
-        return unknown(
-            None,
-            &format!(
-                "no default branch of `{}` is known here (no {0}/HEAD, {0}/main or {0}/master)",
-                target.remote
-            ),
-        );
-    };
-    let Some(merge_base) = git::stdout_in(&repo, &["merge-base", pushed, &base]) else {
-        return unknown(
-            None,
-            &format!("`git merge-base {} {base}` failed", short(pushed)),
-        );
+    let merge_base = match default_base(&repo, &target.remote) {
+        Some(base) => match git::stdout_in(&repo, &["merge-base", pushed, &base]) {
+            Some(merge_base) => merge_base,
+            None => {
+                return unknown(
+                    None,
+                    &format!("`git merge-base {} {base}` failed", short(pushed)),
+                )
+            }
+        },
+        // No default branch is known locally. Only a remote that answers, now,
+        // that it holds no ref at all is the first push to an empty repository,
+        // judged against the empty tree; anything else stays unknown.
+        None => match empty_remote_base(&repo, &target.remote) {
+            Some(empty_tree) => empty_tree,
+            None => {
+                return unknown(
+                    None,
+                    &format!(
+                    "no default branch of `{}` is known here (no {0}/HEAD, {0}/main or {0}/master)",
+                    target.remote
+                ),
+                )
+            }
+        },
     };
     let Some(changed) = git::stdout_in(
         &repo,
@@ -2666,6 +2677,20 @@ pub(crate) fn default_base(repo: &Path, remote: &str) -> Option<String> {
         )
         .is_some_and(|s| !s.is_empty())
     })
+}
+
+/// The empty tree's id, when `remote` itself answers that it holds no ref
+/// (no branch, no tag): the base of a first push, since every file of the
+/// branch is then new. One bounded `ls-remote`, asked only where the push
+/// would otherwise be refused. `None` for anything else: a remote with any
+/// ref, one that cannot be reached or times out, a credential it would
+/// prompt for. A silent remote is never read as an empty one.
+fn empty_remote_base(repo: &Path, remote: &str) -> Option<String> {
+    let listing = greenbelay_guard::assertions::read_briefly(repo, &["ls-remote", "--", remote])?;
+    if !listing.is_empty() {
+        return None;
+    }
+    git::stdout_in(repo, &["hash-object", "-t", "tree", "/dev/null"]).filter(|id| !id.is_empty())
 }
 
 /// The rule's `confirm`, for a push: what to say, or why not.

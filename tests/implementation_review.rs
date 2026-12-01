@@ -929,14 +929,116 @@ fn a_push_of_commits_already_on_a_remote_needs_no_review() {
         w.last_line()
     );
 
-    // One new commit on top is this session's work again: judged as before
-    // (here: no default branch on the fork, so it is unknown, not silent).
+    // One new commit on top is this session's work again: judged. The fork
+    // is empty, so it is judged against the empty tree (a missing review),
+    // no longer refused as unknown.
     w.commit(
         &repo,
         &[("src/lib.rs", "fn a() { b() }\nfn b() { c() }\nfn c() {}\n")],
     );
     let said = w.push_cmd(&repo, "s1", Some(&empty), "git push origin feat/x");
-    assert!(advised(&said).contains("cannot be told"), "{said:?}");
+    assert!(
+        advised(&said).contains("no implementation review"),
+        "{said:?}"
+    );
+}
+
+/// `app` with its `origin` swapped for `url` and no remote-tracking ref left:
+/// a clone that never fetched a default branch.
+fn with_origin(w: &World, name: &str, url: &Path) -> PathBuf {
+    let repo = w.repo(name);
+    git(&repo, &["remote", "remove", "origin"]);
+    git(
+        &repo,
+        &["remote", "add", "origin", &url.display().to_string()],
+    );
+    repo
+}
+
+fn bare(dir: &Path) {
+    Command::new("git")
+        .args(["init", "-q", "--bare", "--template="])
+        .arg(dir)
+        .output()
+        .expect("git init --bare");
+}
+
+/// The first push to an empty repository has no default branch to diff
+/// against. The remote itself says it holds nothing, and the push is judged
+/// against the empty tree like any other.
+#[test]
+fn the_first_push_to_an_empty_origin_is_judged_on_its_own() {
+    let w = World::new("empty-origin");
+    let empty = w.root.join("held-nothing.git");
+    bare(&empty);
+    let repo = with_origin(&w, "app", &empty);
+
+    // A review of this tree is on the transcript: the push passes.
+    let mut t = Transcript::default();
+    t.review(
+        &w,
+        AGENT,
+        &w.block(&repo),
+        "Verdict: approve",
+        Done::Foreground,
+    );
+    let reviewed = w.transcript("reviewed", &t);
+    assert_eq!(w.push(&repo, "s1", Some(&reviewed)), Said::Silent);
+    assert!(
+        w.last_line().contains("unconfirmed reviewed"),
+        "{}",
+        w.last_line()
+    );
+
+    // Another tree with no review (the first one's pass is remembered by its
+    // tree): judged all the same, so it is missing, not unknown.
+    w.commit(&repo, &[("src/lib.rs", "fn a() { b(); b() }\nfn b() {}\n")]);
+    let none = w.transcript("none", &Transcript::default());
+    let said = w.push(&repo, "s2", Some(&none));
+    assert!(
+        advised(&said).contains("no implementation review"),
+        "{said:?}"
+    );
+    assert!(
+        w.last_line().contains("review=missing"),
+        "{}",
+        w.last_line()
+    );
+}
+
+/// Only an origin that answers "I hold nothing" is an empty one. One that
+/// holds a branch or a tag, or that cannot be asked, is refused as before.
+#[test]
+fn an_origin_that_is_not_empty_or_cannot_be_asked_is_still_refused() {
+    let w = World::new("not-empty-origin");
+    let none = w.transcript("none", &Transcript::default());
+    let refused = |repo: &Path| {
+        let said = w.push(repo, "s1", Some(&none));
+        assert!(advised(&said).contains("cannot be told"), "{said:?}");
+    };
+
+    // Holds `dev`, neither HEAD, main nor master.
+    let dev = w.root.join("held-dev.git");
+    bare(&dev);
+    let repo = with_origin(&w, "dev", &dev);
+    git(&repo, &["push", "-q", "origin", "feat/x~1:refs/heads/dev"]);
+    refused(&repo);
+    assert!(
+        w.last_line().contains("review=unknown"),
+        "{}",
+        w.last_line()
+    );
+
+    // Holds only a tag: not empty either.
+    let tagged = w.root.join("held-tag.git");
+    bare(&tagged);
+    let repo = with_origin(&w, "tagged", &tagged);
+    git(&repo, &["push", "-q", "origin", "feat/x~1:refs/tags/v0"]);
+    refused(&repo);
+
+    // Cannot be asked: no answer is never read as an empty remote.
+    let repo = with_origin(&w, "gone", &w.root.join("missing.git"));
+    refused(&repo);
 }
 
 #[test]
