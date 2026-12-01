@@ -2,8 +2,8 @@
 //! local file for a sender to read later (ADR-0090).
 //!
 //! The journal stays on the machine and holds command excerpts. A beacon holds
-//! none: a rule id, a verdict, the arm, the session id, the release and a
-//! hashed repository name. Nothing is written until the operator opts in, and
+//! none: a rule id, a verdict, the arm, the session id, the tool call's id
+//! (fire only), the release and a hashed repository name. Nothing is written until the operator opts in, and
 //! nothing here may change a verdict or fail the hook: every failure is a
 //! dropped beacon, and this module writes to neither stdout nor stderr.
 //!
@@ -357,24 +357,80 @@ pub fn repo_hash(repo: &str) -> String {
     format!("sha256:{}", sha256::hex(&sha256::sha256(repo.as_bytes())))
 }
 
+const MAX_TOOL_USE_ID_BYTES: usize = 128;
+
+fn is_valid_tool_use_id(id: &str) -> bool {
+    (1..=MAX_TOOL_USE_ID_BYTES).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+thread_local! {
+    static CURRENT_TOOL_USE_ID: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The tool call a hook is deciding, for the fire beacons recorded meanwhile.
+/// Dropping it restores the previous call's id (none at the top level), on
+/// every exit path including an unwinding panic.
+#[must_use = "the scope ends when the guard drops; bind it to a named variable"]
+pub struct CallScope {
+    previous: Option<String>,
+}
+
+impl CallScope {
+    /// Enter a call. An id that is not 1 to 128 bytes of `[A-Za-z0-9_-]`
+    /// enters with no id, so the beacon carries `null`.
+    pub fn enter(tool_use_id: Option<&str>) -> CallScope {
+        let id = tool_use_id
+            .filter(|id| is_valid_tool_use_id(id))
+            .map(str::to_string);
+        let previous = CURRENT_TOOL_USE_ID.with(|cell| cell.replace(id));
+        CallScope { previous }
+    }
+}
+
+impl Drop for CallScope {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        let _ = CURRENT_TOOL_USE_ID.try_with(|cell| cell.replace(previous)); // AccessError only in thread-local teardown, where a panic would abort the hook: skipping the restore is the safe outcome
+    }
+}
+
+/// The id of the call being decided on this thread, when it has a valid one.
+pub(crate) fn current_tool_use_id() -> Option<String> {
+    CURRENT_TOOL_USE_ID.with(|cell| cell.borrow().clone())
+}
+
 /// What every beacon carries.
 struct Common<'a> {
     event: &'static str,
     event_id: &'a str,
     occurred_at: &'a str,
     session: &'a str,
+    tool_use_id: Option<&'a str>,
     arm: &'a str,
     repo: &'a str,
     dedup_key: &'a str,
 }
 
 fn common_fields(common: &Common) -> Vec<String> {
+    // Validated here too, so `fire_line`'s public path cannot write an id the
+    // scope would have refused.
+    let tool_use_id = common
+        .tool_use_id
+        .filter(|id| is_valid_tool_use_id(id))
+        .map_or_else(
+            || "\"tool_use_id\":null".to_string(),
+            |id| json::string_field("tool_use_id", id),
+        );
     vec![
         json::string_field("event", common.event),
         json::string_field("event_id", common.event_id),
         json::string_field("occurred_at", common.occurred_at),
         json::string_field("session_id", common.session),
-        "\"tool_use_id\":null".to_string(),
+        tool_use_id,
         json::string_field("tool", crate::names::RECORD_TOOL),
         json::string_field("arm", common.arm),
         json::string_field("repo", &repo_hash(common.repo)),
@@ -389,6 +445,7 @@ pub fn fire_line(
     arm: &str,
     event_id: &str,
     occurred_at: &str,
+    tool_use_id: Option<&str>,
 ) -> String {
     let dedup_key = format!("{}:{}:{event_id}", entry.session, entry.rule);
     let mut fields = common_fields(&Common {
@@ -396,6 +453,7 @@ pub fn fire_line(
         event_id,
         occurred_at,
         session: entry.session,
+        tool_use_id,
         arm,
         repo: entry.repo,
         dedup_key: &dedup_key,
@@ -423,6 +481,7 @@ pub fn fire(dir: &Path, env: Env, entry: &journal::Entry) {
         journal::Arm::of_part(entry.rule).name(),
         &event_id(),
         &rfc3339(now_seconds()),
+        current_tool_use_id().as_deref(),
     );
     if line.len() > MAX_FIRE_LINE_BYTES {
         return;
@@ -508,6 +567,7 @@ pub fn load_line(
         event_id,
         occurred_at,
         session: facts.session,
+        tool_use_id: None,
         arm: journal::Arm::Live.name(),
         repo: facts.repo,
         dedup_key: &dedup_key,
@@ -776,5 +836,81 @@ mod tests {
             "a symlinked lock is not written through"
         );
         let _ = fs::remove_dir_all(&dir); // scratch cleanup
+    }
+
+    #[test]
+    fn a_scope_carries_a_valid_id_and_restores_none_on_drop() {
+        assert_eq!(current_tool_use_id(), None);
+        {
+            let _scope = CallScope::enter(Some("toolu_01-ab"));
+            assert_eq!(current_tool_use_id().as_deref(), Some("toolu_01-ab"));
+        }
+        assert_eq!(current_tool_use_id(), None);
+    }
+
+    #[test]
+    fn the_id_is_one_to_128_bytes_of_a_safe_charset() {
+        let longest = "a".repeat(128);
+        let too_long = "a".repeat(129);
+        for (id, valid) in [
+            (longest.as_str(), true),
+            (too_long.as_str(), false),
+            ("", false),
+            ("has space", false),
+            ("quote\"id", false),
+            ("new\nline", false),
+            ("snow\u{2603}", false),
+        ] {
+            let _scope = CallScope::enter(Some(id));
+            assert_eq!(current_tool_use_id().is_some(), valid, "{id:?}");
+        }
+    }
+
+    #[test]
+    fn a_nested_scope_restores_the_outer_id_even_when_the_inner_one_is_invalid() {
+        let _outer = CallScope::enter(Some("outer"));
+        {
+            let _inner = CallScope::enter(Some("bad id"));
+            assert_eq!(current_tool_use_id(), None);
+        }
+        assert_eq!(current_tool_use_id().as_deref(), Some("outer"));
+        {
+            let _inner = CallScope::enter(Some("inner"));
+            assert_eq!(current_tool_use_id().as_deref(), Some("inner"));
+        }
+        assert_eq!(current_tool_use_id().as_deref(), Some("outer"));
+    }
+
+    #[test]
+    fn a_panic_clears_the_scope_when_it_unwinds() {
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _scope = CallScope::enter(Some("doomed"));
+            panic!("the hook panicked");
+        }));
+        assert!(caught.is_err());
+        assert_eq!(current_tool_use_id(), None);
+    }
+
+    #[test]
+    fn fire_line_writes_null_for_an_id_the_scope_would_refuse() {
+        let entry = journal::Entry {
+            rule: "pipe-to-tail",
+            stance: "deny",
+            outcome: "denied",
+            session: "s",
+            repo: "r",
+            mode: "default",
+            excerpt: "",
+        };
+        let id = "x".repeat(129);
+        for (given, written) in [
+            (Some("toolu_1"), "\"tool_use_id\":\"toolu_1\""),
+            (Some("bad\"id"), "\"tool_use_id\":null"),
+            (Some(id.as_str()), "\"tool_use_id\":null"),
+            (None, "\"tool_use_id\":null"),
+        ] {
+            let line = fire_line(&entry, Verdict::Block, "live", "e", "t", given);
+            assert!(line.contains(written), "{given:?}: {line}");
+        }
     }
 }
