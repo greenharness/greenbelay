@@ -61,7 +61,7 @@ has no such field. Ticket: blue-factory t40.
   would see `null`, which is the safe direction.
 
 ## Phases
-- [ ] Phase 1 — scope guard and wiring: `crates/greenbelay-guard/src/beacon.rs`,
+- [x] Phase 1 — scope guard and wiring: `crates/greenbelay-guard/src/beacon.rs`,
   `src/hook.rs`; `CallScope` is `pub` and reachable from `tests/beacons.rs`
   (else those cases become unit tests); one commit
 - [ ] Phase 2 — tests: `tests/beacons.rs` (`CallScope::enter` plus
