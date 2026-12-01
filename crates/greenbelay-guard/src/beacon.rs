@@ -394,15 +394,12 @@ impl CallScope {
 impl Drop for CallScope {
     fn drop(&mut self) {
         let previous = self.previous.take();
-        // During thread-local teardown the cell is gone; a panic here would
-        // abort the hook, so the restore is skipped instead.
-        let _ = CURRENT_TOOL_USE_ID.try_with(|cell| cell.replace(previous));
+        let _ = CURRENT_TOOL_USE_ID.try_with(|cell| cell.replace(previous)); // AccessError only in thread-local teardown, where a panic would abort the hook: skipping the restore is the safe outcome
     }
 }
 
 /// The id of the call being decided on this thread, when it has a valid one.
-#[doc(hidden)]
-pub fn current_tool_use_id() -> Option<String> {
+pub(crate) fn current_tool_use_id() -> Option<String> {
     CURRENT_TOOL_USE_ID.with(|cell| cell.borrow().clone())
 }
 

@@ -69,8 +69,7 @@ has no such field. Ticket: blue-factory t40.
   129-byte and quote or newline ids give null with the beacon still spooled;
   a 128-byte id keeps one valid JSON line under the cap), unit tests in
   `beacon.rs` (guard clears on drop and on panic, which proves the
-  second-call bullet; a nested scope restores), a `#[cfg(test)]` test in
-  `src/hook.rs` calling `decide` twice, and one subprocess `greenbelay hook`
+  second-call bullet; a nested scope restores), and one subprocess `greenbelay hook`
   case in `tests/beacons.rs` with a PreToolUse payload that asserts the
   spooled id and that stdout, stderr and exit code equal those of the same
   run without `tool_use_id`; one commit
@@ -80,7 +79,7 @@ has no such field. Ticket: blue-factory t40.
 
 ## Verification
 - Phase 1, relais run-6618a40ae4ffa-4f1f (accepted): fmt, clippy and cargo-test checks exit 0, 3 of 3 criteria met.
-- Phase 2: `greenbelay quiet -- cargo test --locked --test beacons` → 24 passed (id carried, null after the scope, 129-byte and quote or newline ids give null with the line spooled, 128-byte id one valid line under 4096, hook with and without an id has equal stdout, stderr and exit code); `-p greenbelay-guard beacon` → ok (scope restore, nested invalid id, `catch_unwind`); `--bin greenbelay call_scope` → 1 passed.
+- Phase 2: `greenbelay quiet -- cargo test --locked --test beacons` → 24 passed (id carried, null after the scope, 129-byte and quote or newline ids give null with the line spooled, 128-byte id one valid line under 4096, hook with and without an id has equal stdout, stderr and exit code); `-p greenbelay-guard beacon` → ok (scope restore, nested invalid id, `catch_unwind`); `fire_line_writes_null_for_an_id_the_scope_would_refuse` → ok. The `decide`-twice test in `src/hook.rs` was removed after review (Decision log); the subprocess case covers `decide`.
 - Piloted 2026-12-01, `target/debug/greenbelay hook` with the beacon env on and a scratch config dir: a PreToolUse payload with `tool_use_id` `toolu_PILOT1` spooled `"tool_use_id":"toolu_PILOT1"`; the SessionStart payload run after it spooled `harness.load` with `null`.
 
 ## Decision log
