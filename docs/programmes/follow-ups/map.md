@@ -34,27 +34,9 @@ Reached when no ticket here is open.
 
 ## Handoff
 
-2026-11-24, t02 closed: sessions on one task now agree on its owner. The
-board, `work-overlap` and `greenbelay owner show` name the owner by name and
-UUID with its state; a `resume <repo> <programme> <ticket>` prompt is told
-who owns the ticket; `greenbelay who-pushed` names the session of a push.
-Released as greenbelay 6.13.0 and installed here.
-
-- Filed: [t06](t06-one-owner-day-7.md), the 7-day check, due 2026-12-02. To
-  relais's inbox: `programme claim` calling `greenbelay owner claim
-  --ticket` (then greenbelay's interim observer goes), `next --claim`
-  consulting `greenbelay board --json`, and the handoff takeover checking
-  liveness. To decisions's inbox: a note scoping ADR-0039's exception for
-  the host's session store.
-- Next: [t03](t03-size-boundary-day-7.md) and [t04](t04-prompt-cache-ttl-check.md),
-  due 2026-11-30; t06, due 2026-12-02; [t09](t09-push-browser-check-day-14.md),
-  due 2026-12-05.
-
-- Filed from relais f08, 2026-11-28: [t10](t10-drift-known-writers.md),
-  name the known writers in `home-fingerprint-drift`.
-
-- Filed from the inbox, 2026-11-30: [t11](t11-work-overlap-sees-bash-writes.md),
-  `work-overlap` sees writes made through Bash.
+2026-12-01: filed t17 (the hook stub test flakes on ETXTBSY) and t18 (raise
+the relais wall budget to 4800 s, the person's choice) from the inbox of the
+blue-factory t40 session. Both are open and ready.
 
 ## Not yet specified
 
