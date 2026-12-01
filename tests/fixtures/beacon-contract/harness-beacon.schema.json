@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://governance.daddyshome.fr/schemas/harness-beacon.json",
+  "title": "HarnessBeacon",
+  "description": "One beacon a harness tool emits: harness.load, harness.fire or harness.outcome. Beacons are a separate, redacted stream from the local journal: they carry no command text, and the repository is hashed or allowlisted. Governed by decisions ADR-0090 (beacon.transport, beacon.consent, beacon.spec-owner). Tools conform to this data file and import no governance-contract code; validation runs in the collector and in CI.",
+  "oneOf": [
+    { "$ref": "#/$defs/load" },
+    { "$ref": "#/$defs/fire" },
+    { "$ref": "#/$defs/outcome" }
+  ],
+  "$defs": {
+    "common": {
+      "type": "object",
+      "required": ["event", "event_id", "occurred_at", "session_id", "tool", "arm", "repo", "dedup_key"],
+      "properties": {
+        "event": {
+          "type": "string",
+          "description": "Which beacon this is."
+        },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Unique id for this beacon (writer-generated)."
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC3339/ISO-8601 timestamp with timezone."
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Claude Code's session.id. The collector joins beacons to Claude Code's own events on it."
+        },
+        "tool_use_id": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "Claude Code's tool_use_id for the call this beacon belongs to. Null for harness.load, which happens before any call."
+        },
+        "tool": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The emitting part's name, as grh names it (for example greenbelay)."
+        },
+        "arm": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The experiment arm the beacon was emitted under. Required on every beacon, so an outcome can be attributed to its arm."
+        },
+        "repo": {
+          "type": "string",
+          "pattern": "^(sha256:[0-9a-f]{64}|allowlisted:[A-Za-z0-9._-]+)$",
+          "description": "The repository, hashed (sha256:<hex>) or named from an enterprise allowlist (allowlisted:<name>). Never a path or a remote URL."
+        },
+        "dedup_key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Idempotency key so a retried beacon is not double-counted (reliability.consumers-are-idempotent)."
+        }
+      }
+    },
+    "load": {
+      "type": "object",
+      "allOf": [
+        { "$ref": "#/$defs/common" },
+        {
+          "type": "object",
+          "required": ["parts"],
+          "properties": {
+            "event": { "const": "harness.load" },
+            "tool_use_id": { "type": "null" },
+            "parts": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "type": "string", "minLength": 1 },
+              "description": "The harness parts loaded for this session."
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The emitting tool's release, so the central query can tell a release that loaded from one that did not."
+            },
+            "rules_sha": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "description": "Identity of the rule set this release ships (rule ids and default stances). It does not change with a machine's local stance settings, so it can be matched to what the release declared."
+            },
+            "rules": {
+              "type": "object",
+              "additionalProperties": { "type": "string", "minLength": 1 },
+              "description": "The armed rules on this machine: rule id to its resolved stance (for example observe, advise, deny)."
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "fire": {
+      "type": "object",
+      "allOf": [
+        { "$ref": "#/$defs/common" },
+        {
+          "type": "object",
+          "required": ["rule", "verdict"],
+          "properties": {
+            "event": { "const": "harness.fire" },
+            "rule": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The rule id that fired, as its decision key or hook name. Never the text of a command."
+            },
+            "verdict": {
+              "type": "string",
+              "enum": ["pass", "warn", "block"],
+              "description": "What the rule decided for this call."
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "outcome": {
+      "type": "object",
+      "allOf": [
+        { "$ref": "#/$defs/common" },
+        {
+          "type": "object",
+          "required": ["rule", "outcome", "duration_ms"],
+          "properties": {
+            "event": { "const": "harness.outcome" },
+            "rule": {
+              "type": "string",
+              "minLength": 1
+            },
+            "outcome": {
+              "type": "string",
+              "enum": ["ok", "failed", "timed_out"],
+              "description": "How the call the rule governed ended."
+            },
+            "duration_ms": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    }
+  }
+}
