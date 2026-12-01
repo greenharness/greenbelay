@@ -357,24 +357,72 @@ pub fn repo_hash(repo: &str) -> String {
     format!("sha256:{}", sha256::hex(&sha256::sha256(repo.as_bytes())))
 }
 
+const MAX_TOOL_USE_ID_BYTES: usize = 128;
+
+fn is_valid_tool_use_id(id: &str) -> bool {
+    (1..=MAX_TOOL_USE_ID_BYTES).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+thread_local! {
+    static CURRENT_TOOL_USE_ID: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The tool call a hook is deciding, for the fire beacons recorded meanwhile.
+/// Dropping it restores the previous call's id (none at the top level), on
+/// every exit path including an unwinding panic.
+#[must_use = "the scope ends when the guard drops; bind it to a named variable"]
+pub struct CallScope {
+    previous: Option<String>,
+}
+
+impl CallScope {
+    /// Enter a call. An id that is not 1 to 128 bytes of `[A-Za-z0-9_-]`
+    /// enters with no id, so the beacon carries `null`.
+    pub fn enter(tool_use_id: &str) -> CallScope {
+        let id = is_valid_tool_use_id(tool_use_id).then(|| tool_use_id.to_string());
+        let previous = CURRENT_TOOL_USE_ID.with(|cell| cell.replace(id));
+        CallScope { previous }
+    }
+}
+
+impl Drop for CallScope {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        CURRENT_TOOL_USE_ID.with(|cell| cell.replace(previous));
+    }
+}
+
+fn current_tool_use_id() -> Option<String> {
+    CURRENT_TOOL_USE_ID.with(|cell| cell.borrow().clone())
+}
+
 /// What every beacon carries.
 struct Common<'a> {
     event: &'static str,
     event_id: &'a str,
     occurred_at: &'a str,
     session: &'a str,
+    tool_use_id: Option<&'a str>,
     arm: &'a str,
     repo: &'a str,
     dedup_key: &'a str,
 }
 
 fn common_fields(common: &Common) -> Vec<String> {
+    let tool_use_id = common.tool_use_id.map_or_else(
+        || "\"tool_use_id\":null".to_string(),
+        |id| json::string_field("tool_use_id", id),
+    );
     vec![
         json::string_field("event", common.event),
         json::string_field("event_id", common.event_id),
         json::string_field("occurred_at", common.occurred_at),
         json::string_field("session_id", common.session),
-        "\"tool_use_id\":null".to_string(),
+        tool_use_id,
         json::string_field("tool", crate::names::RECORD_TOOL),
         json::string_field("arm", common.arm),
         json::string_field("repo", &repo_hash(common.repo)),
@@ -389,6 +437,7 @@ pub fn fire_line(
     arm: &str,
     event_id: &str,
     occurred_at: &str,
+    tool_use_id: Option<&str>,
 ) -> String {
     let dedup_key = format!("{}:{}:{event_id}", entry.session, entry.rule);
     let mut fields = common_fields(&Common {
@@ -396,6 +445,7 @@ pub fn fire_line(
         event_id,
         occurred_at,
         session: entry.session,
+        tool_use_id,
         arm,
         repo: entry.repo,
         dedup_key: &dedup_key,
@@ -423,6 +473,7 @@ pub fn fire(dir: &Path, env: Env, entry: &journal::Entry) {
         journal::Arm::of_part(entry.rule).name(),
         &event_id(),
         &rfc3339(now_seconds()),
+        current_tool_use_id().as_deref(),
     );
     if line.len() > MAX_FIRE_LINE_BYTES {
         return;
@@ -508,6 +559,7 @@ pub fn load_line(
         event_id,
         occurred_at,
         session: facts.session,
+        tool_use_id: None,
         arm: journal::Arm::Live.name(),
         repo: facts.repo,
         dedup_key: &dedup_key,

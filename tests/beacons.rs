@@ -326,7 +326,7 @@ fn consent_writes_a_valid_fire_line_with_no_command_and_no_endpoint() {
     assert_eq!(fire["arm"], "live");
     assert_eq!(fire["session_id"], "sess1234");
     assert_eq!(fire["tool"], "greenbelay");
-    assert_eq!(fire["tool_use_id"], Value::Null);
+    assert_eq!(fire["tool_use_id"], "t1");
     assert_eq!(fire["repo"], TMP_REPO_HASH);
     let event_id = fire["event_id"].as_str().unwrap();
     assert_eq!(

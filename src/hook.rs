@@ -164,12 +164,19 @@ fn emit_load_beacon(session: &payload::Session) {
 
 fn decide(raw: &str) -> Decision {
     // Name the session before any stance is looked up (ADR-0042 shadow arm).
-    if let Some(session) = serde_json::from_str::<serde_json::Value>(raw)
-        .ok()
-        .and_then(|v| v.get("session_id")?.as_str().map(str::to_string))
-    {
+    let payload_json = serde_json::from_str::<serde_json::Value>(raw).ok();
+    let string_field = |name: &str| {
+        payload_json
+            .as_ref()
+            .and_then(|v| v.get(name)?.as_str().map(str::to_string))
+    };
+    if let Some(session) = string_field("session_id") {
         greenbelay_guard::shadow::enter_session(&session);
     }
+    // Held for the whole call: a fire beacon recorded below carries this id.
+    let _scope = greenbelay_guard::beacon::CallScope::enter(
+        &string_field("tool_use_id").unwrap_or_default(),
+    );
     match payload::parse(raw) {
         Event::SessionStart(session) => {
             // The fact that we ran is what `doctor` uses to tell "no rule
