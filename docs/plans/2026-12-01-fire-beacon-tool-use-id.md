@@ -79,17 +79,15 @@ has no such field. Ticket: blue-factory t40.
   128 bytes of `[A-Za-z0-9_-]` is written as `null`; one commit
 
 ## Verification
-- `cargo test --locked --test beacons`: a payload with `tool_use_id:
-  "toolu_1"` → the spooled line has `"tool_use_id":"toolu_1"`; with `""`
-  → `null`; a SessionStart fire after it in the same process → `null`.
-  The hook's stdout, stderr and exit code are unchanged.
-- `greenbelay hook` fed a PreToolUse payload with `tool_use_id` and a
-  firing command, with the beacon env on and a scratch data dir: the spooled
-  line has `"tool_use_id":"<id>"`; the same with a SessionStart payload
-  has `null`.
+- Phase 1, relais run-6618a40ae4ffa-4f1f (accepted): fmt, clippy and cargo-test checks exit 0, 3 of 3 criteria met.
+- Phase 2: `greenbelay quiet -- cargo test --locked --test beacons` → 24 passed (id carried, null after the scope, 129-byte and quote or newline ids give null with the line spooled, 128-byte id one valid line under 4096, hook with and without an id has equal stdout, stderr and exit code); `-p greenbelay-guard beacon` → ok (scope restore, nested invalid id, `catch_unwind`); `--bin greenbelay call_scope` → 1 passed.
+- Piloted 2026-12-01, `target/debug/greenbelay hook` with the beacon env on and a scratch config dir: a PreToolUse payload with `tool_use_id` `toolu_PILOT1` spooled `"tool_use_id":"toolu_PILOT1"`; the SessionStart payload run after it spooled `harness.load` with `null`.
 
 ## Decision log
 - 2026-12-01 — the gain is worth the plumbing, because the plumbing is one
   guard and two lines, with no journal-format change.
+
+## Outcome
+Shipped in three commits: the scope guard and wiring, the tests, and the docs and changelog. The pre-commit gate ran the full suite on each. Round-2 carried findings were done in Phase 2 (nested invalid scope, `catch_unwind`, same-env subprocess case). Surprise: relais verify timed out twice behind the heavy_local queue, so `relais.toml` `max_wall_seconds` went from 2400 to 4800.
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix body-sha=e1b038a584f7 -->
