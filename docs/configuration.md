@@ -116,7 +116,7 @@ for a common name). A fire from a tool call also holds that call's
 call; a load beacon, and a fire whose payload has no usable id, holds `null`.
 An id is usable when it is 1 to 128 bytes of `[A-Za-z0-9_-]`; any other id is
 written as `null`, with no message, so a `null` on a tool-call beacon means the
-id was absent or not usable. It never holds a command, a path, an excerpt or the
+id was absent or not usable. A beacon never holds a command, a path, an excerpt or the
 endpoint. `greenbelay doctor` says which of off (no endpoint, not opted in, an
 off switch) or on the current environment gives, and whether the spool is
 unwritable or full. It reads the environment of the shell it runs in, which can

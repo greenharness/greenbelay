@@ -20,9 +20,8 @@ max_repairs_before_escalation = 1
 # ended "did not stop within the attempt's wall time", 9 of them first
 # attempts that used the whole 1200 s; 11 had a candidate accepted by hand.
 # The budget covers every attempt, verification and review of a run (slot
-# waits excluded), and successful runs reached p90 1186 s. Raised to 4800 on
-# 2026-12-01: a verify queued behind heavy_local exhausted 2400 s in the queue.
-max_wall_seconds = 4800
+# waits excluded), and successful runs reached p90 1186 s.
+max_wall_seconds = 2400
 allow_nested_agents = true
 max_agent_depth = 3
 max_agents_total = 24

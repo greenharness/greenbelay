@@ -174,9 +174,7 @@ fn decide(raw: &str) -> Decision {
         greenbelay_guard::shadow::enter_session(&session);
     }
     // Held for the whole call: a fire beacon recorded below carries this id.
-    let _scope = greenbelay_guard::beacon::CallScope::enter(
-        &string_field("tool_use_id").unwrap_or_default(),
-    );
+    let _scope = greenbelay_guard::beacon::CallScope::enter(string_field("tool_use_id").as_deref());
     match payload::parse(raw) {
         Event::SessionStart(session) => {
             // The fact that we ran is what `doctor` uses to tell "no rule
@@ -4326,21 +4324,5 @@ mod size_summary_tests {
         assert!(!is_size_header("[size.extra]"));
         assert!(!is_size_header("[sizes]"));
         assert!(!is_size_header("[size] x"));
-    }
-}
-
-#[cfg(test)]
-mod call_scope_tests {
-    use super::*;
-
-    #[test]
-    fn decide_leaves_no_call_id_behind_for_the_next_call() {
-        let with_id = r#"{"hook_event_name":"PreToolUse","tool_name":"Read","session_id":"s","tool_use_id":"toolu_9","tool_input":{}}"#;
-        let _ = decide(with_id);
-        assert_eq!(greenbelay_guard::beacon::current_tool_use_id(), None);
-        let _ = decide(
-            r#"{"hook_event_name":"SessionStart","source":"startup","session_id":"s","cwd":"/tmp"}"#,
-        );
-        assert_eq!(greenbelay_guard::beacon::current_tool_use_id(), None);
     }
 }

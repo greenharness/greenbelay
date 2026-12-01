@@ -87,7 +87,17 @@ has no such field. Ticket: blue-factory t40.
 - 2026-12-01 — the gain is worth the plumbing, because the plumbing is one
   guard and two lines, with no journal-format change.
 
+- 2026-12-01 — the `src/hook.rs` test calling `decide` twice was removed after
+  review: it ran a real SessionStart against the real home, and passed even
+  with no scope. The subprocess case in `tests/beacons.rs` covers that path.
+- 2026-12-01 — an invalid inner id enters a scope with no id, hiding the
+  outer one: a call with an unusable id must not inherit another call's id.
+- 2026-12-01 — the `relais.toml` wall-budget raise left this branch for a PR
+  of its own (implementation review, out of the plan's scope).
+- 2026-12-01 — a rejected id degrades silently to `null` (quiet by default, no
+  new output); `docs/configuration.md` states the rule.
+
 ## Outcome
-Shipped in three commits: the scope guard and wiring, the tests, and the docs and changelog. The pre-commit gate ran the full suite on each. Round-2 carried findings were done in Phase 2 (nested invalid scope, `catch_unwind`, same-env subprocess case). Surprise: relais verify timed out twice behind the heavy_local queue, so `relais.toml` `max_wall_seconds` went from 2400 to 4800.
+Shipped in three commits: the scope guard and wiring, the tests, and the docs and changelog. The pre-commit gate ran the full suite on each. Round-2 carried findings were done in Phase 2 (nested invalid scope, `catch_unwind`, same-env subprocess case). Surprise: relais verify timed out twice behind the heavy_local queue; the `relais.toml` budget raise for that goes in its own PR.
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix body-sha=e1b038a584f7 -->

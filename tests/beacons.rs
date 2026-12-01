@@ -1029,7 +1029,7 @@ fn a_killed_lock_holder_does_not_wedge_the_spool() {
 }
 
 fn fire_with_id(rig: &Rig, id: &str) -> Value {
-    let _scope = beacon::CallScope::enter(id);
+    let _scope = beacon::CallScope::enter(Some(id));
     journal::record_in_with(
         &rig.data(),
         &entry("pipe-to-tail", "deny", "denied", "sess"),

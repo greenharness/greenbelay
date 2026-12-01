@@ -55,7 +55,7 @@ Every firing is recorded at `~/.claude/greenbelay/journal.log`, redacted. The
 journal stays on the machine: it is never transmitted, and it is never the
 source of a beacon. A beacon is a separate, smaller record (see
 [Beacons](configuration.md#beacons)): a rule id, a verdict, the arm, the
-session id, the release and a hashed repository name, and never a command, a
+session id, the tool call's id, the release and a hashed repository name, and never a command, a
 path or an excerpt.
 
 It only **counts**. Nothing in it may participate in a decision — the rules
