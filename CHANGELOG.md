@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v6.22.0
+
+greenbelay 6.22.0: the clear-relay logs a driver's drive line with its programme and ticket ids, and the clear-at-boundary nudge asks for that line (decisions ADR-0092, relais drive-only t08).
+
 - **The clear-relay and the clear-at-boundary nudge speak drive** (decisions
   ADR-0092, relais drive-only t08). A driver's handoff names the programme to
   drive, never one ticket: `resume <repo> <slug> drive: <id>,<id>`. The relay's
