@@ -2685,7 +2685,7 @@ pub(crate) fn default_base(repo: &Path, remote: &str) -> Option<String> {
 /// would otherwise be refused. `None` for anything else: a remote with any
 /// ref, one that cannot be reached or times out, a credential it would
 /// prompt for. A silent remote is never read as an empty one.
-fn empty_remote_base(repo: &Path, remote: &str) -> Option<String> {
+pub fn empty_remote_base(repo: &Path, remote: &str) -> Option<String> {
     let listing = greenbelay_guard::assertions::read_briefly(repo, &["ls-remote", "--", remote])?;
     if !listing.is_empty() {
         return None;

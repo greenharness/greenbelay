@@ -312,10 +312,26 @@ pub fn branch_proposal(
         ));
         Ok(proposal)
     };
-    let base = match base {
-        Some(base) => base.to_string(),
-        None => match greenbelay_guard::git::default_ref(&repo, deadline) {
-            Some((reference, _)) => reference,
+    let known = match base {
+        Some(base) => Some(base.to_string()),
+        None => greenbelay_guard::git::default_ref(&repo, deadline).map(|(reference, _)| reference),
+    };
+    let merge_base = match known {
+        Some(base) => {
+            let Some(merge_base) = greenbelay_guard::git::stdout_bounded(
+                &repo,
+                &["merge-base", base.as_str(), "HEAD"],
+                deadline,
+            ) else {
+                return unproven(proposal, format!("`git merge-base {base} HEAD` failed"));
+            };
+            merge_base
+        }
+        // No default branch is known locally: an origin that itself answers
+        // that it holds no ref is the first push, and the base is the empty
+        // tree (the same rule as the implementation-review hook).
+        None => match crate::implementation_review::empty_remote_base(&repo, "origin") {
+            Some(empty_tree) => empty_tree,
             None => {
                 return unproven(
                     proposal,
@@ -323,13 +339,6 @@ pub fn branch_proposal(
                 )
             }
         },
-    };
-    let Some(merge_base) = greenbelay_guard::git::stdout_bounded(
-        &repo,
-        &["merge-base", base.as_str(), "HEAD"],
-        deadline,
-    ) else {
-        return unproven(proposal, format!("`git merge-base {base} HEAD` failed"));
     };
     let fingerprint =
         match crate::block_fingerprint::fingerprint(&repo, &merge_base, "HEAD", deadline) {

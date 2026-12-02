@@ -2659,22 +2659,34 @@ fn run_block_sha(args: &[String]) -> ExitCode {
         );
         return ExitCode::from(1);
     };
-    let Some(base) = base.or_else(|| {
+    let deadline = std::time::Instant::now() + BLOCK_GIT_BUDGET;
+    let known = base.or_else(|| {
         git::default_ref(&repo, std::time::Instant::now() + BLOCK_GIT_BUDGET)
             .map(|(reference, _)| reference)
-    }) else {
-        eprintln!(concat!(
-            greenbelay_guard::bin!(),
-            ": block: no default branch of `origin` is known; pass --base <ref>"
-        ));
-        return ExitCode::from(1);
-    };
-    let deadline = std::time::Instant::now() + BLOCK_GIT_BUDGET;
-    let Some(merge_base) =
-        git::stdout_bounded(&repo, &["merge-base", base.as_str(), "HEAD"], deadline)
-    else {
-        eprintln!("{BIN}: block: `git merge-base {base} HEAD` failed");
-        return ExitCode::from(1);
+    });
+    let merge_base = match known {
+        Some(base) => {
+            let Some(merge_base) =
+                git::stdout_bounded(&repo, &["merge-base", base.as_str(), "HEAD"], deadline)
+            else {
+                eprintln!("{BIN}: block: `git merge-base {base} HEAD` failed");
+                return ExitCode::from(1);
+            };
+            merge_base
+        }
+        // No default branch is known locally: an origin that itself answers
+        // that it holds no ref is the first push, and the base is the empty
+        // tree (the same rule as the implementation-review hook).
+        None => match implementation_review::empty_remote_base(&repo, "origin") {
+            Some(empty_tree) => empty_tree,
+            None => {
+                eprintln!(concat!(
+                    greenbelay_guard::bin!(),
+                    ": block: no default branch of `origin` is known; pass --base <ref>"
+                ));
+                return ExitCode::from(1);
+            }
+        },
     };
     let diff = match block_fingerprint::diff_of(&repo, &merge_base, "HEAD", deadline) {
         Ok(diff) => diff,

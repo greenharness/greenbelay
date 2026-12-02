@@ -512,13 +512,30 @@ pub fn build(request: &BriefRequest) -> Result<Brief, BriefError> {
     let tree = crate::content_id::content_id(&repo, "HEAD").map_err(BriefError::Repository)?;
     let name = crate::implementation_review::repo_name(&repo)
         .ok_or_else(|| BriefError::Repository("the repository has no name".into()))?;
-    let base = request
+    let (base, merge_base) = match request
         .base
         .clone()
         .or_else(|| crate::implementation_review::default_base(&repo, "origin"))
-        .ok_or_else(|| BriefError::Repository("no default branch of `origin` is known".into()))?;
-    let merge_base = git::stdout_in(&repo, &["merge-base", &base, "HEAD"])
-        .ok_or_else(|| BriefError::Repository(format!("`git merge-base {base} HEAD` failed")))?;
+    {
+        Some(base) => {
+            let merge_base =
+                git::stdout_in(&repo, &["merge-base", &base, "HEAD"]).ok_or_else(|| {
+                    BriefError::Repository(format!("`git merge-base {base} HEAD` failed"))
+                })?;
+            (base, merge_base)
+        }
+        // No default branch is known locally: an origin that itself answers
+        // that it holds no ref is the first push, and the base is the empty
+        // tree (the same rule as the implementation-review hook).
+        None => match crate::implementation_review::empty_remote_base(&repo, "origin") {
+            Some(empty_tree) => (empty_tree.clone(), empty_tree),
+            None => {
+                return Err(BriefError::Repository(
+                    "no default branch of `origin` is known".into(),
+                ))
+            }
+        },
+    };
     let pin = match &request.profile {
         None => pin_section(&repo, &merge_base, &tree),
         Some(_) => None,
@@ -540,7 +557,9 @@ pub fn build(request: &BriefRequest) -> Result<Brief, BriefError> {
         }
         return Ok(delta);
     }
-    let range = format!("{merge_base}...HEAD");
+    // Two dots: `merge_base` already is the merge-base, so every diff reads
+    // the same, and it also takes the empty tree, which `...` refuses.
+    let range = format!("{merge_base}..HEAD");
     let exclude_plans = format!(":!{PLANS_DIR}");
 
     let mut brief = String::new();
@@ -972,8 +991,14 @@ fn interdiff_brief(delta: &Delta) -> Result<Brief, BriefError> {
     ) else {
         return refuse(DeltaRefusal::UnreadableHead(old.to_string()));
     };
-    let Some(old_base) = git::stdout_in(repo, &["merge-base", &old_head, base]) else {
-        return refuse(DeltaRefusal::UnreadableHead(old.to_string()));
+    // A base that is the empty tree (a first push) is every branch's base.
+    let old_base = if git::stdout_in(repo, &["cat-file", "-t", base]).as_deref() == Some("tree") {
+        base.to_string()
+    } else {
+        let Some(old_base) = git::stdout_in(repo, &["merge-base", &old_head, base]) else {
+            return refuse(DeltaRefusal::UnreadableHead(old.to_string()));
+        };
+        old_base
     };
     let rules = |rev: &str| {
         crate::implementation_review::rules_fingerprint(repo, rev).map_err(BriefError::Repository)
