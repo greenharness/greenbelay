@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/drive-only/t08-greenbelay-relay-reads-drives
 repos: [greenbelay]
 adrs: [ADR-0092]
@@ -72,27 +72,26 @@ asks for the drive line. Ticket: drive-only t08.
   (`size_handoff_remedy`) is deliberately unchanged.
 
 ## Phases
-- [ ] Phase 1 — relay, nudge, tests and notes: `plugin/clear-relay/hooks/register.ts`,
+- [x] Phase 1 — relay, nudge, tests and notes: `plugin/clear-relay/hooks/register.ts`,
   `plugin/clear-relay/hooks/register.test.ts`,
-  `crates/greenbelay-process/src/clear_boundary.rs`, `CHANGELOG.md`; one commit
+  `crates/greenbelay-process/src/clear_boundary.rs`, `CHANGELOG.md`,
+  `docs/rules.md`; two commits (the second answers the implementation review)
 
 ## Verification
-- `register.test.ts`, each read back from the jsonl log: `resume r s drive: t1`
-  gives `{repo:'r',programme:'s',tickets:['t1']}`; `drive: t1,t2 t3` gives
-  three ids; `drive: t1,t1` gives one; `drive:`, `drive: t1,,t2`, `drive: t1,`, `drive: t1, ,t2`,
-  `drive: t1 and more` and `drive: t1\nmore` give null (no `m` flag), and `drive: t1 ` gives one id; a drive line has no `ticket` key and a
-  one-ticket line no `tickets` key; the backticked example in the nudge, with `r`, `s`, `t1`, `t2` substituted, matches `DRIVE` and gives two tickets.
-- `clear_boundary.rs` unit tests: the advise note and the deny text contain
-  ``resume <repo> <slug> drive: <id>,<id>``, checked with `contains`; the
-  size note is unchanged. `cargo test -p greenbelay-process` and
-  `-p greenbelay-guard` (corpus) pass.
-- After release, `submit` log lines whose prompt starts `resume … drive:` with `named` null should be 0 over the first week.
-- The only consumer of `named` is the plugin test (grep `named` outside it
-  finds none), so a drive line lacking `ticket` breaks no reader.
+Observed on tree 02c9e966 (the pushed tree), input → expected → actual.
+- `claude plugin test` on `plugin/clear-relay`: 49 pass, 0 fail. Each case reads `named` back from the jsonl log: `resume r s drive: t1` → `{repo:'r',programme:'s',tickets:['t1']}` → as expected; `t1,t2`, `t1 ,t2`, `t1,t2 t3` (three ids), `t1,t1` and `t1,t1 t2` (deduped), `t1 ` → one to three ids as expected; `drive:` with no list, `t1,,t2`, `t1, ,t2`, `t1,`, `,t1`, `t1 and more`, `t1 more words` → `named: null` as expected; a drive line has no `ticket` key and a one-ticket line no `tickets` key (`not.toHaveProperty`); the quoted nudge line with `r`, `s`, `t1`, `t2` filled gives `tickets:['t1','t2']`. A prompt is always one line (`handoffPrompt` reads the last non-blank line), so a newline between ids cannot reach `DRIVE`; the `t1\nmore` case was dropped for that reason (it was tried through the harness and never armed).
+- `cargo test -p greenbelay-process clear_boundary`: ok; the command-boundary advise note and the deny Continue both contain `resume <repo> <slug> drive: <id>,<id>` and `<the exact first prompt>`, on one line (`assert_drive_line`); the size notes are unchanged. `cargo test -p greenbelay-guard clear_at_boundary`: ok. The pre-commit gate ran the workspace suite on the feature commit: 178 passed in the last test binary, ok.
+- Not run: `tsc --noEmit` (the plugin has no typecheck script; `claude plugin test` compiles it). After release, `submit` lines whose prompt starts `resume … drive:` with `named` null should be 0 over the first week. Nothing outside the plugin test reads `named` (grep on `src`, `crates`, `tools`, `scripts`).
 
 ## Decision log
 - 2026-12-02 — `named` keeps `ticket` for the one-ticket shape and gains
   `tickets` for the drive shape, so existing counters over `named.ticket`
   keep working and a drive is told apart by the key. A counter treating "named" as `ticket != null` sees a drive line as unnamed, as today.
+
+## Implementation review
+- implementation-review (opus): approve-with-changes in round 1; delta fixed the missing cases and the cross-reference comments; plan text landed here.
+- backend (sonnet): approve after delta (one shared separator, cross-references).
+- lang:rust, unix (sonnet): approve in round 1; lang:typescript approve after delta (`SEP`, a note on `Named`).
+- deliberate: the Rust and TS copies of the drive line are two literals pointing at each other; no shared fixture.
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,lang:typescript,tui,unix body-sha=d56073e3b579 -->
