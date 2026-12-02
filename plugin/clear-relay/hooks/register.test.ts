@@ -153,6 +153,61 @@ test('a resume prompt whose third word is no ticket id names nothing', OPTIONS, 
   expect(logLines(world, 's1')[2]).toMatchObject({ event: 'submit', named: null })
 })
 
+// A driver's handoff names the programme to drive, never one ticket (ADR-0092).
+async function submittedLine($: Engine, on: On, prompt: string) {
+  const world = stage($, on)
+  await answer($, `Done.\n\nsafe to /clear; next: \`${prompt}\`\n`)
+  await world.clock.advance(COUNTDOWN_MS)
+  expect(world.submitted).toEqual([prompt])
+  return logLines(world, 's1')[2]
+}
+
+test('a drive prompt logs its programme and its ticket ids', OPTIONS, async ($, on) => {
+  const line = await submittedLine($, on, 'resume decisions follow-ups drive: f117-greenrack-rename-leftovers, f119-x t08b')
+  expect(line).toMatchObject({
+    event: 'submit',
+    named: { repo: 'decisions', programme: 'follow-ups', tickets: ['f117-greenrack-rename-leftovers', 'f119-x', 't08b'] },
+  })
+  expect(line?.named).not.toHaveProperty('ticket')
+})
+
+test('a one-ticket prompt has no tickets key', OPTIONS, async ($, on) => {
+  const line = await submittedLine($, on, 'resume r s t08-x: gist')
+  expect(line?.named).toEqual({ repo: 'r', programme: 's', ticket: 't08-x' })
+  expect(line?.named).not.toHaveProperty('tickets')
+})
+
+// One test per prompt: `stage` registers the hooks once per test.
+const DRIVE_LISTS: [string, string[]][] = [
+  ['t1', ['t1']],
+  ['t1,t2', ['t1', 't2']],
+  ['t1 ,t2', ['t1', 't2']],
+  ['t1,t1 t2', ['t1', 't2']],
+  ['t1,t2 t3', ['t1', 't2', 't3']],
+  ['t1,t1', ['t1']],
+  ['t1 ', ['t1']],
+]
+for (const [ids, tickets] of DRIVE_LISTS) {
+  test(`a drive list ${JSON.stringify(ids)} names ${tickets.join(' and ')}`, OPTIONS, async ($, on) => {
+    const line = await submittedLine($, on, `resume r s drive: ${ids}`)
+    expect(line?.named).toEqual({ repo: 'r', programme: 's', tickets })
+  })
+}
+
+for (const ids of ['', 't1,,t2', 't1, ,t2', 't1,', 't1 and more', 't1 more words', ',t1']) {
+  test(`a drive list ${JSON.stringify(ids)} that is not all ticket stems names nothing`, OPTIONS, async ($, on) => {
+    const line = await submittedLine($, on, `resume r s drive:${ids === '' ? '' : ` ${ids}`}`)
+    expect(line).toMatchObject({ event: 'submit', named: null })
+  })
+}
+
+test('the drive line the nudge quotes is read as a drive', OPTIONS, async ($, on) => {
+  // clear_boundary.rs DRIVE_LINE (and its assert_drive_line test), placeholders filled
+  const nudge = 'resume <repo> <slug> drive: <id>,<id>'
+  const prompt = nudge.replace('<repo>', 'r').replace('<slug>', 's').replace('<id>', 't1').replace('<id>', 't2')
+  expect((await submittedLine($, on, prompt))?.named).toEqual({ repo: 'r', programme: 's', tickets: ['t1', 't2'] })
+})
+
 // The two prompt forms of a size handoff (ADR-0083), as the greenbelay
 // clear-at-boundary size Continue asks for them.
 const SIZE_OPENING = 'size boundary at 450k: handing off mid-phase (off: git config --global greenbelay.clear-at-boundary.size-stance observe)'

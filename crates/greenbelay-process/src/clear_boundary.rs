@@ -33,6 +33,13 @@ use crate::size_evidence::{Kind as SizeKind, Outcome as SizeOutcome};
 
 pub use greenbelay_guard::rules::clear_at_boundary::MARKER;
 
+/// The driver's handoff line (ADR-0092), as the nudge quotes it. The ids are
+/// ticket file stems, comma separated: the clear-relay plugin's `DRIVE`
+/// pattern must match the example with its placeholders filled.
+/// Edit it with `plugin/clear-relay/hooks/register.test.ts` (the test that
+/// fills it in) and `assert_drive_line` below.
+const DRIVE_LINE: &str = "resume <repo> <slug> drive: <id>,<id>";
+
 /// The context size, in tokens, past which a clear pays for itself.
 ///
 /// Break-even under the 1-hour prompt cache: a fresh session writes its
@@ -2413,7 +2420,7 @@ impl<P: FnMut(&State) -> bool> Ledger<P> {
                 // the note names that step; the line it quotes still works with
                 // no handoff skill installed.
                 let remedy = format!(
-                    "The agent hands off by itself at a boundary, as the worktree-task skill's Handoff section says. Without that skill, the handoff is complete when the plan or ticket states the next action. Either way, the turn ends with the line \"{MARKER}; next: `<the exact first prompt>`\". This turn ended without that line. To clear and carry on, reply: hand off now. The clear-relay plugin then clears and submits that prompt. Or /clear yourself."
+                    "The agent hands off by itself at a boundary, as the worktree-task skill's Handoff section says. Without that skill, the handoff is complete when the plan or ticket states the next action. Either way, the turn ends with the line \"{MARKER}; next: `<the exact first prompt>`\". This turn ended without that line. To clear and carry on, reply: hand off now. The clear-relay plugin then clears and submits that prompt. In a programme the driver's line is `{DRIVE_LINE}`. Or /clear yourself."
                 );
                 Some(Decision::UserNote(decision::phrase(
                     RULE.id, &fact, &remedy,
@@ -2422,7 +2429,7 @@ impl<P: FnMut(&State) -> bool> Ledger<P> {
             Stance::Deny => {
                 self.record("denied", &boundary.what);
                 let remedy = format!(
-                    "Hand off now, as the worktree-task skill's Handoff section says. Without that skill, the handoff is complete when the plan or ticket states the next action and the turn ends with one line: \"{MARKER}; next: `<the exact first prompt>`\"."
+                    "Hand off now, as the worktree-task skill's Handoff section says. Without that skill, the handoff is complete when the plan or ticket states the next action and the turn ends with one line: \"{MARKER}; next: `<the exact first prompt>`\". In a programme the driver's line is `{DRIVE_LINE}`."
                 );
                 Some(Decision::Continue(decision::phrase(
                     RULE.id, &fact, &remedy,
@@ -4890,6 +4897,18 @@ mod size_kind_tests {
         vec![prompt("p1"), at(size, "b1", "git worktree remove /tmp/wt")]
     }
 
+    /// The command-boundary nudge asks a driver for its drive line (ADR-0092),
+    /// in the one shape the clear-relay's `DRIVE` reads, and still quotes the
+    /// generic line.
+    fn assert_drive_line(text: &str) {
+        assert!(
+            text.contains("resume <repo> <slug> drive: <id>,<id>"),
+            "missing the drive line in {text}"
+        );
+        assert!(text.contains("<the exact first prompt>"), "{text}");
+        assert!(!text.contains('\n'), "the nudge stays one line: {text}");
+    }
+
     #[test]
     fn a_command_boundary_past_the_size_is_answered_at_the_size_stance() {
         let out = run(
@@ -4899,8 +4918,11 @@ mod size_kind_tests {
             PhaseFact::NoOpenPhase,
             Stance::Deny,
         );
-        assert!(matches!(out.verdict.decision, Decision::Continue(_)));
+        let Decision::Continue(text) = &out.verdict.decision else {
+            panic!("expected a Continue");
+        };
         assert!(has_row(&out.verdict, "denied", "worktree remove"));
+        assert_drive_line(text);
         let saved = out.saved.expect("saved");
         assert_eq!(
             (saved.size_steps_fired, saved.size_anchor.as_deref()),
@@ -4918,7 +4940,10 @@ mod size_kind_tests {
             PhaseFact::NoOpenPhase,
             Stance::Deny,
         );
-        assert!(matches!(below.verdict.decision, Decision::UserNote(_)));
+        let Decision::UserNote(text) = &below.verdict.decision else {
+            panic!("expected a UserNote");
+        };
+        assert_drive_line(text);
         assert!(below.verdict.evidence.is_none());
     }
 

@@ -39,18 +39,37 @@ type RelayFailure =
   | { kind: 'stay-unregistered'; detail: string }
   | { kind: 'threw'; detail: string }
 
-// A handoff prompt that names one programme ticket (ADR-0078):
-// `resume <repo> <programme> <ticket>: <gist>`. The ticket is its file's stem,
-// as relais prints it: an optional prefix, a letter and digits, an optional
-// letter, then slug words (`t26-sessions-claim-their-work`, `t08b`,
-// `an-t01-state-inventory`). Three other words before a colon name no ticket.
+// A ticket's id is its file's stem, as relais prints it: an optional prefix, a
+// letter and digits, an optional letter, then slug words
+// (`t26-sessions-claim-their-work`, `t08b`, `an-t01-state-inventory`).
 // holds-until: every ticket stem matches this shape (321 of 321 on
-// 2026-11-19); a new id scheme in relais widens it
-const NAMED =
-  /^resume (?<repo>[^\s:]+) (?<programme>[^\s:]+) (?<ticket>(?:[a-z]+-)?[a-z]\d+[a-z]?(?:-[a-z0-9]+)*):/
+// 2026-11-19); a new id scheme in relais widens it, and both patterns below
+const STEM = String.raw`(?:[a-z]+-)?[a-z]\d+[a-z]?(?:-[a-z0-9]+)*`
 
-/** The ticket a submitted prompt names; `null` for any other prompt. */
-type Named = { repo: string; programme: string; ticket: string } | null
+// Between two ids of a drive line: at most one comma, with or without spaces, or
+// spaces alone. The match and the split share it, so they cannot drift.
+const SEP = String.raw`\s*,\s*|\s+`
+
+// A handoff prompt that names one programme ticket (ADR-0078):
+// `resume <repo> <programme> <ticket>: <gist>`. Three other words before a
+// colon name no ticket.
+const NAMED = new RegExp(String.raw`^resume (?<repo>[^\s:]+) (?<programme>[^\s:]+) (?<ticket>${STEM}):`)
+
+// A driver's handoff prompt (ADR-0092): `resume <repo> <programme> drive:
+// <ticket ids>`, the ids ticket stems separated by one comma or by spaces. The whole
+// remainder must be stems: trailing prose, a dangling comma or any other token
+// names nothing, never a partial list.
+const DRIVE = new RegExp(
+  String.raw`^resume (?<repo>[^\s:]+) (?<programme>[^\s:]+) drive: (?<ids>${STEM}(?:(?:${SEP})${STEM})*)\s*$`,
+)
+
+// `ticket` and `tickets` exclude each other by `?: never` rather than a tag, so a
+// one-ticket line keeps its logged shape.
+/** The work a submitted prompt names: one ticket, or a drive's tickets; `null` for any other prompt. */
+type Named =
+  | { repo: string; programme: string; ticket: string; tickets?: never }
+  | { repo: string; programme: string; tickets: string[]; ticket?: never }
+  | null
 
 /** One line of the relay's log. A failure carries the prompt, so it can be pasted from the log. */
 type LogEntry =
@@ -89,10 +108,16 @@ function handoffPrompt(answer: string): string | undefined {
 }
 
 /**
- * The ticket the prompt names, recorded so a count can tell a relay that named
- * one ticket from an open-ended one. Recorded only: nothing is refused on it.
+ * The work the prompt names, recorded so a count can tell a relay that named
+ * one ticket, or a drive, from an open-ended one. Recorded only: nothing is
+ * refused on it.
  */
-function namedTicket(prompt: string): Named {
+function namedWork(prompt: string): Named {
+  const drive = DRIVE.exec(prompt)?.groups
+  if (drive?.repo !== undefined && drive.programme !== undefined && drive.ids !== undefined) {
+    const tickets = [...new Set(drive.ids.split(new RegExp(SEP)))]
+    return { repo: drive.repo, programme: drive.programme, tickets }
+  }
   const groups = NAMED.exec(prompt)?.groups
   return groups?.repo !== undefined && groups.programme !== undefined && groups.ticket !== undefined
     ? { repo: groups.repo, programme: groups.programme, ticket: groups.ticket }
@@ -242,7 +267,7 @@ async function fire($: Engine, relayer: Relayer): Promise<void> {
     }
     relayer.state = { kind: 'idle' }
     $.ui.status(undefined)
-    await log($, relayer, relay, { event: 'submit', named: namedTicket(relay.prompt) })
+    await log($, relayer, relay, { event: 'submit', named: namedWork(relay.prompt) })
   } catch (error) {
     await fail($, relayer, relay, { kind: 'threw', detail: String(error) })
   }

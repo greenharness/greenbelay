@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **The clear-relay and the clear-at-boundary nudge speak drive** (decisions
+  ADR-0092, relais drive-only t08). A driver's handoff names the programme to
+  drive, never one ticket: `resume <repo> <slug> drive: <id>,<id>`. The relay's
+  `submit` log line now records such a prompt as `named: {repo, programme,
+  tickets: [...]}`; a list with anything but ticket stems (a trailing comma,
+  prose) is `null`, and a one-ticket prompt still logs `ticket`. The nudge of
+  `clear-at-boundary` at a command boundary adds that line to its text. See
+  `docs/rules.md`.
+
 ## v6.21.0
 
 greenbelay 6.21.0: a `harness.fire` beacon carries its call's `tool_use_id` (ADR-0090, blue-factory t40).

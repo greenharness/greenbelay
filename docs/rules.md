@@ -176,7 +176,10 @@ submit and failure goes as one JSON line to
 `stateDir` setting, which `install` sets. A `submit` line carries `named`:
 the ticket a `resume <repo> <programme> <ticket>: …` prompt names, as
 `{repo, programme, ticket}` (the ticket as relais prints it, the stem of its
-file), or `null` for any other prompt. Lines written before 2026-11-19 have no
+file); a driver's `resume <repo> <programme> drive: <id>,<id>` prompt (ADR-0092)
+names `{repo, programme, tickets: [...]}` with no `ticket` key, each id a ticket
+stem, one comma or spaces between them, and any other token making it `null`;
+`null` for any other prompt. Lines written before 2026-11-19 have no
 `named` key. A `safe to /clear; parked: …` line has no prompt and is never
 relayed. To turn the relay off, set the plugin's
 `enabled` setting to false; at stance `observe` no continuation asks for the
