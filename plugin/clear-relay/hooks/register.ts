@@ -46,6 +46,10 @@ type RelayFailure =
 // 2026-11-19); a new id scheme in relais widens it, and both patterns below
 const STEM = String.raw`(?:[a-z]+-)?[a-z]\d+[a-z]?(?:-[a-z0-9]+)*`
 
+// Between two ids of a drive line: at most one comma, with or without spaces, or
+// spaces alone. The match and the split share it, so they cannot drift.
+const SEP = String.raw`\s*,\s*|\s+`
+
 // A handoff prompt that names one programme ticket (ADR-0078):
 // `resume <repo> <programme> <ticket>: <gist>`. Three other words before a
 // colon name no ticket.
@@ -56,9 +60,11 @@ const NAMED = new RegExp(String.raw`^resume (?<repo>[^\s:]+) (?<programme>[^\s:]
 // remainder must be stems: trailing prose, a dangling comma or any other token
 // names nothing, never a partial list.
 const DRIVE = new RegExp(
-  String.raw`^resume (?<repo>[^\s:]+) (?<programme>[^\s:]+) drive: (?<ids>${STEM}(?:(?:\s*,\s*|\s+)${STEM})*)\s*$`,
+  String.raw`^resume (?<repo>[^\s:]+) (?<programme>[^\s:]+) drive: (?<ids>${STEM}(?:(?:${SEP})${STEM})*)\s*$`,
 )
 
+// `ticket` and `tickets` exclude each other by `?: never` rather than a tag, so a
+// one-ticket line keeps its logged shape.
 /** The work a submitted prompt names: one ticket, or a drive's tickets; `null` for any other prompt. */
 type Named =
   | { repo: string; programme: string; ticket: string; tickets?: never }
@@ -109,7 +115,7 @@ function handoffPrompt(answer: string): string | undefined {
 function namedWork(prompt: string): Named {
   const drive = DRIVE.exec(prompt)?.groups
   if (drive?.repo !== undefined && drive.programme !== undefined && drive.ids !== undefined) {
-    const tickets = [...new Set(drive.ids.split(/\s*,\s*|\s+/))]
+    const tickets = [...new Set(drive.ids.split(new RegExp(SEP)))]
     return { repo: drive.repo, programme: drive.programme, tickets }
   }
   const groups = NAMED.exec(prompt)?.groups

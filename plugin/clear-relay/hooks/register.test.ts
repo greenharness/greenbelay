@@ -183,6 +183,8 @@ const DRIVE_LISTS: [string, string[]][] = [
   ['t1,t2', ['t1', 't2']],
   ['t1 ,t2', ['t1', 't2']],
   ['t1,t1 t2', ['t1', 't2']],
+  ['t1,t2 t3', ['t1', 't2', 't3']],
+  ['t1,t1', ['t1']],
   ['t1 ', ['t1']],
 ]
 for (const [ids, tickets] of DRIVE_LISTS) {
@@ -200,7 +202,7 @@ for (const ids of ['', 't1,,t2', 't1, ,t2', 't1,', 't1 and more', 't1 more words
 }
 
 test('the drive line the nudge quotes is read as a drive', OPTIONS, async ($, on) => {
-  // clear_boundary.rs DRIVE_LINE, placeholders filled
+  // clear_boundary.rs DRIVE_LINE (and its assert_drive_line test), placeholders filled
   const nudge = 'resume <repo> <slug> drive: <id>,<id>'
   const prompt = nudge.replace('<repo>', 'r').replace('<slug>', 's').replace('<id>', 't1').replace('<id>', 't2')
   expect((await submittedLine($, on, prompt))?.named).toEqual({ repo: 'r', programme: 's', tickets: ['t1', 't2'] })

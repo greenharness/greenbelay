@@ -36,6 +36,8 @@ pub use greenbelay_guard::rules::clear_at_boundary::MARKER;
 /// The driver's handoff line (ADR-0092), as the nudge quotes it. The ids are
 /// ticket file stems, comma separated: the clear-relay plugin's `DRIVE`
 /// pattern must match the example with its placeholders filled.
+/// Edit it with `plugin/clear-relay/hooks/register.test.ts` (the test that
+/// fills it in) and `assert_drive_line` below.
 const DRIVE_LINE: &str = "resume <repo> <slug> drive: <id>,<id>";
 
 /// The context size, in tokens, past which a clear pays for itself.
