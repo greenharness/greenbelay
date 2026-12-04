@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v6.23.1
+
+greenbelay 6.23.1: `review-brief` takes the empty tree as its base, so a first push to an empty origin gets a brief (#375).
+
 ## v6.23.0
 
 greenbelay 6.23.0: `land-retry` reads greengate's `answer-needed` (exit 5) as nothing pushed (decisions project-modes t24).
