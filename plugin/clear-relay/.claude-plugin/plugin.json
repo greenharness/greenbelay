@@ -1,6 +1,6 @@
 {
   "name": "clear-relay",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Clears the session and carries on by itself when an answer ends with the line: safe to /clear; next: `<prompt>`. Waits 10 s, stops when you type or run /stay, and never retries.",
   "author": { "name": "fredericrous" },
   "userConfig": {
