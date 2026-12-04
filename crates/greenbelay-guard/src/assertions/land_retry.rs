@@ -13,7 +13,9 @@
 //!
 //! - `landed`, `unverified` or `not-observed` with another sha: said, as an
 //!   unreviewed push (the last two: the remote accepted it, so possibly);
-//! - `refused`, `unreachable`, `interrupted`: nothing was published;
+//! - `refused`, `unreachable`, `interrupted`, and `answer-needed` (greengate
+//!   6.9.0, a blocking `test-selected` asked back before git connected):
+//!   nothing was published;
 //! - no record, no receipt, or more than one: `Unknown`, journalled as
 //!   `retry-check skipped: …`, never a silent pass.
 //!
@@ -143,8 +145,10 @@ fn judge(judged: &str, status: &str, pushed: &str) -> Verdict {
         // A detached land's worker has not finished: its final receipt is
         // judged when it lands, not on a guess.
         "running" => return Verdict::Unknown("retry-check deferred: detached land still running"),
-        // Nothing was published.
-        "refused" | "unreachable" | "interrupted" => return Verdict::Held,
+        // Nothing was published. `answer-needed` (greengate 6.9.0, exit 5) is
+        // a `test-selected` ask-back: land's pre-stage stopped before git
+        // connected, so the answer is owed and no commit left.
+        "refused" | "unreachable" | "interrupted" | "answer-needed" => return Verdict::Held,
         // A status a newer amont added: not a pass on a guess.
         _ => {
             return Verdict::Unknown(
@@ -229,7 +233,7 @@ mod tests {
 
     #[test]
     fn nothing_published_is_not_said() {
-        for status in ["refused", "unreachable", "interrupted"] {
+        for status in ["refused", "unreachable", "interrupted", "answer-needed"] {
             assert!(
                 matches!(judge("aaa", status, "bbb"), Verdict::Held),
                 "{status}"
@@ -344,6 +348,26 @@ mod tests {
         assert!(matches!(
             waited_verdict(&receipt("running", "aaa")),
             Verdict::Unknown("retry-check deferred: detached land still running")
+        ));
+    }
+
+    #[test]
+    fn an_ask_back_published_nothing() {
+        // greengate 6.9.0 exits 5 when a blocking `test-selected` asks back:
+        // the pre-stage stopped before git connected, so whatever `pushed`
+        // says, no unjudged commit reached the remote.
+        let receipt = |status: &str| {
+            format!(
+                r#"{{"started":5,"branch":"feat","pushed":"bbb","status":"{status}","judged":"aaa"}}"#
+            )
+        };
+        assert!(matches!(
+            waited_verdict(&receipt("answer-needed")),
+            Verdict::Held
+        ));
+        assert!(matches!(
+            waited_verdict(&receipt("landed")),
+            Verdict::Broken { .. }
         ));
     }
 }
