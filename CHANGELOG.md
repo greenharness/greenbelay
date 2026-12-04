@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **The clear-relay plugin is 0.3.0** (relais drive-only t13). Its manifest stayed
+  at 0.2.0 when v6.22.0 taught the relay to read drive lines, so a machine
+  that installed 0.2.0 kept that cache and logged `named: null` for a drive
+  prompt. The new version makes `greenbelay install` refresh it.
+
 ## v6.23.1
 
 greenbelay 6.23.1: `review-brief` takes the empty tree as its base, so a first push to an empty origin gets a brief (#375).
