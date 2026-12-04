@@ -1750,3 +1750,88 @@ fn the_retired_adr_lint_variable_is_not_read_or_named() {
 fn the_retired_aval_variable_is_not_spawned_or_named() {
     assert_retired_variable_is_inert("retired-aval", "GREENBELAY_AVAL");
 }
+
+/// `repo` on a branch other than main/master with one more commit on top, and
+/// `origin` a bare repository at `remote`: no remote-tracking ref, so no
+/// default branch is known locally.
+#[cfg(unix)]
+fn with_origin(repo: &std::path::Path, remote: &std::path::Path) {
+    git(repo, &["branch", "-m", "topic"]);
+    Command::new("git")
+        .args(["init", "-q", "--bare", "--template="])
+        .arg(remote)
+        .output()
+        .expect("git init --bare");
+    git(repo, &["remote", "add", "origin", remote.to_str().unwrap()]);
+}
+
+/// The first push to an empty origin has no default branch to diff against:
+/// the origin itself says it is empty, so the base is the empty tree, and the
+/// brief, its candidates and its delta are built as for any other push.
+#[cfg(unix)]
+#[test]
+fn a_brief_for_an_empty_origin_is_built_against_the_empty_tree() {
+    let bin = scratch("empty-origin");
+    fake_greentopo(&bin, BRIEF_GREENTOPO);
+    let repo = two_commit_repo("empty-origin-repo");
+    with_origin(&repo, &scratch("empty-origin-remote"));
+    let dir = repo.to_str().unwrap();
+
+    let out = run(&["review-brief", "-C", dir], &bin);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let brief = String::from_utf8(out.stdout).unwrap();
+    let tree = run(&["tree-sha", "--block", "-C", dir], &bin);
+    let tree = String::from_utf8(tree.stdout).unwrap();
+    assert!(brief.contains(tree.trim()), "{brief}");
+    // Every file of the branch is new against the empty tree.
+    assert!(brief.contains("src/lib.rs"), "{brief}");
+    assert!(brief.contains("web/app.ts"), "{brief}");
+
+    // A delta from the first commit reads, with the empty tree as its base.
+    let first = Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["rev-parse", "HEAD~1"])
+        .output()
+        .unwrap();
+    let first = String::from_utf8(first.stdout).unwrap();
+    let delta = run(
+        &["review-brief", "-C", dir, "--interdiff", first.trim()],
+        &bin,
+    );
+    assert_eq!(delta.status.code(), Some(0), "{delta:?}");
+    let delta = String::from_utf8(delta.stdout).unwrap();
+    assert!(delta.contains("src/lib.rs"), "{delta}");
+}
+
+/// Only an origin that answers "I hold nothing" is an empty one.
+#[cfg(unix)]
+#[test]
+fn a_brief_for_an_origin_that_holds_a_branch_still_needs_a_base() {
+    let bin = scratch("held-origin");
+    fake_greentopo(&bin, BRIEF_GREENTOPO);
+    let repo = two_commit_repo("held-origin-repo");
+    with_origin(&repo, &scratch("held-origin-remote"));
+    git(&repo, &["push", "-q", "origin", "HEAD~1:refs/heads/dev"]);
+    let dir = repo.to_str().unwrap();
+
+    let out = run(&["review-brief", "-C", dir], &bin);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("no default branch of `origin`"),
+        "{out:?}"
+    );
+
+    // An origin that cannot be asked is never read as an empty one.
+    git(
+        &repo,
+        &["remote", "set-url", "origin", "/nonexistent/origin.git"],
+    );
+    let out = run(&["review-brief", "-C", dir], &bin);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("no default branch of `origin`"),
+        "{out:?}"
+    );
+}

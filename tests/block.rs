@@ -245,6 +245,81 @@ impl Drop for Scratch {
     }
 }
 
+impl Scratch {
+    /// `block sha` with no `--base`, on a repository whose `main` is renamed
+    /// away and whose `origin` is a bare repository at `remote`: no default
+    /// branch is known locally.
+    fn sha_without_base(&self, remote: &Path) -> Output {
+        git(&self.repo, &["branch", "-m", "main", "trunk"]);
+        Command::new("git")
+            .args(["init", "-q", "--bare", "--template="])
+            .arg(remote)
+            .output()
+            .expect("git init --bare");
+        git(
+            &self.repo,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        );
+        greenbelay_command()
+            .args(["block", "sha", "-C"])
+            .arg(&self.repo)
+            .env("CLAUDE_CONFIG_DIR", self.root.join("claude"))
+            .env_remove("XDG_STATE_HOME")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("HOME", &self.root)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap()
+    }
+}
+
+/// The first push to an empty origin has no default branch: the origin says
+/// it holds nothing, so the diff is taken against the empty tree.
+#[test]
+fn block_sha_on_an_empty_origin_diffs_against_the_empty_tree() {
+    let s = Scratch::new("empty-origin");
+    let out = s.sha_without_base(&s.root.join("empty.git"));
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let line = String::from_utf8(out.stdout).unwrap();
+    let (full, short) = line.trim().split_once('\t').expect("full<TAB>short");
+    assert_eq!(full.len(), 64, "{line}");
+    assert_eq!(short, format!("fp:{}", &full[..12]), "{line}");
+}
+
+/// An origin that holds a branch still needs `--base`.
+#[test]
+fn block_sha_on_an_origin_that_holds_a_branch_still_needs_a_base() {
+    let s = Scratch::new("held-origin");
+    let remote = s.root.join("held.git");
+    // `sha_without_base` makes the remote; push a branch to it after.
+    git(&s.repo, &["branch", "-m", "main", "trunk"]);
+    Command::new("git")
+        .args(["init", "-q", "--bare", "--template="])
+        .arg(&remote)
+        .output()
+        .unwrap();
+    git(
+        &s.repo,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    git(&s.repo, &["push", "-q", "origin", "trunk:refs/heads/dev"]);
+    let out = greenbelay_command()
+        .args(["block", "sha", "-C"])
+        .arg(&s.repo)
+        .env("CLAUDE_CONFIG_DIR", s.root.join("claude"))
+        .env_remove("XDG_STATE_HOME")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("HOME", &s.root)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("no default branch of `origin`"),
+        "{out:?}"
+    );
+}
+
 const HOSTILE: [(&str, &str); 5] = [
     ("diff.algorithm", "patience"),
     ("diff.noprefix", "true"),
