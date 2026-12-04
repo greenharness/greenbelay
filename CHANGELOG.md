@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **`land-retry` reads greengate's `answer-needed`** (decisions project-modes
+  t24). A land that exits 5, because a blocking `test-selected` asked which
+  tests cover the change, pushed nothing: its receipt is now judged `Held`,
+  as `refused` is, instead of `retry-check skipped: a receipt status this
+  version does not know`.
+
 ## v6.22.0
 
 greenbelay 6.22.0: the clear-relay logs a driver's drive line with its programme and ticket ids, and the clear-at-boundary nudge asks for that line (decisions ADR-0092, relais drive-only t08).
