@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v6.23.0
+
+greenbelay 6.23.0: `land-retry` reads greengate's `answer-needed` (exit 5) as nothing pushed (decisions project-modes t24).
+
 - **`land-retry` reads greengate's `answer-needed`** (decisions project-modes
   t24). A land that exits 5, because a blocking `test-selected` asked which
   tests cover the change, pushed nothing: its receipt is now judged `Held`,
