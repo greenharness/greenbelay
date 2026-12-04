@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v6.23.2
+
+greenbelay 6.23.2: the clear-relay plugin is 0.3.0, so `greenbelay install` refreshes a cached 0.2.0 that cannot read drive lines (relais drive-only t13).
+
 - **The clear-relay plugin is 0.3.0** (relais drive-only t13). Its manifest stayed
   at 0.2.0 when v6.22.0 taught the relay to read drive lines, so a machine
   that installed 0.2.0 kept that cache and logged `named: null` for a drive
