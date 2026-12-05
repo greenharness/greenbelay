@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -34,3 +34,12 @@ open on `main`?
 
 - Each item is either fixed, with a test that fails before the fix, or
   recorded as `deliberate: <reason>` in the plan.
+
+## Resolution
+
+gist: release of an unreadable record refuses, `--` ends options and a `ps`
+timeout no longer stops auto-claim; the other six carries are `deliberate:`.
+
+Three fixed with tests that fail before (`owner release` left the unreadable
+record's claim stolen; `--` was an unknown argument). The rest are recorded
+in `docs/plans/2026-11-24-one-owner-per-worktree.md`, `### Carries closed`.

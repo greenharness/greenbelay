@@ -191,6 +191,28 @@ fn a_ticket_is_claimed_and_shown_by_its_key() {
 }
 
 #[test]
+fn a_release_of_an_unreadable_record_refuses_and_leaves_it() {
+    let scene = Scene::new("release-unreadable");
+    let first = scene.owner(ALPHA_PID, &["claim", "--ticket", "repo/follow-ups/t09"]);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    let record = scene
+        .root
+        .join("config/greenbelay/owners/ticket/repo/follow-ups/t09.json");
+    std::fs::write(&record, "{\"v\":2}").unwrap();
+    let refused = scene.owner(ALPHA_PID, &["release", "--ticket", "repo/follow-ups/t09"]);
+    assert_eq!(refused.status.code(), Some(3), "{}", text(&refused.stderr));
+    assert!(text(&refused.stderr).contains("does not read"));
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), "{\"v\":2}");
+}
+
+#[test]
+fn double_dash_ends_options() {
+    let scene = Scene::new("dashdash");
+    let claimed = scene.owner(ALPHA_PID, &["claim", "--"]);
+    assert_eq!(claimed.status.code(), Some(0), "{}", text(&claimed.stderr));
+}
+
+#[test]
 fn a_usage_error_exits_2_and_help_documents_the_codes() {
     let scene = Scene::new("usage");
     for args in [
@@ -198,6 +220,7 @@ fn a_usage_error_exits_2_and_help_documents_the_codes() {
         &["claim", "--bogus"],
         &["claim", "--ticket", "not-a-key"],
         &["show", "--ticket", "a/b/c", "--worktree", "/x"],
+        &["claim", "--", "--steal"],
     ] {
         assert_eq!(
             scene.owner(ALPHA_PID, args).status.code(),

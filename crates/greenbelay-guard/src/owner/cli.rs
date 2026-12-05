@@ -36,7 +36,8 @@ exit status:
      does not read (claim, release); claim --steal takes over
 
 claim takes the worktree, then the ticket: an exit 3 on the ticket leaves
-the worktree claimed. What was done is said on stderr.
+the worktree claimed; release likewise frees the worktree first. What was
+done is said on stderr.
 "
 );
 
@@ -78,6 +79,12 @@ fn parse(args: &[String], allowed: &[&str]) -> Result<Options, String> {
     while index < args.len() {
         let arg = args[index].as_str();
         index += 1;
+        if arg == "--" {
+            if let Some(extra) = args.get(index) {
+                return Err(format!("unexpected argument `{extra}`"));
+            }
+            break;
+        }
         if arg == "--help" || arg == "-h" {
             options.help = true;
             continue;
@@ -150,6 +157,17 @@ impl Platform {
         } else {
             Platform::Other
         }
+    }
+}
+
+/// The session this process runs under, or the exit code after saying why not.
+fn resolve_host() -> Result<host_session::HostSession, u8> {
+    match host_session::caller_lookup() {
+        host_session::Lookup::Found(host) => Ok(host),
+        host_session::Lookup::TimedOut => Err(fail(
+            "cannot tell which session this is: `ps` did not answer in time; retry",
+        )),
+        host_session::Lookup::Absent => Err(fail(no_session_message(Platform::current()))),
     }
 }
 
@@ -275,8 +293,9 @@ fn claim(options: Options) -> u8 {
     let Some(store) = Store::ambient() else {
         return fail("no data directory or host registry directory");
     };
-    let Some(host) = host_session::caller() else {
-        return fail(no_session_message(Platform::current()));
+    let host = match resolve_host() {
+        Ok(host) => host,
+        Err(code) => return code,
     };
     let contest = if options.steal {
         Contest::Steal
@@ -369,8 +388,9 @@ fn release_command(options: Options) -> u8 {
     let Some(store) = Store::ambient() else {
         return fail("no data directory or host registry directory");
     };
-    let Some(host) = host_session::caller() else {
-        return fail(no_session_message(Platform::current()));
+    let host = match resolve_host() {
+        Ok(host) => host,
+        Err(code) => return code,
     };
     let now = seconds_now();
     for target in &targets {
@@ -386,6 +406,16 @@ fn release_command(options: Options) -> u8 {
                 eprintln!("already free: {} {}", target.word(), target.shown());
             }
             Ok(Released::HeldBy { owner, state }) => return refuse(target, &owner, &state),
+            Ok(Released::Unreadable { path }) => {
+                eprintln!(
+                    "refused: the record for {} {} does not read ({}); to replace it, then release: {}",
+                    target.word(),
+                    target.shown(),
+                    path.display(),
+                    claim_command(target, " --steal"),
+                );
+                return EXIT_HELD;
+            }
             Ok(Released::LockBusy) => {
                 return fail(&format!(
                     "{} is being changed by another process; retry",

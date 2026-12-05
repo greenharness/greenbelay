@@ -366,13 +366,20 @@ fn journal_owner(outcome: &str, session: &str, mode: &str, cwd: &std::path::Path
 /// start time and name of the nearest registered ancestor process.
 fn caller_identity(session: &str) -> Option<greenbelay_guard::owner::Identity> {
     let host = greenbelay_guard::host_session::caller()?;
-    Some(greenbelay_guard::owner::Identity {
+    Some(identity_of(session, host))
+}
+
+fn identity_of(
+    session: &str,
+    host: greenbelay_guard::host_session::HostSession,
+) -> greenbelay_guard::owner::Identity {
+    greenbelay_guard::owner::Identity {
         session: session.to_owned(),
         pid: host.pid,
         started_at: host.started_at,
         name: host.name,
         reference: None,
-    })
+    }
 }
 
 /// Claim the worktree the session just worked in, unless it is the primary
@@ -427,14 +434,20 @@ fn claim_worktree(
     if crate::lsp::was_told(session, &no_caller) {
         return;
     }
-    let Some(identity) = caller_identity(session) else {
-        if matches!(
-            crate::lsp::told(session, &no_caller),
-            crate::lsp::Told::First
-        ) {
-            held("unknown");
+    let identity = match greenbelay_guard::host_session::caller_lookup() {
+        greenbelay_guard::host_session::Lookup::Found(host) => identity_of(session, host),
+        // `ps` timed out: the walk is unfinished, so nothing is remembered
+        // and the next write asks again.
+        greenbelay_guard::host_session::Lookup::TimedOut => return,
+        greenbelay_guard::host_session::Lookup::Absent => {
+            if matches!(
+                crate::lsp::told(session, &no_caller),
+                crate::lsp::Told::First
+            ) {
+                held("unknown");
+            }
+            return;
         }
-        return;
     };
     let claim = owner::Claim {
         repo_identity: place.repo_identity.clone(),

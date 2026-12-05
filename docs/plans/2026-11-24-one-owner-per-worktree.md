@@ -423,17 +423,25 @@ Observed on the final tree before the push (input → expected → actual):
 - architect approve (r2): peer_owners takes the store, test pid sandboxed; carried: one construction site for the store.
 - deliberate: carried items go to a follow-up ticket via the greenbelay inbox; distinct failure exit code and `--` with them.
 
-## After release (7 days)
+### Carries closed (t12, 2026-12-05)
 
-- Live, right after the install: the session running the check runs
-  `greenbelay owner show --json` and the board. Both should name its own
-  registry `name` and current `sessionId`, with `"state":"live"` and
-  `live, message it`.
-
-- Count `work-owner` journal entries by state, and resume prompts that
-  matched a record against those that stayed silent.
-- Roll back (rule stance `observe`, auto-claims off) if any `Live` is
-  reported for a pid with no registry file, or if `Unknown` exceeds 10% of
-  lookups, which would mean the registry format has drifted.
-
-<!-- panel: repos=greenbelay adds=contract,cli reviewers=architect,backend,lang:rust,po,tui,unix,codex body-sha=604a7da4ab8f -->
+- Release of an unreadable record: fixed; `owner release` leaves it, says so
+  and exits 3 (`release_leaves_an_unreadable_record_and_says_so`,
+  `a_release_of_an_unreadable_record_refuses_and_leaves_it`). A gone, stale
+  or cleared-held record was already refused by `Released::HeldBy`.
+- `--` ends options: fixed; a word after it is a usage error
+  (`double_dash_ends_options`, `a_usage_error_exits_2_…`).
+- Wait race on the push dedupe: deliberate: the race writes one duplicate
+  line (same session, branch, sha), which `who-pushed` lists as a second
+  identical row; rare, harmless to credit, not worth a lock.
+- `ps` timeout and auto-claim: fixed; `host_session::caller_lookup` tells a
+  timed-out `ps` from an empty walk, and the hook stores the no-caller key
+  only for the empty one, so the next write asks again
+  (`a_timed_out_ps_is_told_from_an_empty_walk`).
+- `Continued` flag and option to an enum, `take_over` typed error, option
+  names and placeholders, one `Store` construction site: deliberate: each is
+  a refactor with no observable behaviour, so no test fails before it; the
+  `Store::ambient()` sites differ in what they do when it is `None`.
+- Distinct exit code for a failure: deliberate: a new code for `show`'s
+  "no owner" changes a contract that any script may already read as 1; none
+  is known in this repository, so it waits for a caller that needs it.
