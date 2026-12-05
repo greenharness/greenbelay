@@ -42,9 +42,9 @@ or, to supply a patch the main session wrote itself,
 Stdin on a terminal is a usage error.
 
 The patches are read from the transcript (--transcript, or else the one under
-~/.claude/projects, a session's subagents/ included, that reviewed the plan): the latest completion of the role,
-launch or SendMessage resume, that reviewed the plan body as it was BEFORE this
-apply. Each old_string must occur exactly once in the plan, must not overlap
+~/.claude/projects, or a session's subagents/, that reviewed the plan): the
+latest completion of the role, launch or SendMessage resume, that reviewed the
+plan body as it was BEFORE this apply. Each old_string must occur exactly once in the plan, must not overlap
 another patch, and must not be empty. A patch that does not match is listed,
 never guessed.
 

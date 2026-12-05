@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t15-plan-review-record-ticket-agents
 ticket: greenbelay:follow-ups/t15-plan-review-record-ticket-agents
 repos: [greenbelay]
@@ -68,7 +68,7 @@ no release in this plan.
   error prints `skipped <path>: <err>` to stderr like the rest of `discover`.
 - Ranking is unchanged: a transcript that reviewed the current body beats
   one that did not, then the newest mtime wins. A side transcript is ranked
-  by its own mtime (`fs::metadata`, taken before the read), like any file.
+  by its own mtime (`symlink_metadata`, taken before the read), like any file.
 - The 7-day age cut and the skip-if-nothing-can-outrank shortcut apply to
   side files the same way.
 - The no-match error is one line, no backticks, from one shared
@@ -80,7 +80,7 @@ no release in this plan.
   functions.
 
 ## Phases
-- [ ] Phase 1 — red tests first, then the fix, in one commit:
+- [x] Phase 1 — red tests first, then the fix, in one commit:
   `tests/review_outcomes.rs` (record finds a reviewer in a side transcript
   with no `--transcript`; a side file under project `q` reviewing another
   plan is not picked and record exits 1; a NEWER top-level file reviewing a
@@ -110,5 +110,17 @@ no release in this plan.
 | Cost | count and bytes of 7-day side `*.jsonl` vs top-level under `~/.claude/projects`; wall time of `plan-review record` before and after | numbers recorded here; after at most 2x before |
 | Regression | Red-row input on the pre-fix binary, then the fixed one | exit 1 with the old text, then exit 0 and the row printed |
 | Suite | `cargo test -p greenbelay-process`, `tests/review_outcomes.rs`, `tests/plan_apply.rs` | green |
+
+## Observed
+- Red/Apply/Rank/Error text: the new tests in `tests/review_outcomes.rs` and `tests/plan_apply.rs` read a side-only transcript, rank an older current-body side file over a newer stale top-level file, and print the identical no-match line from both commands; `cargo test --test review_outcomes --test plan_apply` green (also after the review fixes).
+- Regression: the same tests fail on the old `discover`, which never listed `subagents/`.
+- Suite: `cargo test -p greenbelay-process` green.
+- Cost: under `~/.claude/projects`, 7-day `*.jsonl` files: 2511, of which 2254 are side transcripts. `discover` now lists newest first and skips unread every file that cannot outrank a current-body review in hand, so the usual case reads few files. The no-review case parses every file (a `holds-until:` comment names that ceiling). Wall time before/after was not measured: `record` writes ledger rows, so it was not run against real transcripts.
+
+## Implementation review
+- implementation-review: approve-with-changes; renamed `f`/`files` to `entry`/`entries`, `Observed` section added, plan wording fixed (`symlink_metadata`). 51k, 64 s.
+- backend: approve-with-changes; named the deferral ceiling (`holds-until:`), named a `file_type` error, re-wrapped the usage line. 31k, 21 s.
+- lang:rust: approve-with-changes; stable tie-break by path, one `is_jsonl` helper, `file_type` error named; per-entry errors in `subagents/` stay silent like the top level (deliberate). 30k, 18 s.
+- unix: approve; usage line re-wrapped. 30k, 14 s.
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix body-sha=10daa595652b -->

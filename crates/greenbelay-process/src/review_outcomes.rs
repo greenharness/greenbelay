@@ -289,31 +289,38 @@ fn projects_dir() -> Option<PathBuf> {
 /// error is named on stderr and skipped, as the rest of `discover` does.
 /// Session entries are told apart with `DirEntry::file_type`, which does not
 /// follow a symlink.
+fn is_jsonl(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "jsonl")
+}
+
 fn candidates(dir: &Path) -> Vec<PathBuf> {
-    let files = match std::fs::read_dir(dir) {
-        Ok(f) => f,
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
         Err(e) => {
             eprintln!("{BIN}: skipped {}: {e}", dir.display());
             return Vec::new();
         }
     };
     let mut out = Vec::new();
-    for f in files.flatten() {
-        let path = f.path();
-        if path.extension().and_then(|e| e.to_str()) == Some("jsonl") {
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if is_jsonl(&path) {
             out.push(path);
-        } else if f.file_type().is_ok_and(|t| t.is_dir()) {
-            let side = path.join("subagents");
-            match std::fs::read_dir(&side) {
-                Ok(entries) => out.extend(
-                    entries
-                        .flatten()
-                        .map(|e| e.path())
-                        .filter(|p| p.extension().is_some_and(|e| e == "jsonl")),
-                ),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => eprintln!("{BIN}: skipped {}: {e}", side.display()),
+            continue;
+        }
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => {}
+            Ok(_) => continue,
+            Err(e) => {
+                eprintln!("{BIN}: skipped {}: {e}", path.display());
+                continue;
             }
+        }
+        let side = path.join("subagents");
+        match std::fs::read_dir(&side) {
+            Ok(sides) => out.extend(sides.flatten().map(|s| s.path()).filter(|p| is_jsonl(p))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => eprintln!("{BIN}: skipped {}: {e}", side.display()),
         }
     }
     out
@@ -342,6 +349,9 @@ pub(crate) fn discover(
             return None;
         }
     };
+    // holds-until: ~10k side files in the 7-day window; with no current-body
+    // review every file is parsed (add a cheap pre-filter on the plan path
+    // beyond that).
     // Newest first: a plan reviewed by the session that is still running is
     // found at the top, and once a current-body review is in hand every older
     // file is skipped unread (the side layout makes thousands of them).
@@ -354,7 +364,9 @@ pub(crate) fn discover(
             (age <= WEEK).then_some((modified, path))
         })
         .collect();
-    files.sort_unstable_by_key(|(modified, _)| std::cmp::Reverse(*modified));
+    // Newest first; the path breaks a tie so the winner never depends on
+    // directory order.
+    files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     for (modified, path) in files {
         // Nothing can outrank a best that reviewed the current body and
         // is newer: skip the read.
