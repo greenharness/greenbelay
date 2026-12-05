@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A release ships `beacon-expectations.toml` beside its manifest** (blue-factory t50): `rules_sha` from `doctor --json`, one `[[expect]]` per rule the release adds over the previous one, and the release fails when the file's `rules_sha` differs from doctor's on a second binary. `scripts/release-expectations.py` writes and checks it.
 - **`owner claim` and `owner release` off unix say the owner feature is unix only** (follow-ups t13), not that no Claude Code session was found.
 - The plan-review-record hook's ledger-lock budget (2 s) can be overridden
   with `GREENBELAY_HOOK_LOCK_BUDGET_MS`, a test setting in whole milliseconds
