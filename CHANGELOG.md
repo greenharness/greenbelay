@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`owner claim` and `owner release` off unix say the owner feature is unix only** (follow-ups t13), not that no Claude Code session was found.
+
 ## v6.23.2
 
 greenbelay 6.23.2: the clear-relay plugin is 0.3.0, so `greenbelay install` refreshes a cached 0.2.0 that cannot read drive lines (relais drive-only t13).

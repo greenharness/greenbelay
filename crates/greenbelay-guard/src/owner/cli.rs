@@ -135,6 +135,16 @@ fn usage(message: &str) -> u8 {
     EXIT_USAGE
 }
 
+/// Why no session was found: off unix the owner feature cannot find its
+/// caller at all (it walks parent pids), so the cause is the platform.
+fn no_session_message(on_unix: bool) -> &'static str {
+    if on_unix {
+        "cannot tell which session this is: no Claude Code session above this process"
+    } else {
+        "owner is unix only (run it on macOS, Linux or WSL; hooks work without it)"
+    }
+}
+
 fn fail(message: &str) -> u8 {
     eprintln!("{}: owner: {message}", crate::bin!());
     EXIT_FAILED
@@ -248,9 +258,7 @@ fn claim(options: Options) -> u8 {
         return fail("no data directory or host registry directory");
     };
     let Some(host) = host_session::caller() else {
-        return fail(
-            "cannot tell which session this is: no Claude Code session above this process",
-        );
+        return fail(no_session_message(cfg!(unix)));
     };
     let contest = if options.steal {
         Contest::Steal
@@ -344,9 +352,7 @@ fn release_command(options: Options) -> u8 {
         return fail("no data directory or host registry directory");
     };
     let Some(host) = host_session::caller() else {
-        return fail(
-            "cannot tell which session this is: no Claude Code session above this process",
-        );
+        return fail(no_session_message(cfg!(unix)));
     };
     let now = seconds_now();
     for target in &targets {
@@ -608,4 +614,16 @@ fn who_usage(message: &str) -> u8 {
         crate::bin!()
     );
     EXIT_USAGE
+}
+
+#[cfg(test)]
+mod no_session_tests {
+    use super::no_session_message;
+
+    #[test]
+    fn off_unix_the_message_names_the_platform_not_a_missing_session() {
+        assert!(no_session_message(false).contains("unix only"));
+        assert!(!no_session_message(false).contains("no Claude Code session"));
+        assert!(no_session_message(true).contains("no Claude Code session above"));
+    }
 }
