@@ -78,6 +78,12 @@ fn parse(args: &[String], allowed: &[&str]) -> Result<Options, String> {
     while index < args.len() {
         let arg = args[index].as_str();
         index += 1;
+        if arg == "--" {
+            if let Some(extra) = args.get(index) {
+                return Err(format!("unexpected argument `{extra}`"));
+            }
+            break;
+        }
         if arg == "--help" || arg == "-h" {
             options.help = true;
             continue;
@@ -386,6 +392,16 @@ fn release_command(options: Options) -> u8 {
                 eprintln!("already free: {} {}", target.word(), target.shown());
             }
             Ok(Released::HeldBy { owner, state }) => return refuse(target, &owner, &state),
+            Ok(Released::Unreadable { path }) => {
+                eprintln!(
+                    "refused: the record for {} {} does not read ({}); to replace it: {}",
+                    target.word(),
+                    target.shown(),
+                    path.display(),
+                    claim_command(target, " --steal"),
+                );
+                return EXIT_HELD;
+            }
             Ok(Released::LockBusy) => {
                 return fail(&format!(
                     "{} is being changed by another process; retry",

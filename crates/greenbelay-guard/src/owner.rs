@@ -309,7 +309,14 @@ pub enum Outcome {
 pub enum Released {
     Released,
     AlreadyFree,
-    HeldBy { owner: Box<Owner>, state: State },
+    HeldBy {
+        owner: Box<Owner>,
+        state: State,
+    },
+    /// The record does not read, so whose it is cannot be told; it is left.
+    Unreadable {
+        path: PathBuf,
+    },
     LockBusy,
 }
 
@@ -533,7 +540,8 @@ pub fn release(store: &Store, slot: &Slot, session: &str, now: u64) -> Result<Re
                 state,
             })
         }
-        Record::Present(_) | Record::Unreadable => {
+        Record::Unreadable => Ok(Released::Unreadable { path: record }),
+        Record::Present(_) => {
             match std::fs::remove_file(&record) {
                 Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -1065,6 +1073,22 @@ mod tests {
             read_worktree(&sandbox.store, &sandbox.worktree, NOW),
             Reading::Free
         );
+    }
+
+    #[test]
+    fn release_leaves_an_unreadable_record_and_says_so() {
+        let sandbox = Sandbox::new();
+        let slot = sandbox.slot();
+        let record = slot.record_path(&sandbox.store);
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        std::fs::write(&record, "{").unwrap();
+        assert_eq!(
+            release(&sandbox.store, &slot, "s1", NOW).unwrap(),
+            Released::Unreadable {
+                path: record.clone()
+            }
+        );
+        assert!(record.is_file());
     }
 
     #[test]

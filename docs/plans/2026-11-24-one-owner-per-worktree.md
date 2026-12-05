@@ -423,6 +423,28 @@ Observed on the final tree before the push (input → expected → actual):
 - architect approve (r2): peer_owners takes the store, test pid sandboxed; carried: one construction site for the store.
 - deliberate: carried items go to a follow-up ticket via the greenbelay inbox; distinct failure exit code and `--` with them.
 
+### Carries closed (t12, 2026-12-05)
+
+- Release of an unreadable record: fixed; `owner release` leaves it, says so
+  and exits 3 (`release_leaves_an_unreadable_record_and_says_so`,
+  `a_release_of_an_unreadable_record_refuses_and_leaves_it`). A gone, stale
+  or cleared-held record was already refused by `Released::HeldBy`.
+- `--` ends options: fixed; a word after it is a usage error
+  (`double_dash_ends_options`, `a_usage_error_exits_2_…`).
+- Wait race on the push dedupe: deliberate: the race writes one extra log
+  line with the same session, branch and sha; `latest_of` reads the same push
+  either way, so no reader sees a difference.
+- `ps` timeout and auto-claim: deliberate: `host_session::caller()` keeps no
+  state; a timed-out `ps` gives `None` for that hook call only and the next
+  call asks again, so nothing is disabled for the session.
+- `Continued` flag and option to an enum, `take_over` typed error, option
+  names and placeholders, one `Store` construction site: deliberate: each is
+  a refactor with no observable behaviour, so no test fails before it; the
+  `Store::ambient()` sites differ in what they do when it is `None`.
+- Distinct exit code for a failure: deliberate: exit 1 is documented in
+  `owner --help` and callers read 1 as "failed"; a new code breaks them for
+  no case 1 does not already tell apart on stderr.
+
 ## After release (7 days)
 
 - Live, right after the install: the session running the check runs
