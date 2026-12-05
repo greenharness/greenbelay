@@ -23,9 +23,9 @@ vectors (already in its battery, contract #4) pass greenbelay's own test.
 - [x] Phase 1 — pin schema, conformance battery and PIN (contract 0fc2679) under `tests/fixtures/beacon-contract/`
 - [x] Phase 2 — `beacon::rules_sha_of` pure core; `tests/beacons.rs` runs every `rules_sha_vectors` entry
 - [x] Phase 3 — `tools/beacon-schema` (own cargo workspace, jsonschema Draft 2020-12, formats on): battery cases plus real hook output; CI job `beacon-schema`
-- [x] Phase 4 — CHANGELOG; ticket Resolution in blue-factory
+- [x] Phase 4 — CHANGELOG (Unreleased); the ticket Resolution lands in blue-factory on the same branch name, after this merges
 
 ## Verification
 
-- `cargo test --test beacons rules_sha` passes.
-- `cd tools/beacon-schema && cargo test --locked` passes.
+- `cargo test --locked --test beacons rules_sha`: 1 test, ok (every `rules_sha_vectors` entry matches text and hash).
+- `cd tools/beacon-schema && cargo test --locked`: 2 passed (battery cases judged as expected; the real `harness.load` and a `harness.fire` with `tool_use_id=toolu_01AbC` validate with zero errors).
