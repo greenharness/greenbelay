@@ -1095,3 +1095,34 @@ fn a_hook_with_and_without_an_id_differs_only_in_the_spooled_id() {
     assert_eq!(check_beacon(&with.lines()[0]), Ok(()));
     assert_eq!(check_beacon(&without.lines()[0]), Ok(()));
 }
+
+/// The pinned battery's `rules_sha_vectors`: the release identity's text and
+/// hash, recomputed from (id, default stance) pairs alone.
+#[test]
+fn rules_sha_matches_every_pinned_battery_vector() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/beacon-contract/harness-beacon.conformance.json"
+    );
+    let battery: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let vectors = battery["rules_sha_vectors"].as_array().unwrap();
+    assert!(!vectors.is_empty());
+    for vector in vectors {
+        let rules = vector["rules"].as_object().unwrap();
+        let pairs: Vec<(&str, &str)> = rules
+            .iter()
+            .map(|(id, stance)| (id.as_str(), stance.as_str().unwrap()))
+            .collect();
+        let name = &vector["name"];
+        assert_eq!(
+            beacon::rules_sha_text(&pairs),
+            vector["text"].as_str().unwrap(),
+            "{name}"
+        );
+        assert_eq!(
+            beacon::rules_sha_of(&pairs),
+            vector["rules_sha"].as_str().unwrap(),
+            "{name}"
+        );
+    }
+}

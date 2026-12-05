@@ -197,6 +197,31 @@ jobs:
         working-directory: tools/shell-oracle
         run: cargo test --locked
 
+  # The beacons greenbelay really emits, validated against the pinned
+  # harness-beacon schema (ADR-0090) by a Draft 2020-12 validator.
+  # `tools/beacon-schema` is its OWN cargo workspace (own lockfile, own
+  # toolchain pin), like shell-oracle, so jsonschema never reaches the
+  # shipped crates. It drives the BINARY, built first.
+  beacon-schema:
+    name: beacon-schema (emitted beacons vs the pinned schema)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            tools/beacon-schema/target
+          key: beacon-schema-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'tools/beacon-schema/Cargo.lock') }}
+      - name: Build greenbelay
+        run: cargo build --locked
+      - name: Validate
+        working-directory: tools/beacon-schema
+        run: cargo test --locked
+
   test:
     name: tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

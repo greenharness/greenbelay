@@ -1,0 +1,28 @@
+# Validates greenbelay's real emitted beacons against the pinned
+# harness-beacon schema (ADR-0090): a SEPARATE cargo workspace.
+#
+# Like tools/shell-oracle, it is its own workspace root with its own
+# Cargo.lock and toolchain pin, so the jsonschema tree never reaches the
+# shipped crates or the root lockfile. It is dev-only: nothing here ships.
+#
+# It drives the BINARY: `GREENBELAY_BIN` if set, otherwise the tests build
+# the repository's debug binary once.
+#
+# Run: cd tools/beacon-schema && cargo test --locked
+[package]
+name = "beacon-schema"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[workspace]
+
+[dependencies]
+
+[dev-dependencies]
+# Why: a Draft 2020-12 validator with format checks is a specification-sized
+# body of code. Owns: a large transitive tree (regex, fancy-regex; http and file reference
+# resolution are off), frequent releases; if abandoned, only this dev-only job loses its validator.
+jsonschema = { version = "=0.64.0", default-features = false }
+serde_json = "=1.0.151"

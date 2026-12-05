@@ -45,6 +45,11 @@ greenbelay 6.22.0: the clear-relay logs a driver's drive line with its programme
   prose) is `null`, and a one-ticket prompt still logs `ticket`. The nudge of
   `clear-at-boundary` at a command boundary adds that line to its text. See
   `docs/rules.md`.
+- **Emitted beacons are validated against the pinned schema in CI** (ADR-0090).
+  `tools/beacon-schema`, its own cargo workspace, runs the conformance battery
+  and the real `harness.load` and `harness.fire` lines through a Draft 2020-12
+  validator; `beacon::rules_sha_of` is the pure core of `rules_sha`, tested
+  against the battery's `rules_sha_vectors`. No behaviour change.
 
 ## v6.21.0
 

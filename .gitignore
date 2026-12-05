@@ -1,5 +1,6 @@
 /target
 /dist
 /tools/shell-oracle/target
+/tools/beacon-schema/target
 /plugin/clear-relay/tsconfig.json
 __pycache__/
