@@ -46,6 +46,8 @@ per test thread), so later execs see a closed handle.
 ## Verification
 
 - `a_busy_stub_is_retried_and_other_errors_are_not` (closure: errno 26 x3 then Ok → 4 calls and Ok; other error → panics after 1 call), then `cargo test --test hook` looped (20 runs, `--test-threads=16`): expect 0 failures. The race is rare, so the loop is statistical evidence only; the closure test is the deterministic one.
+- Result: the closure test passes; `cargo test --test hook -- --test-threads=16` ran 20 times on macOS (Darwin): 20 passes, 0 failures. Not run on Linux, where the race was seen; ubuntu CI is that check.
+
 
 ## Code review
 
@@ -60,7 +62,7 @@ per test thread), so later execs see a closed handle.
   stub, the last io error, the attempt count and the elapsed time. Any other error panics as before.
 - A unix test passes `retry_etxtbsy` a closure that fails with errno 26 three
   times then succeeds, and asserts four calls and success; a second closure
-  failing with another error is returned at once. Removing the retry arm fails it.
+  failing with another error panics after exactly one call. Removing the retry arm fails it.
 
 ## Phases
 

@@ -221,14 +221,18 @@ fn a_busy_stub_is_retried_and_other_errors_are_not() {
         }
     });
     assert_eq!((got, calls), (4, 4));
-    let other = std::panic::catch_unwind(|| {
-        let mut n = 0;
+    let n = std::cell::Cell::new(0u32);
+    let other = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         retry_etxtbsy::<()>(std::path::Path::new("stub"), || {
-            n += 1;
-            assert_eq!(n, 1, "an error that is not ETXTBSY must not be retried");
+            n.set(n.get() + 1);
             Err(std::io::Error::from_raw_os_error(2))
         })
-    });
+    }));
+    assert_eq!(
+        n.get(),
+        1,
+        "an error that is not ETXTBSY must not be retried"
+    );
     assert!(other.is_err());
 }
 
