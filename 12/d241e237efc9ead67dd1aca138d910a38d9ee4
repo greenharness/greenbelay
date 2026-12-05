@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit 12d241e237efc9ead67dd1aca138d910a38d9ee4
+tree 1119e9920f3e13c80a40358150a7d6d2c5a7334b
+canon f046fee60f4cc14cd31174724bb4d187814d2ce4
+patch adf3d6e4e07e1a8c293804df7f4112c3d50eec03
+plan docs/plans/2026-12-05-pin-the-hook-lock-budget.md 0b046f23434be758551f209e15bbfc87ccfff986aacd2d4822a80fda966ca6c1
+review reviewed 19b3a9d2602ff77eb1200da5e2b83b2d3d175b3e9a38ead401586ceede98c43f
+code-review backend reviewed 19b3a9d2602ff77eb1200da5e2b83b2d3d175b3e9a38ead401586ceede98c43f
+code-review lang:rust reviewed 19b3a9d2602ff77eb1200da5e2b83b2d3d175b3e9a38ead401586ceede98c43f
+code-review unix reviewed 19b3a9d2602ff77eb1200da5e2b83b2d3d175b3e9a38ead401586ceede98c43f
+preview not-required
+producer greenbelay 6.23.2
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAf9OhQJqFdgZpw4pSVlRkjmLbdMqpcH+6P5Glr59H5C
+4QlsrH1ovTCh1LNfeetjvR25wGkuY5nsBr7IPhQfqMDg==
+-----END SSH SIGNATURE-----
