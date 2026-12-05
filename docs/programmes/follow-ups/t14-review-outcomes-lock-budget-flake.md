@@ -40,7 +40,8 @@ moves the load at which it fails: the test timed the whole hook process
 against the 2 s lock wait plus 0.5 s of slack, and process start at load 38
 ate it. The hook now reads its lock budget through `hook_lock_budget()`:
 `HOOK_LOCK_BUDGET` (2 s), or `GREENBELAY_HOOK_LOCK_BUDGET_MS` in whole
-milliseconds (unparsable keeps 2 s, silently). The test pins 200 ms on its
+milliseconds (unparsable keeps 2 s, silently; a larger value is clamped
+to 2 s, so the override only shortens the wait). The test pins 200 ms on its
 own hook call and asserts at least 200 ms and under 2 s, so an ignored
 override fails it deterministically; the harness's `bin()` removes the
 variable for every other test. A unit test holds the parsing.

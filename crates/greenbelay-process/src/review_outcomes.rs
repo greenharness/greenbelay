@@ -437,9 +437,13 @@ fn hook_lock_budget() -> std::time::Duration {
 }
 
 /// Whole milliseconds; unset or unparsable keeps [`HOOK_LOCK_BUDGET`], silently.
+/// The override only shortens the wait: a larger value is clamped to the
+/// shipped budget, so a stray export can neither hang the hook nor overflow
+/// its deadline. `0` tries the lock once.
 fn parse_hook_lock_budget(raw: Option<&str>) -> std::time::Duration {
     raw.and_then(|millis| millis.parse::<u64>().ok())
         .map_or(HOOK_LOCK_BUDGET, std::time::Duration::from_millis)
+        .min(HOOK_LOCK_BUDGET)
 }
 
 const HOOK_RULE: &str = "plan-review-record";
@@ -1628,7 +1632,7 @@ mod tests {
     }
 
     #[test]
-    fn the_hook_lock_budget_parses_whole_milliseconds_and_falls_back_to_2_s() {
+    fn the_hook_lock_budget_parses_whole_milliseconds_and_never_exceeds_2_s() {
         use std::time::Duration;
         assert_eq!(parse_hook_lock_budget(None), Duration::from_secs(2));
         assert_eq!(parse_hook_lock_budget(Some("abc")), Duration::from_secs(2));
@@ -1637,6 +1641,14 @@ mod tests {
             Duration::from_millis(150)
         );
         assert_eq!(parse_hook_lock_budget(Some("0")), Duration::ZERO);
+        assert_eq!(
+            parse_hook_lock_budget(Some("99999")),
+            Duration::from_secs(2)
+        );
+        assert_eq!(
+            parse_hook_lock_budget(Some("18446744073709551615")),
+            Duration::from_secs(2)
+        );
     }
 
     /// One push the hook matched as a copy and one ordinary push: stats count

@@ -5,7 +5,8 @@
 - **`owner claim` and `owner release` off unix say the owner feature is unix only** (follow-ups t13), not that no Claude Code session was found.
 - The plan-review-record hook's ledger-lock budget (2 s) can be overridden
   with `GREENBELAY_HOOK_LOCK_BUDGET_MS`, a test setting in whole milliseconds
-  (unparsable keeps 2 s, silently). The lock-budget test pins it at 200 ms,
+  (unparsable keeps 2 s, silently; it only shortens the wait, and `0` tries
+  once). The lock-budget test pins it at 200 ms,
   so a loaded host's process start no longer fails it (follow-ups t14).
 
 ## v6.23.2
