@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 due = "2026-11-30"
@@ -47,3 +47,33 @@ graduate it to `deny`?
   list-price spend per active session-day rises against the baseline, or if
   more than 1 of 5 resumed sessions, read by hand, redid work the handoff
   named as done.
+
+## Resolution
+
+gist: size stays at `observe` on day 7: 4 observed fires in 7 days (0.57 a day), under the bar of 1 a day.
+
+Measured 2026-12-05 (`greenbelay size-evidence --days 7`, relay logs read
+from the plugin's `stateDir`, `~/.local/state/greenbelay/clear-relay`):
+
+- Size rows, 7 days: 4 observed, 14 held background, 0 held relais, 1
+  command requested. 4 observed is 0.57 a day, below the bar of 1 a day.
+  Counting the held rows the size kind reached 18 candidates (2.6 a day, as
+  the replay said), but 14 of 18 (78%) were held by background work. The
+  bar's 10% counts in-flight work among the observed fires; by construction
+  an observed row had nothing in flight at its Stop, so the 15.5% replay
+  figure shows up here as the held rows instead.
+- Handoff requests: 1, submitted 1, unheeded 0, evidence missing 0.
+- 14 days, for trend: 10 observed (0.71 a day), 54 held background, 1 held
+  relais, 2 requests, both submitted.
+- `size400.py` rerun (it scans every session since 2026-10-16, not 30 days,
+  so it does not compare with the 61.0% baseline): Opus spend after the
+  first idle turn end past 400k is 48.3% ($11.4k of $23.6k, 92 sessions).
+  This is before any `deny`; the post-`deny` target of at most 50% is not
+  the graduation test.
+
+Verdict: do not graduate. `greenbelay.clear-at-boundary.size-stance` stays
+`observe` (compiled default unchanged). The rate bar fails on a week that is
+mostly background-held; the sample is small (4 rows), so a later recount
+is the person's call, not scheduled here.
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/t03-size-boundary-day-7.md
