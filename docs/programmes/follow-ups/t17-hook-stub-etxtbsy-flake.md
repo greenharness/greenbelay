@@ -32,6 +32,6 @@ passed. Should the stub be written so that no fork can inherit its handle?
 
 ## Resolution
 
-gist: the stub's priming exec retries on ETXTBSY; a rename cannot help, because the forked child keeps the inode open until it execs.
+gist: `amont_stub` now writes its stubs through `common::write_fake`, which primes the stub and retries ETXTBSY; a rename cannot help, because the forked child keeps the inode open until it execs.
 
-Write-then-rename leaves the same inode open in a sibling's forked child, so it stays busy. `run_stub_retrying_etxtbsy` in `tests/hook.rs` retries the priming exec on errno 26, yielding (no sleep, per tests.no-real-waits), until a 10 s deadline, then panics naming the stub, attempts and elapsed time. A closure-seam test (`a_busy_stub_is_retried_and_other_errors_are_not`) holds the retry deterministically. Each test has its own stub directory (`home()` is per test thread) and the later execs run after the priming one returned, so they see a closed handle. No production change. Plan: `docs/plans/2026-12-05-hook-stub-etxtbsy.md`.
+Write-then-rename leaves the same inode open in a sibling's forked child, so it stays busy. `tests/common`'s `write_fake` already retried the priming exec on errno 26 (up to 10 s) for five other test files; `amont_stub` kept its own unretried copy, which the flake hit. It now calls `write_fake`. No production change, no new helper. The other stub writers in `tests/hook.rs` are untouched. Plan: `docs/plans/2026-12-05-hook-stub-etxtbsy.md`.

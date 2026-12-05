@@ -35,9 +35,9 @@ file is busy, so a sibling test's fork cannot fail it.
 `tests/hook.rs` `amont_stub` writes a script and execs it once. A sibling
 test's fork can hold the write handle open, so that exec fails with ETXTBSY
 (seen once on ubuntu-latest). Write-then-rename does not fix it: the child
-holds the same inode open. The priming exec retries on ETXTBSY, yielding,
-until the fork has exec'd. Each test has its own stub directory (`home()` is
-per test thread), so later execs see a closed handle.
+holds the same inode open. `tests/common`'s `write_fake` already writes,
+primes and retries errno 26 for up to 10 s, and five other test files use
+it; `amont_stub` now calls it instead of keeping its own unretried copy.
 
 ## Non-goals
 
@@ -45,9 +45,11 @@ per test thread), so later execs see a closed handle.
 
 ## Verification
 
-- `a_busy_stub_is_retried_and_other_errors_are_not` (closure: errno 26 x3 then Ok → 4 calls and Ok; other error → panics after 1 call), then `cargo test --test hook` looped (20 runs, `--test-threads=16`): expect 0 failures. The race is rare, so the loop is statistical evidence only; the closure test is the deterministic one.
-- Result: the closure test passes; `cargo test --test hook -- --test-threads=16` ran 20 times on macOS (Darwin): 20 passes, 0 failures. Not run on Linux, where the race was seen; ubuntu CI is that check.
-
+- `cargo test --test hook` passes, and looped 20 times at `--test-threads=16`.
+  The race is rare and was seen only on Linux, so the loop is statistical
+  evidence, and ubuntu CI is the real check; `write_fake`'s retry is the
+  existing, shared mechanism.
+- Result: `cargo test --test hook` passed, and 20 runs at `--test-threads=16` on macOS (Darwin) passed, 0 failures. Not run on Linux, where the race was seen; ubuntu CI is that check.
 
 ## Code review
 
@@ -66,6 +68,14 @@ per test thread), so later execs see a closed handle.
 
 ## Phases
 
-- [x] Phase 1 — the retry helper: `tests/hook.rs` (helper and its test), and the ticket's Resolution in `docs/programmes/follow-ups/t17-hook-stub-etxtbsy-flake.md`
+- [x] Phase 1 — the retry helper: `tests/hook.rs`, and the ticket's Resolution in `docs/programmes/follow-ups/t17-hook-stub-etxtbsy-flake.md`
+
+## Implementation review
+
+- implementation-review (opus), round 1 on the first helper: approve-with-changes; a weak name `n`, fixed. Superseded by the switch below.
+- code-review backend (sonnet): the helper duplicated `common::write_fake`; fixed at the locus by calling it, and the helper and its test are gone. Other stub writers in `tests/hook.rs` kept out of scope: deliberate, one ticket, one exec.
+- lang:rust, unix: approve; the low findings (a magic 26, a double `Path::new`) went with the deleted helper.
+- The plan changed after the panel (the Goal and Behaviour now say `write_fake`): carried, not re-reviewed.
+
 
 <!-- panel: repos=greenbelay -->

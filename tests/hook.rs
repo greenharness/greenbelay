@@ -6,6 +6,8 @@
 //! the guard is simply gone. So these tests assert on the exact bytes, not on
 //! "something sensible happened".
 
+mod common;
+
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -174,87 +176,18 @@ fn stdout_is_empty_when_nothing_fires() {
     }
 }
 
-/// Runs `stub` once, retrying while the kernel answers ETXTBSY (26): a
-/// concurrent fork may hold the just-written file open for a moment.
-#[cfg(unix)]
-fn run_stub_retrying_etxtbsy(stub: &std::path::Path) -> std::process::Output {
-    retry_etxtbsy(stub, || Command::new(stub).output())
-}
-
-/// Calls `run` until it stops failing with ETXTBSY (errno 26, the same on
-/// Linux and macOS), yielding between tries, never sleeping. The 10 s
-/// deadline is a safety bound far above a fork-to-exec gap.
-#[cfg(unix)]
-fn retry_etxtbsy<T>(stub: &std::path::Path, mut run: impl FnMut() -> std::io::Result<T>) -> T {
-    const ETXTBSY: i32 = 26;
-    let start = std::time::Instant::now();
-    let mut tries = 0u64;
-    loop {
-        tries += 1;
-        match run() {
-            Ok(v) => return v,
-            Err(e) if e.raw_os_error() == Some(ETXTBSY) => {
-                assert!(
-                    start.elapsed() < std::time::Duration::from_secs(10),
-                    "the stub {} stayed busy for {tries} tries over {:?}: {e}",
-                    stub.display(),
-                    start.elapsed()
-                );
-                std::thread::yield_now();
-            }
-            Err(e) => panic!("the stub {} runs: {e}", stub.display()),
-        }
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn a_busy_stub_is_retried_and_other_errors_are_not() {
-    let stub = std::path::Path::new("stub");
-    let mut calls = 0;
-    let got = retry_etxtbsy(stub, || {
-        calls += 1;
-        if calls <= 3 {
-            Err(std::io::Error::from_raw_os_error(26))
-        } else {
-            Ok(calls)
-        }
-    });
-    assert_eq!((got, calls), (4, 4));
-    let n = std::cell::Cell::new(0u32);
-    let other = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        retry_etxtbsy::<()>(std::path::Path::new("stub"), || {
-            n.set(n.get() + 1);
-            Err(std::io::Error::from_raw_os_error(2))
-        })
-    }));
-    assert_eq!(
-        n.get(),
-        1,
-        "an error that is not ETXTBSY must not be retried"
-    );
-    assert!(other.is_err());
-}
-
 /// A stub `amont` that answers `--version` with `version`, in its own dir.
 #[cfg(unix)]
 fn amont_stub(version: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let bin = home().join("amont-version-stub");
     std::fs::create_dir_all(&bin).unwrap();
     // Both gate names: the hook asks `greengate` when one is on PATH, and
     // this machine's own would otherwise answer instead of the stub.
     for name in ["amont", "greengate"] {
         let stub = bin.join(name);
-        std::fs::write(&stub, format!("#!/bin/sh\necho '{name} {version}'\n")).unwrap();
-        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-        // macOS can hold the first exec of a fresh script past the probe's
-        // deadline; run it once so the hook's call is not the first.
-        // A sibling test's fork can inherit the write handle until its own
-        // exec closes it (Linux: ETXTBSY, "Text file busy"); renaming does
-        // not help, the inode stays open, so retry until the fork has exec'd.
-        let primed = run_stub_retrying_etxtbsy(&stub);
-        assert!(primed.status.success());
+        // `write_fake` primes the stub and retries ETXTBSY, which a sibling
+        // test's fork causes while it holds the write handle open.
+        common::write_fake(&stub, &format!("#!/bin/sh\necho '{name} {version}'\n"));
     }
     bin
 }
