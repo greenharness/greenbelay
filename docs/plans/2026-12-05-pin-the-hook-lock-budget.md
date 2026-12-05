@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t14-review-outcomes-lock-budget-flake
 repos: [greenbelay]
 adrs: []
@@ -64,13 +64,17 @@ so the test passes on a loaded host and the shipped 2 s budget is unchanged.
 
 ## Phases
 
-- [ ] Phase 1 — the override and the pinned test: `crates/greenbelay-process/src/review_outcomes.rs`, `tests/review_outcomes.rs`, `CHANGELOG.md`, and the ticket's Resolution in `docs/programmes/follow-ups/t14-review-outcomes-lock-budget-flake.md`
+- [x] Phase 1 — the override and the pinned test: `crates/greenbelay-process/src/review_outcomes.rs`, `tests/review_outcomes.rs`, `CHANGELOG.md`, and the ticket's Resolution in `docs/programmes/follow-ups/t14-review-outcomes-lock-budget-flake.md`
 
 ## Decision log
 
 - 2026-12-05 — pin the budget in the test rather than widen the 2500 ms
   ceiling, because a wider ceiling only moves the load at which it fails,
   and t05 settled the same class of flake this way.
+- 2026-12-05 — implementation review: the override is clamped to 2 s
+  (`.min(HOOK_LOCK_BUDGET)`), so it only shortens the wait; unit cases
+  `99999` and `u64::MAX` → 2 s join the four above, because an unbounded
+  value could hang the hook or overflow `Instant + budget`.
 
 ## Verification
 
@@ -78,11 +82,21 @@ so the test passes on a loaded host and the shipped 2 s budget is unchanged.
   with `for i in $(seq 25); do timeout 120 sh -c 'while :; do :; done' & done` (host near 15 already; `uptime` read before the runs), and run the lock-budget
   test 5 times; one run of the unchanged test from `origin/main` under the
   same load gives the before number → passes each time, each `took`
-  recorded, well under 2 s → <result>
-- Phase 1: run the built binary's hook on a held lock with `GREENBELAY_HOOK_LOCK_BUDGET_MS=abc` → waits about 2 s and journals one `skipped` → <result>
+  recorded, well under 2 s → 25 loops added; 1-min load 120 then 146 (5-min 42 to 50), above the target since other sessions also ran; 5 of 5 passed, `took` 226, 224, 222, 220, 220 ms. Deviation: the `origin/main` test itself was not run; the real hook with no override (the old test's path) stands in for it, 2052 ms, under 2500 ms this time, so the original failure was not reproduced and the fix rests on 1.8 s of slack against 0.5 s
+- Phase 1: run the built binary's hook on a held lock with `GREENBELAY_HOOK_LOCK_BUDGET_MS=abc` → waits about 2 s and journals one `skipped` → 2060 ms at load 15 and 2027 ms at load 146, one `skipped` each; unset: 2016 and 2052 ms; `200`: 219 ms
+- Review fix: the override is clamped to 2 s; the built hook on a held lock with `18446744073709551615` → 2060 ms, `99999` → 2029 ms, `0` → 17 ms, one `skipped` each (the unclamped binary hung on the first)
 - Phase 1: `cargo test --workspace --locked` at the commit gate → passes →
-  <result>
+  the commit gate passed at `feeb3356` and at the clamp commit `683bcff6` (28 checks each, `pre-commit-cargo-test` and clippy included); the rebase onto `959ff3fc` replayed them through the same gate
+
+## Implementation review
+
+- implementation-review (opus): round 1 approve-with-changes, 3 findings: verification rows corrected, pack refresh deliberate (rides the branch); delta approve-with-changes, 2 low plan-text notes, fixed here. 42k+25k tokens, 42+31 s.
+- backend (sonnet): approve-with-changes → approve; clamp fixed; silent fallback deliberate (matches `clear_boundary::deadline()`). 33k+15k, 16+6 s.
+- lang:rust (sonnet): approve-with-changes → approve; `took=` print deliberate (plan panel's tui seat asked for it). 40k+14k, 15+5 s.
+- unix (sonnet): approve-with-changes → approve; clamp fixed (u64::MAX overflowed `Instant + budget`), `0` documented. 37k+15k, 14+6 s.
 
 ## Outcome
+
+Shipped: the hook's lock budget reads `GREENBELAY_HOOK_LOCK_BUDGET_MS`, clamped to the shipped 2 s; the lock-budget test pins 200 ms and passed 5 of 5 at load above 40 (220 to 226 ms). Not done: the original 2.96 s failure was not reproduced (the old path took 2052 ms at that load). Surprise: an unclamped huge value hung the real hook, which the review caught.
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix body-sha=4b1bdb8ec0a1 -->
