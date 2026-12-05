@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t13-owner-off-unix
 repos: [greenbelay]
 adrs: []
@@ -60,5 +60,19 @@ commands say so. A hook write off unix already makes no record and journals
 - `cargo test --test owner_off_unix` (ungated, no registered caller, two writes
   in a feature worktree): no `owners` directory, exactly one `work-owner unknown`
   journal line.
+
+## Verification results
+- `cargo test -p greenbelay-guard no_session`: ok (Platform::Other has "unix only" and no "no Claude Code session"; Platform::Unix equals the old text).
+- `cargo test --test owner_off_unix`: ok (no `owners` directory, one `work-owner unknown` line after two writes).
+- `cargo check --target x86_64-pc-windows-gnu -p greenbelay-guard`: ok.
+
+## Decision log
+- 2026-12-05 — review replaced the `bool` parameter with `enum Platform { Unix, Other }` (`functions.no-flag-arguments`) and shortened the off-unix text to "the owner feature is unix only (use macOS, Linux or WSL)" so it fits 80 columns after `greenbelay: owner: `; the Behaviour text above predates both.
+
+## Implementation review
+- implementation-review (opus): approve-with-changes; bool flag argument fixed (enum), unix text pinned by `assert_eq!`.
+- backend, lang:rust (sonnet): approve-with-changes; scratch dir guard added, journal match loosened to substrings.
+- unix (sonnet): approve-with-changes; message shortened to fit 80 columns and not repeat the prefix.
+- deliberate: no Windows run of `owner_off_unix` (no Windows runner); the call sites rest on the compile check and review.
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix body-sha=483d47095e8b -->

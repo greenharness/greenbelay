@@ -5,6 +5,15 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
+/// Removes the scratch directory even when an assertion fails.
+struct Scratch(std::path::PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0); // scratch only
+    }
+}
+
 #[test]
 fn a_write_with_no_registered_caller_makes_no_record_and_journals_unknown_once() {
     let root = std::env::temp_dir().join(format!("gb-owner-off-unix-{}", std::process::id()));
@@ -12,6 +21,7 @@ fn a_write_with_no_registered_caller_makes_no_record_and_journals_unknown_once()
     std::fs::create_dir_all(root.join("sessions")).unwrap();
     std::fs::create_dir_all(root.join("config")).unwrap();
     let root = root.canonicalize().unwrap();
+    let _scratch = Scratch(root.clone());
     let primary = root.join("repo");
     std::fs::create_dir_all(primary.join(".git/worktrees/feat")).unwrap();
     std::fs::write(primary.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
@@ -70,8 +80,7 @@ fn a_write_with_no_registered_caller_makes_no_record_and_journals_unknown_once()
         std::fs::read_to_string(root.join("config/greenbelay/journal.log")).unwrap_or_default();
     let unknown = journal
         .lines()
-        .filter(|l| l.contains("work-owner") && l.split(' ').nth(4) == Some("unknown"))
+        .filter(|l| l.contains(" work-owner ") && l.contains(" unknown "))
         .count();
     assert_eq!(unknown, 1, "{journal}");
-    let _ = std::fs::remove_dir_all(&root); // scratch only
 }
