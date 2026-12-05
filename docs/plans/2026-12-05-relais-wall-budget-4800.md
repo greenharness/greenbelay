@@ -22,4 +22,4 @@ queued for the `heavy_local` lease. The person chose 4800.
 
 ## Verification
 
-- Phase 1: `relais.toml` parses and holds 4800 → checked with python tomllib.
+- Phase 1: `relais.toml` parses and holds 4800 → `tomllib.load(...)['execution']['max_wall_seconds']` printed 4800.
