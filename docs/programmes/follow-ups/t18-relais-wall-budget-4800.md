@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -28,3 +28,11 @@ raise was taken off PR #369 as out of its scope and never landed.
 
 - `max_wall_seconds = 4800`, with the comment naming the queued-verify
   reason, landed in its own PR; or the reason the budget stays recorded.
+
+## Resolution
+
+gist: `max_wall_seconds` is 4800 in `relais.toml`; its comment names the queued heavy_local verify runs of 2026-12-01.
+
+The person chose 4800 s (80 minutes), twice the 2400 s that two blue-factory
+t40 verify runs spent queued for the `heavy_local` lease. Nothing else in the
+repository reads the value.
