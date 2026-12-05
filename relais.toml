@@ -21,7 +21,11 @@ max_repairs_before_escalation = 1
 # attempts that used the whole 1200 s; 11 had a candidate accepted by hand.
 # The budget covers every attempt, verification and review of a run (slot
 # waits excluded), and successful runs reached p90 1186 s.
-max_wall_seconds = 2400
+# Raised to 80 minutes on 2026-12-05: on 2026-12-01 two verify runs for
+# blue-factory t40 spent the whole 2400 s queued for the heavy_local lease,
+# so no candidate was judged (run-66188279ec598-36ec). Unlike a slot wait, a
+# heavy_local lease wait counts against this budget.
+max_wall_seconds = 4800
 allow_nested_agents = true
 max_agent_depth = 3
 max_agents_total = 24
