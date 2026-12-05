@@ -393,6 +393,53 @@ jobs:
           set -euo pipefail
           python3 -I scripts/release-manifest.py "${{ needs.guard.outputs.version }}" \
             dist greenharness.toml dist/greenharness.toml
+      # The beacons this release expects (blue-factory t50), shipped beside
+      # the manifest so it is checksummed and attested with the archives.
+      # `rules_sha` is what `doctor --json` of the musl binary reports; one
+      # [[expect]] per rule the previous release's `rules --json` lacks. The
+      # previous release is the newest published one that is not this tag.
+      # Git config is cut off, as in publish-tap: doctor and rules read the
+      # binary, not the runner. doctor exits 1 on an unhealthy host, which is
+      # no concern here: only its rules_sha finding is read.
+      - name: The beacon expectations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.guard.outputs.version }}
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+          musl=x86_64-unknown-linux-musl
+          prev=$(gh release list --exclude-drafts --exclude-pre-releases --limit 10 \
+            --json tagName --jq '.[].tagName' | grep -vx "v$VERSION" | head -n 1)
+          [ -n "$prev" ] || { echo "::error::no previous release to diff the rules against"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/new" "$RUNNER_TEMP/prev"
+          tar -xzf "dist/greenbelay-$VERSION-$musl.tar.gz" -C "$RUNNER_TEMP/new"
+          gh release download "$prev" --dir "$RUNNER_TEMP/prev" \
+            --pattern SHA256SUMS --pattern "greenbelay-${prev#v}-$musl.tar.gz"
+          (cd "$RUNNER_TEMP/prev" && grep " greenbelay-${prev#v}-$musl.tar.gz\$" SHA256SUMS | sha256sum -c -)
+          tar -xzf "$RUNNER_TEMP/prev/greenbelay-${prev#v}-$musl.tar.gz" -C "$RUNNER_TEMP/prev"
+          new="$RUNNER_TEMP/new/greenbelay-$VERSION-$musl/greenbelay"
+          old="$RUNNER_TEMP/prev/greenbelay-${prev#v}-$musl/greenbelay"
+          "$new" doctor --json > "$RUNNER_TEMP/doctor.json" || true
+          "$new" rules --json > "$RUNNER_TEMP/rules.json"
+          "$old" rules --json > "$RUNNER_TEMP/prev-rules.json"
+          python3 -I scripts/release-expectations.py write "$VERSION" \
+            "$RUNNER_TEMP/doctor.json" "$RUNNER_TEMP/rules.json" "$RUNNER_TEMP/prev-rules.json" \
+            "$(date -u +%Y-%m-%dT%H:%M:%SZ)" dist/beacon-expectations.toml
+      # The check is a second reading, from the x86_64 glibc binary the same
+      # release ships: the file fails the release when its rules_sha is not
+      # what doctor reports there.
+      - name: The expectations match doctor
+        env:
+          VERSION: ${{ needs.guard.outputs.version }}
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+          gnu=x86_64-unknown-linux-gnu
+          mkdir -p "$RUNNER_TEMP/gnu"
+          tar -xzf "dist/greenbelay-$VERSION-$gnu.tar.gz" -C "$RUNNER_TEMP/gnu"
+          "$RUNNER_TEMP/gnu/greenbelay-$VERSION-$gnu/greenbelay" doctor --json > "$RUNNER_TEMP/doctor-gnu.json" || true
+          python3 -I scripts/release-expectations.py check dist/beacon-expectations.toml "$RUNNER_TEMP/doctor-gnu.json"
       - name: Checksums
         run: |
           set -euo pipefail

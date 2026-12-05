@@ -55,6 +55,7 @@ jobs:
       # tag: a publish-tap job that fails runs after the release is public.
       - run: python3 scripts/test_bump_tap.py
       - run: python3 -I scripts/test_release_manifest.py
+      - run: python3 -I scripts/test_release_expectations.py
       # general.no-disabled-safety: the clippy settings that refuse a
       # reasonless `#[allow]` are still in Cargo.toml (ADR-0044). CI only,
       # not `make lint`: a contributor need not install greenspotter, and clippy
