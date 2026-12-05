@@ -57,24 +57,29 @@ Counts per outcome, 561 `work-owner` lines to 2026-12-05 19:18 UTC:
   that is still the one in place. For 128 of them, the pid has a registry
   file now whose `startedAt` equals the record's `started_at`, so it is
   the same process. That is pids 3135, 67840, 65040 and 1308. Pid 3135 is
-  a driver, and it accounts for 104 of those lines across its clears. For
-  the other 8 (pids 44186 and 97625), the session has exited, but its
-  transcript runs across each line's time. The other 3 records were replaced since. No `live` names
-  a pid with no registry file, which is what `state_of` requires by
-  construction.
+  a driver, and it accounts for 104 of those lines. For the other 8 (pids
+  44186 and 97625), the session has exited, but its transcript runs across
+  each line's time. The other 3 records were replaced since. No `live`
+  names a pid with no registry file. By construction it could not:
+  `liveness_in` returns `Live` only when it finds the pid file, and that
+  file's start time and session match the record.
 - **What the `live` lines are.** Nearly all come from a ticket agent
   refreshing a claim that `relais programme launch` handed over to it,
   while greenbelay's ticket record still names the driver. The registry
-  read is right. The record's owner is out of date by construction, the
-  case the `holds-until` note on `observe_programme_claim` in `src/hook.rs`
-  covers.
+  read is right, but the record's owner is out of date. Nothing covers the
+  handoff yet: the `holds-until` note on `observe_programme_claim` in
+  `src/hook.rs` speaks only of relais calling `greenbelay owner claim`
+  itself. See the second follow-up below.
 - **`unknown`.** 3 of 143 lookups (`live`, `unknown`, `taken-over`): 2.1%,
   and under 1% if claims count. None is a drifted registry. Each is a map
   directory that resolved to no repository. Two are a `--dir ~/…` resolved
   literally against the cwd (`/Users/…/Perso/~/Developer/Perso/decisions/…`).
   One is a `greengate-wt-f39` worktree path.
-- **`taken-over`.** The 1 line is a claim under `Contest::Respect`, which
-  reclaims only a gone, stale or cleared record. It is not a steal.
+- **`taken-over`.** The 1 line is a later session of the owner's own process
+  taking the record over (`same_process` in `owner.rs`). Under
+  `Contest::Respect` nothing else gives `taken-over`; a gone, stale or
+  cleared record is journalled as `claimed`. `Contest::Steal` is reached
+  only through `owner claim --steal`. It is not a steal.
 - **Steal after a WARNING.** Transcripts from 2026-11-25 show 1 owner
   WARNING: a resume prompt on 2026-11-30 whose ticket's owner had cleared.
   That session ran no `--steal`. No session in the week ran `owner claim
