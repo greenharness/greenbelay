@@ -1,6 +1,7 @@
 ---
 status: active
-branch: prog/follow-ups/f132-plan-review-record-ticket-agents
+branch: prog/follow-ups/t15-plan-review-record-ticket-agents
+ticket: greenbelay:follow-ups/t15-plan-review-record-ticket-agents
 repos: [greenbelay]
 adrs: [ADR-0080]
 plan-id: p-01M8J89ZK7NEYNP1DEPFX1NVXJ
