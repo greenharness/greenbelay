@@ -366,13 +366,20 @@ fn journal_owner(outcome: &str, session: &str, mode: &str, cwd: &std::path::Path
 /// start time and name of the nearest registered ancestor process.
 fn caller_identity(session: &str) -> Option<greenbelay_guard::owner::Identity> {
     let host = greenbelay_guard::host_session::caller()?;
-    Some(greenbelay_guard::owner::Identity {
+    Some(identity_of(session, host))
+}
+
+fn identity_of(
+    session: &str,
+    host: greenbelay_guard::host_session::HostSession,
+) -> greenbelay_guard::owner::Identity {
+    greenbelay_guard::owner::Identity {
         session: session.to_owned(),
         pid: host.pid,
         started_at: host.started_at,
         name: host.name,
         reference: None,
-    })
+    }
 }
 
 /// Claim the worktree the session just worked in, unless it is the primary
@@ -428,13 +435,7 @@ fn claim_worktree(
         return;
     }
     let identity = match greenbelay_guard::host_session::caller_lookup() {
-        greenbelay_guard::host_session::Lookup::Found(host) => greenbelay_guard::owner::Identity {
-            session: session.to_owned(),
-            pid: host.pid,
-            started_at: host.started_at,
-            name: host.name,
-            reference: None,
-        },
+        greenbelay_guard::host_session::Lookup::Found(host) => identity_of(session, host),
         // `ps` timed out: the walk is unfinished, so nothing is remembered
         // and the next write asks again.
         greenbelay_guard::host_session::Lookup::TimedOut => return,
