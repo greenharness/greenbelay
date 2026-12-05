@@ -421,8 +421,30 @@ fn json_list<'a>(items: impl IntoIterator<Item = &'a String>) -> serde_json::Val
 
 pub(crate) use greenbelay_guard::lock::lock;
 
-/// The longest the PostToolUse hook waits for the ledger lock.
+/// The longest the PostToolUse hook waits for the ledger lock: the lock
+/// budget (2 s unless overridden, see [`hook_lock_budget`]).
 const HOOK_LOCK_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The hook's lock budget: [`HOOK_LOCK_BUDGET`], or
+/// `GREENBELAY_HOOK_LOCK_BUDGET_MS` for tests, which pin it short so a loaded
+/// host's process start does not eat the slack of a timed test.
+fn hook_lock_budget() -> std::time::Duration {
+    parse_hook_lock_budget(
+        std::env::var(greenbelay_guard::env_var!("HOOK_LOCK_BUDGET_MS"))
+            .ok()
+            .as_deref(),
+    )
+}
+
+/// Whole milliseconds; unset or unparsable keeps [`HOOK_LOCK_BUDGET`], silently.
+/// The override only shortens the wait: a larger value is clamped to the
+/// shipped budget, so a stray export can neither hang the hook nor overflow
+/// its deadline. `0` tries the lock once.
+fn parse_hook_lock_budget(raw: Option<&str>) -> std::time::Duration {
+    raw.and_then(|millis| millis.parse::<u64>().ok())
+        .map_or(HOOK_LOCK_BUDGET, std::time::Duration::from_millis)
+        .min(HOOK_LOCK_BUDGET)
+}
 
 const HOOK_RULE: &str = "plan-review-record";
 
@@ -440,7 +462,8 @@ fn hook_note(outcome: &str, session: &str, excerpt: &str) {
 
 /// PostToolUse on `ExitPlanMode`, approved or rejected: record the plan's
 /// reviewers. It never fails the call: an error is journalled (`error`), and
-/// a ledger lock still held after 2 s is journalled as one `skipped`, with
+/// a ledger lock still held after the lock budget (2 s unless overridden) is
+/// journalled as one `skipped`, with
 /// the body sha and path `plan-review stats` lists until a row for that body
 /// exists (a manual `plan-review record` catches up).
 pub fn on_plan_answered(ev: &greenbelay_guard::payload::PlanAnswered) {
@@ -456,7 +479,7 @@ pub fn on_plan_answered(ev: &greenbelay_guard::payload::PlanAnswered) {
         }
         let store = prepare_store()?;
         let held =
-            match greenbelay_guard::lock::lock_within(&store.join(LOCK_FILE), HOOK_LOCK_BUDGET) {
+            match greenbelay_guard::lock::lock_within(&store.join(LOCK_FILE), hook_lock_budget()) {
                 Ok(Some(l)) => l,
                 Ok(None) => {
                     let sha = std::fs::read_to_string(plan)
@@ -1606,6 +1629,26 @@ mod tests {
             "schema": SCHEMA, "role": "architect", "model": "opus",
             "findings": findings, "tokens": tokens, "seconds": seconds,
         })
+    }
+
+    #[test]
+    fn the_hook_lock_budget_parses_whole_milliseconds_and_never_exceeds_2_s() {
+        use std::time::Duration;
+        assert_eq!(parse_hook_lock_budget(None), Duration::from_secs(2));
+        assert_eq!(parse_hook_lock_budget(Some("abc")), Duration::from_secs(2));
+        assert_eq!(
+            parse_hook_lock_budget(Some("150")),
+            Duration::from_millis(150)
+        );
+        assert_eq!(parse_hook_lock_budget(Some("0")), Duration::ZERO);
+        assert_eq!(
+            parse_hook_lock_budget(Some("99999")),
+            Duration::from_secs(2)
+        );
+        assert_eq!(
+            parse_hook_lock_budget(Some("18446744073709551615")),
+            Duration::from_secs(2)
+        );
     }
 
     /// One push the hook matched as a copy and one ordinary push: stats count
