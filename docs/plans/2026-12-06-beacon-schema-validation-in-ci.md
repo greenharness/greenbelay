@@ -27,5 +27,5 @@ vectors (already in its battery, contract #4) pass greenbelay's own test.
 
 ## Verification
 
-- `cargo test --locked --test beacons rules_sha`: 1 test, ok (every `rules_sha_vectors` entry matches text and hash).
+- `cargo test --locked --test beacons rules_sha`: 3 passed (incl. every `rules_sha_vectors` entry matches text and hash).
 - `cd tools/beacon-schema && cargo test --locked`: 2 passed (battery cases judged as expected; the real `harness.load` and a `harness.fire` with `tool_use_id=toolu_01AbC` validate with zero errors).

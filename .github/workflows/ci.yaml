@@ -220,6 +220,8 @@ jobs:
         run: cargo build --locked
       - name: Validate
         working-directory: tools/beacon-schema
+        env:
+          GREENBELAY_BIN: ${{ github.workspace }}/target/debug/greenbelay
         run: cargo test --locked
 
   test:
