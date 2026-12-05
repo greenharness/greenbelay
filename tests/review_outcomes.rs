@@ -10,6 +10,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+/// The hook's lock-budget override (`review_outcomes::hook_lock_budget`).
+const LOCK_BUDGET_VAR: &str = "GREENBELAY_HOOK_LOCK_BUDGET_MS";
+
 const BODY: &str = "# Plan\n\n## Review panel\n\n👉 Decide: none\n\n## Context\n\nThe work.\n";
 
 struct World {
@@ -51,7 +54,8 @@ impl World {
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GREENBELAY_PLAN_ROOT", self.root.join("repos"))
-            .env_remove("GREENBELAY_OFF");
+            .env_remove("GREENBELAY_OFF")
+            .env_remove(LOCK_BUDGET_VAR);
         c
     }
 
@@ -782,8 +786,12 @@ impl World {
     }
 
     fn hook(&self, payload: &str) -> std::process::Output {
-        let mut c = self
-            .bin()
+        self.hook_with(self.bin(), payload)
+    }
+
+    /// The hook on a command the caller has built, for an env of its own.
+    fn hook_with(&self, mut cmd: Command, payload: &str) -> std::process::Output {
+        let mut c = cmd
             .arg("hook")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -863,11 +871,17 @@ fn a_held_ledger_lock_makes_the_hook_journal_one_skip_within_the_budget() {
         .unwrap();
     assert_eq!(unsafe { flock(held.as_raw_fd(), 2) }, 0);
 
+    // The budget is pinned short, so process start on a loaded host has
+    // 1.8 s of slack under the shipped 2 s budget (follow-ups t14).
+    let mut cmd = w.bin();
+    cmd.env(LOCK_BUDGET_VAR, "200");
     let start = std::time::Instant::now();
-    let o = w.hook(&w.payload(&t, true));
+    let o = w.hook_with(cmd, &w.payload(&t, true));
     let took = start.elapsed();
+    println!("took={}", took.as_millis());
     assert_eq!(o.status.code(), Some(0), "{}", err(&o));
-    assert!(took < std::time::Duration::from_millis(2500), "{took:?}");
+    assert!(took >= std::time::Duration::from_millis(200), "{took:?}");
+    assert!(took < std::time::Duration::from_secs(2), "{took:?}");
     assert!(w.rows().is_empty());
     let j = w.journal();
     assert_eq!(j.matches("plan-review-record").count(), 1, "{j}");
