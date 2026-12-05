@@ -71,31 +71,23 @@ pub fn lookup_pid(pid: u32) -> Option<HostSession> {
 }
 
 /// The session this process runs under: the nearest ancestor with a registry
-/// file, at most four levels up.
+/// file, at most four levels up. A timed-out `ps` reads as none here; use
+/// [`caller_lookup`] to tell them apart.
 pub fn caller() -> Option<HostSession> {
-    let sandboxed = std::env::var_os(REGISTRY_DIR_VAR).is_some_and(|dir| !dir.is_empty());
-    let start = match std::env::var(CALLER_PID_VAR)
-        .ok()
-        .filter(|_| sandboxed)
-        .and_then(|text| text.trim().parse::<u32>().ok())
-    {
-        Some(pid) => pid,
-        None => own_parent()?,
-    };
-    caller_in(&registry_dir()?, start, parent_of)
+    match caller_lookup() {
+        Lookup::Found(found) => Some(found),
+        Lookup::Absent | Lookup::TimedOut => None,
+    }
 }
 
 /// [`caller`], telling a timed-out `ps` from no registered ancestor.
 pub fn caller_lookup() -> Lookup {
     let sandboxed = std::env::var_os(REGISTRY_DIR_VAR).is_some_and(|dir| !dir.is_empty());
-    let start = match std::env::var(CALLER_PID_VAR)
+    let start = std::env::var(CALLER_PID_VAR)
         .ok()
         .filter(|_| sandboxed)
         .and_then(|text| text.trim().parse::<u32>().ok())
-    {
-        Some(pid) => Some(pid),
-        None => own_parent(),
-    };
+        .or_else(own_parent);
     match (start, registry_dir()) {
         (Some(start), Some(dir)) => lookup_in_walk(&dir, start, probe_parent),
         _ => Lookup::Absent,
@@ -103,6 +95,7 @@ pub fn caller_lookup() -> Lookup {
 }
 
 /// What `ps` said about a pid's parent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Probe {
     Parent(Option<u32>),
     /// `ps` did not answer within its budget: the walk is unfinished, not
@@ -196,13 +189,6 @@ fn probe_parent(pid: u32) -> Probe {
     match read {
         Some(Ok(_)) => Probe::Parent(text.trim().parse().ok()),
         _ => Probe::Parent(None),
-    }
-}
-
-fn parent_of(pid: u32) -> Option<u32> {
-    match probe_parent(pid) {
-        Probe::Parent(parent) => parent,
-        Probe::TimedOut => None,
     }
 }
 

@@ -160,6 +160,17 @@ impl Platform {
     }
 }
 
+/// The session this process runs under, or the exit code after saying why not.
+fn resolve_host() -> Result<host_session::HostSession, u8> {
+    match host_session::caller_lookup() {
+        host_session::Lookup::Found(host) => Ok(host),
+        host_session::Lookup::TimedOut => Err(fail(
+            "cannot tell which session this is: `ps` did not answer in time; retry",
+        )),
+        host_session::Lookup::Absent => Err(fail(no_session_message(Platform::current()))),
+    }
+}
+
 /// Why no session was found: off unix the cause is the platform.
 fn no_session_message(platform: Platform) -> &'static str {
     match platform {
@@ -282,8 +293,9 @@ fn claim(options: Options) -> u8 {
     let Some(store) = Store::ambient() else {
         return fail("no data directory or host registry directory");
     };
-    let Some(host) = host_session::caller() else {
-        return fail(no_session_message(Platform::current()));
+    let host = match resolve_host() {
+        Ok(host) => host,
+        Err(code) => return code,
     };
     let contest = if options.steal {
         Contest::Steal
@@ -376,8 +388,9 @@ fn release_command(options: Options) -> u8 {
     let Some(store) = Store::ambient() else {
         return fail("no data directory or host registry directory");
     };
-    let Some(host) = host_session::caller() else {
-        return fail(no_session_message(Platform::current()));
+    let host = match resolve_host() {
+        Ok(host) => host,
+        Err(code) => return code,
     };
     let now = seconds_now();
     for target in &targets {
@@ -395,7 +408,7 @@ fn release_command(options: Options) -> u8 {
             Ok(Released::HeldBy { owner, state }) => return refuse(target, &owner, &state),
             Ok(Released::Unreadable { path }) => {
                 eprintln!(
-                    "refused: the record for {} {} does not read ({}); to replace it: {}",
+                    "refused: the record for {} {} does not read ({}); to replace it, then release: {}",
                     target.word(),
                     target.shown(),
                     path.display(),
