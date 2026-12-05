@@ -49,7 +49,7 @@ the whole window from 2026-11-23, and the extract agent removed.
 
 ## Resolution
 
-gist: push-browser-check stays at advise on day 14 (56% passes, 0 of 72 advices unreachable); advice is non-blocking and agents never act on it.
+gist: push-browser-check stays at advise on day 14 (56% passes, 0 of 72 advices unreachable); advice does not hold the push, and the one session read never acted on it.
 
 Stay at advise. Counted 2026-12-05 from the extract
 (`~/.local/state/t09-pbc-extract/push-browser-check.lines`), same buckets and
@@ -81,8 +81,8 @@ half-day (and one extra on 12-05).
   already started a `greengate land` and spent its next turns waiting on that
   land, not on the advice; it never mentions the advice. So the advice arrives
   after the action it concerns and costs the agent nothing to skip. The text is
-  not the defect; the stance is: at `advise` the push is not held. One transcript read, so
-  this is a finding, not a measure; sessions f8386105 and 851707db did pass
+  not the defect; the stance is: at `advise` the push is not held. Only this transcript was read; the
+  other 11 repeated trees were not, so this is a finding, not a measure; sessions f8386105 and 851707db did pass
   after advices (7 and 6 passes).
 - The rollup drops `check=`, so a later count needs the extract. Filed as
   [t19](t19-rollup-keeps-check-for-advise-rows.md). The extract stays until the
@@ -90,7 +90,8 @@ half-day (and one extra on 12-05).
   booted out and its plist deleted.
 
 Next: the person decides whether `advise` should hold the push once per tree
-(a stance between advise and deny), or the plan stays as is. Not scheduled
-here.
+(a stance between advise and deny), or the plan stays as is. No further dated check is
+scheduled: the stance is the person's call, so no recount is due until they
+choose.
 
 decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/t09-push-browser-check-day-14.md
