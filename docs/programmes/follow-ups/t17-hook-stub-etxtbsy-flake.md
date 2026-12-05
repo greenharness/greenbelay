@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -29,3 +29,9 @@ passed. Should the stub be written so that no fork can inherit its handle?
 - The stub is written to a temporary name, closed, then renamed into place
   (or the first exec retries on ETXTBSY), and the test passes under
   `cargo test` with many threads on Linux.
+
+## Resolution
+
+gist: the stub's priming exec retries on ETXTBSY; a rename cannot help, because the forked child keeps the inode open until it execs.
+
+Write-then-rename leaves the same inode open in a sibling's forked child, so it stays busy. `run_stub_retrying_etxtbsy` in `tests/hook.rs` retries the priming exec on errno 26, yielding (no sleep, per tests.no-real-waits), until a 10 s deadline, then panics naming the stub, attempts and elapsed time. A closure-seam test (`a_busy_stub_is_retried_and_other_errors_are_not`) holds the retry deterministically. Each test has its own stub directory (`home()` is per test thread) and the later execs run after the priming one returned, so they see a closed handle. No production change. Plan: `docs/plans/2026-12-05-hook-stub-etxtbsy.md`.
