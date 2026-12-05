@@ -36,7 +36,8 @@ exit status:
      does not read (claim, release); claim --steal takes over
 
 claim takes the worktree, then the ticket: an exit 3 on the ticket leaves
-the worktree claimed. What was done is said on stderr.
+the worktree claimed; release likewise frees the worktree first. What was
+done is said on stderr.
 "
 );
 

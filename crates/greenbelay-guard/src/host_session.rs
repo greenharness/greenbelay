@@ -85,22 +85,71 @@ pub fn caller() -> Option<HostSession> {
     caller_in(&registry_dir()?, start, parent_of)
 }
 
+/// [`caller`], telling a timed-out `ps` from no registered ancestor.
+pub fn caller_lookup() -> Lookup {
+    let sandboxed = std::env::var_os(REGISTRY_DIR_VAR).is_some_and(|dir| !dir.is_empty());
+    let start = match std::env::var(CALLER_PID_VAR)
+        .ok()
+        .filter(|_| sandboxed)
+        .and_then(|text| text.trim().parse::<u32>().ok())
+    {
+        Some(pid) => Some(pid),
+        None => own_parent(),
+    };
+    match (start, registry_dir()) {
+        (Some(start), Some(dir)) => lookup_in_walk(&dir, start, probe_parent),
+        _ => Lookup::Absent,
+    }
+}
+
+/// What `ps` said about a pid's parent.
+pub enum Probe {
+    Parent(Option<u32>),
+    /// `ps` did not answer within its budget: the walk is unfinished, not
+    /// proven empty.
+    TimedOut,
+}
+
+/// What the walk above the hook found.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Lookup {
+    Found(HostSession),
+    /// No registered process above the hook.
+    Absent,
+    /// `ps` timed out first; asking again may find one.
+    TimedOut,
+}
+
 /// [`caller`] from `start`, with `parent_of` answering for a pid's parent.
 pub fn caller_in(
     dir: &Path,
     start: u32,
     parent_of: impl Fn(u32) -> Option<u32>,
 ) -> Option<HostSession> {
+    match lookup_in_walk(dir, start, |pid| Probe::Parent(parent_of(pid))) {
+        Lookup::Found(found) => Some(found),
+        Lookup::Absent | Lookup::TimedOut => None,
+    }
+}
+
+/// [`caller_in`] telling a timed-out `ps` from an empty walk.
+pub fn lookup_in_walk(dir: &Path, start: u32, probe: impl Fn(u32) -> Probe) -> Lookup {
     let mut pid = start;
     for level in 0..CALLER_LEVELS {
         if let Some(found) = lookup_pid_in(dir, pid) {
-            return Some(found);
+            return Lookup::Found(found);
         }
         if level + 1 < CALLER_LEVELS {
-            pid = parent_of(pid).filter(|parent| *parent > 1)?;
+            match probe(pid) {
+                Probe::TimedOut => return Lookup::TimedOut,
+                Probe::Parent(parent) => match parent.filter(|parent| *parent > 1) {
+                    Some(parent) => pid = parent,
+                    None => return Lookup::Absent,
+                },
+            }
         }
     }
-    None
+    Lookup::Absent
 }
 
 #[cfg(unix)]
@@ -113,33 +162,48 @@ fn own_parent() -> Option<u32> {
     None
 }
 
-/// `ps -o ppid= -p <pid>`, bounded; `None` when it fails or does not answer
-/// within the budget.
-fn parent_of(pid: u32) -> Option<u32> {
+/// `ps -o ppid= -p <pid>`, bounded; no parent when it fails, [`Probe::TimedOut`]
+/// when it does not answer within the budget.
+fn probe_parent(pid: u32) -> Probe {
     use std::process::{Command, Stdio};
-    let mut child = Command::new("ps")
+    let Ok(mut child) = Command::new("ps")
         .args(["-o", "ppid=", "-p", &pid.to_string()])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .ok()?;
+    else {
+        return Probe::Parent(None);
+    };
     let deadline = Instant::now() + PS_BUDGET;
     loop {
         match child.try_wait() {
             Ok(Some(status)) if status.success() => break,
-            Ok(Some(_)) | Err(_) => return None,
+            Ok(Some(_)) | Err(_) => return Probe::Parent(None),
             Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill(); // past its budget; the answer is "no parent known"
+                let _ = child.kill(); // past its budget; the walk is unfinished
                 let _ = child.wait(); // reaping only
-                return None;
+                return Probe::TimedOut;
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(5)),
         }
     }
     let mut text = String::new();
-    std::io::Read::read_to_string(&mut child.stdout.take()?, &mut text).ok()?;
-    text.trim().parse().ok()
+    let read = child
+        .stdout
+        .take()
+        .map(|mut out| std::io::Read::read_to_string(&mut out, &mut text));
+    match read {
+        Some(Ok(_)) => Probe::Parent(text.trim().parse().ok()),
+        _ => Probe::Parent(None),
+    }
+}
+
+fn parent_of(pid: u32) -> Option<u32> {
+    match probe_parent(pid) {
+        Probe::Parent(parent) => parent,
+        Probe::TimedOut => None,
+    }
 }
 
 pub fn liveness(recorded: &Recorded) -> Liveness {
@@ -303,6 +367,25 @@ mod tests {
         assert_eq!(caller_in(&dir, 10, parents).unwrap().session, "near");
         assert_eq!(caller_in(&dir, 21, parents), None);
         assert_eq!(caller_in(&dir, 99, parents), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_timed_out_ps_is_told_from_an_empty_walk() {
+        let dir = sandbox();
+        register(&dir, 30, "near", 1, 1);
+        assert_eq!(
+            lookup_in_walk(&dir, 10, |_| Probe::TimedOut),
+            Lookup::TimedOut
+        );
+        assert_eq!(
+            lookup_in_walk(&dir, 10, |_| Probe::Parent(None)),
+            Lookup::Absent
+        );
+        assert!(matches!(
+            lookup_in_walk(&dir, 10, |_| Probe::Parent(Some(30))),
+            Lookup::Found(_)
+        ));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

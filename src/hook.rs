@@ -427,14 +427,26 @@ fn claim_worktree(
     if crate::lsp::was_told(session, &no_caller) {
         return;
     }
-    let Some(identity) = caller_identity(session) else {
-        if matches!(
-            crate::lsp::told(session, &no_caller),
-            crate::lsp::Told::First
-        ) {
-            held("unknown");
+    let identity = match greenbelay_guard::host_session::caller_lookup() {
+        greenbelay_guard::host_session::Lookup::Found(host) => greenbelay_guard::owner::Identity {
+            session: session.to_owned(),
+            pid: host.pid,
+            started_at: host.started_at,
+            name: host.name,
+            reference: None,
+        },
+        // `ps` timed out: the walk is unfinished, so nothing is remembered
+        // and the next write asks again.
+        greenbelay_guard::host_session::Lookup::TimedOut => return,
+        greenbelay_guard::host_session::Lookup::Absent => {
+            if matches!(
+                crate::lsp::told(session, &no_caller),
+                crate::lsp::Told::First
+            ) {
+                held("unknown");
+            }
+            return;
         }
-        return;
     };
     let claim = owner::Claim {
         repo_identity: place.repo_identity.clone(),
