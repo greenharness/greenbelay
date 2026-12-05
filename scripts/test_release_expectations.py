@@ -83,6 +83,10 @@ class ReleaseExpectations(unittest.TestCase):
         p.write_text(head + "[[expect]]" + tail.replace(SHA, OTHER))
         self.assertEqual(self.run_script("check", out, self.doctor()).returncode, 1)
 
+    def test_doctor_not_an_object_refuses(self):
+        r, _ = self.write(["a"], ["z"], doctor=self.put("arr.json", []))
+        self.assertEqual(r.returncode, 2)
+
     def test_usage(self):
         self.assertEqual(self.run_script().returncode, 2)
 

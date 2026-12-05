@@ -380,7 +380,10 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      # No stored token: the publish job runs the previous release's binary.
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -397,7 +400,7 @@ jobs:
       # the manifest so it is checksummed and attested with the archives.
       # `rules_sha` is what `doctor --json` of the musl binary reports; one
       # [[expect]] per rule the previous release's `rules --json` lacks. The
-      # previous release is the newest published one that is not this tag.
+      # previous release is the highest published version below this one.
       # Git config is cut off, as in publish-tap: doctor and rules read the
       # binary, not the runner. doctor exits 1 on an unhealthy host, which is
       # no concern here: only its rules_sha finding is read.

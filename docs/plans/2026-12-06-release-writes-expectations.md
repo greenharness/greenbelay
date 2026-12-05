@@ -26,5 +26,5 @@ the manifest, so blue-factory's `beacon_expect.py` can report each one.
 
 ## Verification
 
-- Phase 1: `python3 -I scripts/test_release_expectations.py` → "Ran 6 tests … OK".
+- Phase 1: `python3 -I scripts/test_release_expectations.py` → "Ran 7 tests … OK".
 - Phase 2: workflow parses (`ruby -ryaml` load: ok). Open until a tag: the next release's asset passes `beacon_expect.py` (ticket blue-factory t50 stays the holder).
