@@ -282,6 +282,11 @@ fn projects_dir() -> Option<PathBuf> {
     Some(greenbelay_guard::settings::config_dir()?.join("projects"))
 }
 
+/// Whether `path` names a transcript file.
+fn is_jsonl(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "jsonl")
+}
+
 /// The transcripts of one project directory that may hold a review: its own
 /// `*.jsonl` files and, for each session directory in it, the side
 /// transcripts `<session>/subagents/*.jsonl` where a programme ticket
@@ -289,10 +294,6 @@ fn projects_dir() -> Option<PathBuf> {
 /// error is named on stderr and skipped, as the rest of `discover` does.
 /// Session entries are told apart with `DirEntry::file_type`, which does not
 /// follow a symlink.
-fn is_jsonl(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e == "jsonl")
-}
-
 fn candidates(dir: &Path) -> Vec<PathBuf> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,

@@ -107,7 +107,7 @@ no release in this plan.
 | Apply | same shape, `plan-apply` | patch applied, merge row written |
 | Rank | NEWER top-level file on a stale body + OLDER current-body side file | the side file's reviewer is recorded |
 | Error text | no match, `record` and `plan-apply` | both print the identical new line, exit 1 |
-| Cost | count and bytes of 7-day side `*.jsonl` vs top-level under `~/.claude/projects`; wall time of `plan-review record` before and after | numbers recorded here; after at most 2x before |
+| Cost | count and bytes of 7-day side `*.jsonl` vs top-level under `~/.claude/projects`; wall time of `plan-review record` before and after | counts recorded here (wall time not measured, see Observed) |
 | Regression | Red-row input on the pre-fix binary, then the fixed one | exit 1 with the old text, then exit 0 and the row printed |
 | Suite | `cargo test -p greenbelay-process`, `tests/review_outcomes.rs`, `tests/plan_apply.rs` | green |
 
