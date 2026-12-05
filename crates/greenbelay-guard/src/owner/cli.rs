@@ -135,6 +135,34 @@ fn usage(message: &str) -> u8 {
     EXIT_USAGE
 }
 
+/// What the owner feature runs on: it finds its caller by walking parent
+/// pids, which only unix can do.
+#[derive(Clone, Copy)]
+enum Platform {
+    Unix,
+    Other,
+}
+
+impl Platform {
+    fn current() -> Platform {
+        if cfg!(unix) {
+            Platform::Unix
+        } else {
+            Platform::Other
+        }
+    }
+}
+
+/// Why no session was found: off unix the cause is the platform.
+fn no_session_message(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Unix => {
+            "cannot tell which session this is: no Claude Code session above this process"
+        }
+        Platform::Other => "the owner feature is unix only (use macOS, Linux or WSL)",
+    }
+}
+
 fn fail(message: &str) -> u8 {
     eprintln!("{}: owner: {message}", crate::bin!());
     EXIT_FAILED
@@ -248,9 +276,7 @@ fn claim(options: Options) -> u8 {
         return fail("no data directory or host registry directory");
     };
     let Some(host) = host_session::caller() else {
-        return fail(
-            "cannot tell which session this is: no Claude Code session above this process",
-        );
+        return fail(no_session_message(Platform::current()));
     };
     let contest = if options.steal {
         Contest::Steal
@@ -344,9 +370,7 @@ fn release_command(options: Options) -> u8 {
         return fail("no data directory or host registry directory");
     };
     let Some(host) = host_session::caller() else {
-        return fail(
-            "cannot tell which session this is: no Claude Code session above this process",
-        );
+        return fail(no_session_message(Platform::current()));
     };
     let now = seconds_now();
     for target in &targets {
@@ -608,4 +632,23 @@ fn who_usage(message: &str) -> u8 {
         crate::bin!()
     );
     EXIT_USAGE
+}
+
+#[cfg(test)]
+mod no_session_tests {
+    use super::{no_session_message, Platform};
+
+    #[test]
+    fn off_unix_the_message_names_the_platform_not_a_missing_session() {
+        assert!(no_session_message(Platform::Other).contains("unix only"));
+        assert!(!no_session_message(Platform::Other).contains("no Claude Code session"));
+    }
+
+    #[test]
+    fn on_unix_the_message_is_the_old_one() {
+        assert_eq!(
+            no_session_message(Platform::Unix),
+            "cannot tell which session this is: no Claude Code session above this process"
+        );
+    }
 }

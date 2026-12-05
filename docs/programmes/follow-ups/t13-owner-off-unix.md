@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -24,3 +24,16 @@ write off unix make a record, or journal anything?
 - `owner claim` on Windows says the feature is unix only.
 - An ungated test: a hook write off unix makes no record and journals
   `work-owner unknown` once.
+
+## Resolution
+
+gist: `owner claim` and `owner release` off unix say the owner feature is unix only; a hook write with no registered caller makes no record and journals `work-owner unknown` once.
+
+The cause was `host_session::caller()` finding nothing off unix (`own_parent`
+is `None`), which both commands reported as "no Claude Code session above this
+process". `no_session_message(on_unix)` in `crates/greenbelay-guard/src/owner/cli.rs`
+now names the platform off unix, with a unit test of both texts and a Windows
+compile check (`cargo check --target x86_64-pc-windows-gnu`). Hook answer: a
+write off unix makes no record and journals `work-owner unknown` once per
+session (the existing `claim_worktree` path, unchanged), pinned by the ungated
+`tests/owner_off_unix.rs`. Plan: `docs/plans/2026-12-05-owner-off-unix.md`.
