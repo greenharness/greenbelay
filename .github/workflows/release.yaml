@@ -409,8 +409,16 @@ jobs:
           set -euo pipefail
           export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
           musl=x86_64-unknown-linux-musl
-          prev=$(gh release list --exclude-drafts --exclude-pre-releases --limit 10 \
-            --json tagName --jq '.[].tagName' | grep -vx "v$VERSION" | head -n 1)
+          # The highest version below this one, not the newest by date: a patch
+          # on an older line must not make a later release the baseline.
+          prev=$(gh release list --exclude-drafts --exclude-pre-releases --limit 30 \
+            --json tagName --jq '.[].tagName' \
+            | python3 -I -c '
+          import re, sys
+          cur = tuple(map(int, sys.argv[1].split(".")))
+          vs = sorted(t for t in (tuple(map(int, m.groups())) for m in
+                      (re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", l.strip()) for l in sys.stdin) if m) if t < cur)
+          print("v%d.%d.%d" % vs[-1] if vs else "")' "$VERSION")
           [ -n "$prev" ] || { echo "::error::no previous release to diff the rules against"; exit 1; }
           mkdir -p "$RUNNER_TEMP/new" "$RUNNER_TEMP/prev"
           tar -xzf "dist/greenbelay-$VERSION-$musl.tar.gz" -C "$RUNNER_TEMP/new"
@@ -420,9 +428,11 @@ jobs:
           tar -xzf "$RUNNER_TEMP/prev/greenbelay-${prev#v}-$musl.tar.gz" -C "$RUNNER_TEMP/prev"
           new="$RUNNER_TEMP/new/greenbelay-$VERSION-$musl/greenbelay"
           old="$RUNNER_TEMP/prev/greenbelay-${prev#v}-$musl/greenbelay"
-          "$new" doctor --json > "$RUNNER_TEMP/doctor.json" || true
-          "$new" rules --json > "$RUNNER_TEMP/rules.json"
-          "$old" rules --json > "$RUNNER_TEMP/prev-rules.json"
+          # The binaries run without the job's token: the older one is only
+          # as trusted as the release page it came from.
+          env -u GH_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_TOKEN "$new" doctor --json > "$RUNNER_TEMP/doctor.json" || true
+          env -u GH_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_TOKEN "$new" rules --json > "$RUNNER_TEMP/rules.json"
+          env -u GH_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_TOKEN "$old" rules --json > "$RUNNER_TEMP/prev-rules.json"
           python3 -I scripts/release-expectations.py write "$VERSION" \
             "$RUNNER_TEMP/doctor.json" "$RUNNER_TEMP/rules.json" "$RUNNER_TEMP/prev-rules.json" \
             "$(date -u +%Y-%m-%dT%H:%M:%SZ)" dist/beacon-expectations.toml

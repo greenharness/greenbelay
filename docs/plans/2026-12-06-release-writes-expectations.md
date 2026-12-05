@@ -20,11 +20,11 @@ the manifest, so blue-factory's `beacon_expect.py` can report each one.
 
 ## Phases
 
-- [ ] Phase 1 — `scripts/release-expectations.py` (write, check) and its test, wired into CI and `make lint`
-- [ ] Phase 2 — two steps in the release `publish` job: write the file into `dist/` before SHA256SUMS; check it against a second binary's `doctor --json`
-- [ ] Phase 3 — CHANGELOG line; the ticket's Resolution in blue-factory
+- [x] Phase 1 — `scripts/release-expectations.py` (write, check) and its test, wired into CI and `make lint`
+- [x] Phase 2 — two steps in the release `publish` job: write the file into `dist/` before SHA256SUMS; check it against a second binary's `doctor --json`
+- [x] Phase 3 (the Resolution lands in blue-factory, same branch name) — CHANGELOG line; the ticket's Resolution in blue-factory
 
 ## Verification
 
-- Phase 1: `python3 -I scripts/test_release_expectations.py` → OK (6 tests).
-- Phase 2: workflow parses; the next tag's asset run through `beacon_expect.py`.
+- Phase 1: `python3 -I scripts/test_release_expectations.py` → "Ran 6 tests … OK".
+- Phase 2: workflow parses (`ruby -ryaml` load: ok). Open until a tag: the next release's asset passes `beacon_expect.py` (ticket blue-factory t50 stays the holder).

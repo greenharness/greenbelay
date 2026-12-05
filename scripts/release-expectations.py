@@ -24,6 +24,7 @@ Standard library only; Python 3.11 or later. Exit 2 is a usage or input error.
 import json
 import re
 import sys
+from typing import NoReturn
 import tomllib
 
 SHA = re.compile(r"sha256:[0-9a-f]{64}\Z")
@@ -32,7 +33,7 @@ MIN_SESSIONS = 1
 WITHIN_DAYS = 14
 
 
-def die(msg: str, code: int = 2) -> "None":
+def die(msg: str, code: int = 2) -> NoReturn:
     print(f"release-expectations: {msg}", file=sys.stderr)
     sys.exit(code)
 
@@ -47,6 +48,8 @@ def load_json(path: str):
 
 def doctor_sha(path: str) -> str:
     doc = load_json(path)
+    if not isinstance(doc, dict):
+        die(f"{path}: not a JSON object")
     found = [f.get("detail") for f in doc.get("findings", []) if f.get("line") == LINE]
     if len(found) != 1 or not isinstance(found[0], str) or not SHA.match(found[0]):
         die(f"{path}: no single well-formed '{LINE}' finding (got {found!r})")
