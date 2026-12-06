@@ -878,3 +878,73 @@ fn a_sliced_reviewers_patches_are_found_by_its_body_sha() {
     assert!(out(&o).contains("applied lang:rust#1"), "{}", out(&o));
     assert!(world.text().contains("ALPHA BETA"));
 }
+
+#[test]
+fn a_side_transcript_is_found_without_transcript() {
+    let mut w = World::new("side");
+    w.review(
+        "backend",
+        "a1",
+        &patches(&[(1, "alpha beta", "ALPHA BETA")]),
+    );
+    let dir = w.root.join("claude/projects/p/sess/subagents");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("agent-x.jsonl"), w.lines.join("\n") + "\n").unwrap();
+    let o = w
+        .bin()
+        .arg("plan-apply")
+        .arg(&w.plan)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map(|mut c| {
+            c.stdin.take().unwrap().write_all(F1.as_bytes()).unwrap();
+            c.wait_with_output().unwrap()
+        })
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(w.text().contains("ALPHA BETA"));
+    let rows = w.rows();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["mode"], "command");
+    assert_eq!(rows[0]["applied"], 1);
+}
+
+#[test]
+fn plan_apply_and_record_print_the_same_no_match_line() {
+    let w = World::new("nomatch-same");
+    std::fs::create_dir_all(w.root.join("claude/projects")).unwrap();
+    let apply = {
+        let mut c = w
+            .bin()
+            .arg("plan-apply")
+            .arg(&w.plan)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        c.stdin.take().unwrap().write_all(F1.as_bytes()).unwrap();
+        c.wait_with_output().unwrap()
+    };
+    let record = w
+        .bin()
+        .args(["plan-review", "record"])
+        .arg(&w.plan)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(apply.status.code(), Some(1), "{}", err(&apply));
+    assert_eq!(record.status.code(), Some(1), "{}", err(&record));
+    let line = |o: &Output| err(o).lines().next().unwrap_or("").to_string();
+    // The same sentence once the command's own prefix is removed.
+    let strip = |s: String| {
+        s.find("no transcript")
+            .map_or(s.as_str(), |i| &s[i..])
+            .to_string()
+    };
+    let (a, r) = (strip(line(&apply)), strip(line(&record)));
+    assert!(a.contains("subagents"), "{a}");
+    assert_eq!(a, r);
+}

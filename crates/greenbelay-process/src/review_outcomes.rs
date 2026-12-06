@@ -38,6 +38,8 @@ plan-review/bodies/.
 The reviewers come from the session transcript: --transcript, or else, of
 the transcripts under ~/.claude/projects modified in the last 7 days that
 reviewed this plan, the one that reviewed its current body, then the newest.
+A session's side transcripts (<session>/subagents/*.jsonl, where a programme
+ticket agent's own panel ran) are among those candidates.
 
 stdin: a JSON array of findings (empty stdin is `[]`):
   {\"role\": str, \"severity\": \"blocking\"|\"high\"|\"medium\"|\"low\",
@@ -263,17 +265,82 @@ fn collect(transcript: &Path, plan: &str, completed: Reader) -> std::io::Result<
     Ok(out)
 }
 
+/// The sentence both `record` and `plan-apply` print when no transcript
+/// reviewed `plan`: where it looked (the resolved projects directory, not a
+/// literal `~/.claude`), the side layout it also reads, and the next flag.
+pub(crate) fn no_transcript_message(plan: &str) -> String {
+    let dir = projects_dir().map_or_else(
+        || "the Claude config dir (none found)".to_string(),
+        |d| d.display().to_string(),
+    );
+    format!(
+        "no transcript under {dir} (sessions and their <session>/subagents/) from the last 7 days has a completed plan-review of {plan}; name one with --transcript"
+    )
+}
+
+fn projects_dir() -> Option<PathBuf> {
+    Some(greenbelay_guard::settings::config_dir()?.join("projects"))
+}
+
+/// Whether `path` names a transcript file.
+fn is_jsonl(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "jsonl")
+}
+
+/// The transcripts of one project directory that may hold a review: its own
+/// `*.jsonl` files and, for each session directory in it, the side
+/// transcripts `<session>/subagents/*.jsonl` where a programme ticket
+/// agent's own panel ran. A missing `subagents/` is silent; any other read
+/// error is named on stderr and skipped, as the rest of `discover` does.
+/// Session entries are told apart with `DirEntry::file_type`, which does not
+/// follow a symlink.
+fn candidates(dir: &Path) -> Vec<PathBuf> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) => {
+            eprintln!("{BIN}: skipped {}: {e}", dir.display());
+            return Vec::new();
+        }
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if is_jsonl(&path) {
+            out.push(path);
+            continue;
+        }
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => {}
+            Ok(_) => continue,
+            Err(e) => {
+                eprintln!("{BIN}: skipped {}: {e}", path.display());
+                continue;
+            }
+        }
+        let side = path.join("subagents");
+        match std::fs::read_dir(&side) {
+            Ok(sides) => out.extend(sides.flatten().map(|s| s.path()).filter(|p| is_jsonl(p))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => eprintln!("{BIN}: skipped {}: {e}", side.display()),
+        }
+    }
+    out
+}
+
 /// The transcript to read when none is named: of those touched in the last
 /// week that reviewed this plan, the one that reviewed its CURRENT body,
 /// then the most recently written. The body comes first because a
 /// long-lived session still being appended to can have reviewed an older
-/// body days ago; its mtime says nothing about when the review ran.
+/// body days ago; its mtime says nothing about when the review ran. The
+/// candidates are the project directories' own transcripts and their
+/// sessions' side transcripts (`<session>/subagents/*.jsonl`): a programme
+/// ticket agent's panel lives only in the latter.
 pub(crate) fn discover(
     plan: &str,
     current: &str,
     load: fn(&Path, &str) -> std::io::Result<Vec<Launch>>,
 ) -> Option<(PathBuf, Vec<Launch>)> {
-    let projects = greenbelay_guard::settings::config_dir()?.join("projects");
+    let projects = projects_dir()?;
     let now = std::time::SystemTime::now();
     let mut best: Option<((bool, std::time::SystemTime), PathBuf, Vec<Launch>)> = None;
     let dirs = match std::fs::read_dir(&projects) {
@@ -283,44 +350,44 @@ pub(crate) fn discover(
             return None;
         }
     };
-    for dir in dirs.flatten() {
-        let files = match std::fs::read_dir(dir.path()) {
-            Ok(f) => f,
+    // holds-until: ~10k side files in the 7-day window; with no current-body
+    // review every file is parsed (add a cheap pre-filter on the plan path
+    // beyond that).
+    // Newest first: a plan reviewed by the session that is still running is
+    // found at the top, and once a current-body review is in hand every older
+    // file is skipped unread (the side layout makes thousands of them).
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = dirs
+        .flatten()
+        .flat_map(|dir| candidates(&dir.path()))
+        .filter_map(|path| {
+            let modified = std::fs::symlink_metadata(&path).ok()?.modified().ok()?;
+            let age = now.duration_since(modified).map_or(0, |d| d.as_secs());
+            (age <= WEEK).then_some((modified, path))
+        })
+        .collect();
+    // Newest first; the path breaks a tie so the winner never depends on
+    // directory order.
+    files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    for (modified, path) in files {
+        // Nothing can outrank a best that reviewed the current body and
+        // is newer: skip the read.
+        if best
+            .as_ref()
+            .is_some_and(|(k, _, _)| *k >= (true, modified))
+        {
+            continue;
+        }
+        let found = match load(&path, plan) {
+            Ok(f) => Ok(f),
             Err(e) => {
-                eprintln!("{BIN}: skipped {}: {e}", dir.path().display());
-                continue;
+                eprintln!("{BIN}: skipped {}: {e}", path.display());
+                Err(e)
             }
         };
-        for f in files.flatten() {
-            let path = f.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
-                continue;
-            }
-            let Some(modified) = f.metadata().ok().and_then(|m| m.modified().ok()) else {
-                continue;
-            };
-            let age = now.duration_since(modified).map_or(0, |d| d.as_secs());
-            // Nothing can outrank a best that reviewed the current body and
-            // is newer: skip the read.
-            if age > WEEK
-                || best
-                    .as_ref()
-                    .is_some_and(|(k, _, _)| *k >= (true, modified))
-            {
-                continue;
-            }
-            let found = match load(&path, plan) {
-                Ok(f) => Ok(f),
-                Err(e) => {
-                    eprintln!("{BIN}: skipped {}: {e}", path.display());
-                    Err(e)
-                }
-            };
-            if let Ok(found) = found {
-                let key = (found.iter().any(|l| l.sha == current), modified);
-                if !found.is_empty() && best.as_ref().is_none_or(|(k, _, _)| key > *k) {
-                    best = Some((key, path, found));
-                }
+        if let Ok(found) = found {
+            let key = (found.iter().any(|l| l.sha == current), modified);
+            if !found.is_empty() && best.as_ref().is_none_or(|(k, _, _)| key > *k) {
+                best = Some((key, path, found));
             }
         }
     }
@@ -702,11 +769,8 @@ fn record_locked(
                 .map_err(|e| format!("cannot read transcript {}: {e}", t.display()))?;
             (t, l)
         }
-        None => discover(&real, &plan_sha, launches_resumable).ok_or_else(|| {
-            format!(
-                "no transcript from the last 7 days has a completed plan-review of {real}; name one with --transcript"
-            )
-        })?,
+        None => discover(&real, &plan_sha, launches_resumable)
+            .ok_or_else(|| no_transcript_message(&real))?,
     };
     if found.is_empty() {
         return Err(format!(

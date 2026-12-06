@@ -927,3 +927,114 @@ fn plan_sha_on_a_plan_without_an_id_writes_no_map_entry() {
     assert!(out.status.success());
     assert!(!ids_dir(&w).exists());
 }
+
+/// Writes `lines` as the side transcript of session `sess` in project `proj`
+/// (`projects/<proj>/<sess>/subagents/agent-x.jsonl`), the place a programme
+/// ticket agent's own transcript lives, and returns its path.
+fn side_file(w: &World, proj: &str, sess: &str, lines: &[String]) -> PathBuf {
+    let dir = w
+        .root
+        .join("claude/projects")
+        .join(proj)
+        .join(sess)
+        .join("subagents");
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("agent-x.jsonl");
+    std::fs::write(&f, lines.join("\n") + "\n").unwrap();
+    f
+}
+
+fn discover(w: &World) -> std::process::Output {
+    w.bin()
+        .args(["plan-review", "record"])
+        .arg(&w.plan)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn discovery_finds_a_reviewer_in_a_side_transcript() {
+    let mut w = World::new("side-found");
+    w.foreground("backend", Some("a1"));
+    side_file(&w, "p", "sess", &w.lines);
+    let o = discover(&w);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert_eq!(w.rows().len(), 1);
+}
+
+#[test]
+fn a_side_file_that_reviewed_another_plan_is_not_picked() {
+    let mut other = World::new("side-other");
+    other.foreground("backend", Some("a1"));
+    let w = World::new("side-mine");
+    side_file(&w, "q", "sess", &other.lines);
+    // A top-level file for the same other plan: both kinds are read and both
+    // rejected by plan path.
+    let top = w.root.join("claude/projects/q/top.jsonl");
+    std::fs::write(&top, other.lines.join("\n") + "\n").unwrap();
+    let o = discover(&w);
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+    assert!(w.rows().is_empty());
+}
+
+#[test]
+fn a_current_body_side_file_beats_a_newer_top_level_file_on_a_stale_body() {
+    let mut w = World::new("side-rank");
+    w.foreground("backend", Some("stale"));
+    let stale = w.lines.clone();
+    w.lines.clear();
+    w.set_body(&format!("{BODY}\nRevised.\n"));
+    w.foreground("backend", Some("current"));
+    let side = side_file(&w, "p", "sess", &w.lines);
+    let top = w.root.join("claude/projects/p/top.jsonl");
+    std::fs::write(&top, stale.join("\n") + "\n").unwrap();
+    let set = |p: &Path, secs: u64| {
+        let f = std::fs::File::options().write(true).open(p).unwrap();
+        f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(secs))
+            .unwrap();
+    };
+    set(&side, 7200);
+    set(&top, 60);
+    let o = discover(&w);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let ids: Vec<_> = w.rows().iter().map(|r| r["agent_id"].clone()).collect();
+    assert_eq!(ids, vec![serde_json::json!("current")]);
+}
+
+#[test]
+fn no_match_names_the_searched_directory_and_the_side_layout() {
+    let w = World::new("side-nomatch");
+    let o = discover(&w);
+    assert_eq!(o.status.code(), Some(1));
+    let said = err(&o);
+    let projects = w.root.join("claude").join("projects");
+    assert!(said.contains(&*projects.to_string_lossy()), "{said}");
+    assert!(said.contains("subagents"), "{said}");
+    assert!(said.contains("--transcript"), "{said}");
+    assert!(!said.contains('`'), "{said}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_subagents_directory_is_named_and_skipped() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut w = World::new("side-eacces");
+    w.foreground("backend", Some("a1"));
+    let proj = w.root.join("claude/projects/p");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(proj.join("top.jsonl"), w.lines.join("\n") + "\n").unwrap();
+    let locked = proj.join("sess/subagents");
+    std::fs::create_dir_all(&locked).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // root reads through the mode: nothing to observe then.
+    let readable = std::fs::read_dir(&locked).is_ok();
+    let o = discover(&w);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    if !readable {
+        let said = err(&o);
+        assert_eq!(said.matches("skipped").count(), 1, "{said}");
+        assert!(said.contains("subagents"), "{said}");
+    }
+}
