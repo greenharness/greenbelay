@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v6.24.0
+
+greenbelay 6.24.0: a release ships `beacon-expectations.toml` beside its manifest (blue-factory t50), and the beacon spool is a ring of generations.
+
 - **The beacon spool is a ring of four rotated generations that greenbelay prunes itself** (blue-factory t42, t43).
   Past 1 MiB `beacons.jsonl` becomes `.1`, `.1` becomes `.2`, and the generation past `.4` is deleted. The 2 MiB drop rule and the "sender removes `.1`" contract are gone, so a collector's filelog receiver can ship the spool and delete nothing. `greenbelay doctor` no longer says `spool full`; it says how many generations exist and how old the oldest is.
 - **The rollup keeps `check=` for `advise advised` rows** (follow-ups t19): `rollup.log` gains `K <week> <rule> <check> <arm> <n>` rows and `rollup --json` a per-rule `checks` object, so a recount of a rule at advise needs no journal extract. Counts start at the first fold after the upgrade; older rollups read as before.
