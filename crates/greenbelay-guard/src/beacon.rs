@@ -514,10 +514,24 @@ fn shipped(table: &[crate::rules::Rule]) -> BTreeMap<&'static str, &'static str>
 /// `sha256:` of the shipped inventory sorted by id, each `id=default-stance\n`.
 /// The release's identity: local stances do not move it.
 pub fn rules_sha(table: &[crate::rules::Rule]) -> String {
-    let text: String = shipped(table)
+    let parts: Vec<(&str, &str)> = shipped(table).into_iter().collect();
+    rules_sha_of(&parts)
+}
+
+/// The text `rules_sha` hashes: the pairs ordered bytewise by id, each
+/// `id=default-stance\n`. Pure.
+pub fn rules_sha_text(parts: &[(&str, &str)]) -> String {
+    let mut ordered = parts.to_vec();
+    ordered.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
+    ordered
         .iter()
         .map(|(id, stance)| format!("{id}={stance}\n"))
-        .collect();
+        .collect()
+}
+
+/// `sha256:` of `rules_sha_text` over (id, default stance) pairs. Pure.
+pub fn rules_sha_of(parts: &[(&str, &str)]) -> String {
+    let text = rules_sha_text(parts);
     format!("sha256:{}", sha256::hex(&sha256::sha256(text.as_bytes())))
 }
 

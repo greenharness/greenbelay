@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Emitted beacons are validated against the pinned schema in CI** (ADR-0090, blue-factory t41).
+  `tools/beacon-schema`, its own cargo workspace, runs the conformance battery
+  and the real `harness.load` and `harness.fire` lines through a Draft 2020-12
+  validator; `beacon::rules_sha_of` is the pure core of `rules_sha`, tested
+  against the battery's `rules_sha_vectors`. No behaviour change.
 - **A release ships `beacon-expectations.toml` beside its manifest** (blue-factory t50): `rules_sha` from `doctor --json`, one `[[expect]]` per rule the release adds over the previous one, and the release fails when the file's `rules_sha` differs from doctor's on a second binary. `scripts/release-expectations.py` writes and checks it.
 - **`owner claim` and `owner release` off unix say the owner feature is unix only** (follow-ups t13), not that no Claude Code session was found.
 - The plan-review-record hook's ledger-lock budget (2 s) can be overridden

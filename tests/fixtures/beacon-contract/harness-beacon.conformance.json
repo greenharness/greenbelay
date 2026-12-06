@@ -1,0 +1,275 @@
+{
+  "description": "Conformance battery for schemas/harness-beacon.schema.json. Each case is a beacon and whether the schema must accept it. A tool's emitter and the collector's validator both run these cases, so a beacon the schema rejects never leaves a machine, and a beacon the collector would accept is one the schema accepts. Governed by decisions ADR-0090.",
+  "common": {
+    "event_id": "0b6f2e1a-3c4d-4e5f-8a9b-1c2d3e4f5a6b",
+    "occurred_at": "2026-11-29T10:00:00+01:00",
+    "session_id": "sess-7f3a",
+    "tool": "greenbelay",
+    "arm": "control",
+    "repo": "sha256:3f1c9a7e2b4d6f8a0c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a",
+    "dedup_key": "sess-7f3a:greenbelay:fire:1"
+  },
+  "rules_sha_vectors": [
+    {
+      "name": "sorted by id, bytewise; a line sort would put alpha-2 before alpha",
+      "rules": {
+        "git.no-force-push": "deny",
+        "git-no-force-push": "deny",
+        "alpha_2": "advise",
+        "alpha-2": "deny",
+        "alpha": "advise",
+        "Zeta": "deny"
+      },
+      "text": "Zeta=deny\nalpha=advise\nalpha-2=deny\nalpha_2=advise\ngit-no-force-push=deny\ngit.no-force-push=deny\n",
+      "rules_sha": "sha256:b0b15b2670f306482404a7dc65e7a78eb0e08e516f8ebb2d041d1b2691a47344"
+    }
+  ],
+  "cases": [
+    {
+      "name": "load with parts, no tool call yet",
+      "expect": "valid",
+      "beacon": {
+        "event": "harness.load",
+        "event_id": "0b6f2e1a-3c4d-4e5f-8a9b-1c2d3e4f5a6b",
+        "occurred_at": "2026-11-29T10:00:00+01:00",
+        "session_id": "sess-7f3a",
+        "tool_use_id": null,
+        "tool": "greenbelay",
+        "arm": "control",
+        "repo": "allowlisted:blue-factory",
+        "dedup_key": "sess-7f3a:greenbelay:load",
+        "parts": [
+          "greenbelay",
+          "greengate"
+        ]
+      }
+    },
+    {
+      "name": "fire with a verdict, hashed repo",
+      "expect": "valid",
+      "beacon": {
+        "event": "harness.fire",
+        "event_id": "1c7a3f2b-4d5e-4f60-9b0c-2d3e4f5a6b7c",
+        "occurred_at": "2026-11-29T10:01:12+01:00",
+        "session_id": "sess-7f3a",
+        "tool_use_id": "toolu_01AbC",
+        "tool": "greenbelay",
+        "arm": "control",
+        "repo": "sha256:3f1c9a7e2b4d6f8a0c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a",
+        "dedup_key": "sess-7f3a:greenbelay:fire:toolu_01AbC",
+        "rule": "git.no-force-push",
+        "verdict": "block"
+      }
+    },
+    {
+      "name": "outcome with duration",
+      "expect": "valid",
+      "beacon": {
+        "event": "harness.outcome",
+        "event_id": "2d8b4e3c-5e6f-4a71-8c1d-3e4f5a6b7c8d",
+        "occurred_at": "2026-11-29T10:01:14+01:00",
+        "session_id": "sess-7f3a",
+        "tool_use_id": "toolu_01AbC",
+        "tool": "greenbelay",
+        "arm": "control",
+        "repo": "sha256:3f1c9a7e2b4d6f8a0c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a",
+        "dedup_key": "sess-7f3a:greenbelay:outcome:toolu_01AbC",
+        "rule": "git.no-force-push",
+        "outcome": "ok",
+        "duration_ms": 240
+      }
+    },
+    {
+      "name": "a fire that carries the command text is refused",
+      "expect": "invalid",
+      "beacon": {
+        "event": "harness.fire",
+        "event_id": "3e9c5f4d-6f7a-4b82-9d2e-4f5a6b7c8d9e",
+        "occurred_at": "2026-11-29T10:02:00+01:00",
+        "session_id": "sess-7f3a",
+        "tool_use_id": "toolu_02XyZ",
+        "tool": "greenbelay",
+        "arm": "control",
+        "repo": "sha256:3f1c9a7e2b4d6f8a0c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a",
+        "dedup_key": "sess-7f3a:greenbelay:fire:toolu_02XyZ",
+        "rule": "git.no-force-push",
+        "verdict": "block",
+        "command": "git push --force origin main"
+      }
+    },
+    {
+      "name": "a raw repository path is refused",
+      "expect": "invalid",
+      "beacon": {
+        "event": "harness.load",
+        "event_id": "4f0d6a5e-7a8b-4c93-8e3f-5a6b7c8d9e0f",
+        "occurred_at": "2026-11-29T10:03:00+01:00",
+        "session_id": "sess-7f3a",
+        "tool_use_id": null,
+        "tool": "greenbelay",
+        "arm": "control",
+        "repo": "/Users/fredericrous/Developer/Perso/blue-factory",
+        "dedup_key": "sess-7f3a:greenbelay:load-2",
+        "parts": [
+          "greenbelay"
+        ]
+      }
+    },
+    {
+      "name": "a beacon without arm is refused",
+      "expect": "invalid",
+      "beacon": {
+        "event": "harness.outcome",
+        "event_id": "5a1e7b6f-8b9c-4da4-9f4a-6b7c8d9e0f1a",
+        "occurred_at": "2026-11-29T10:04:00+01:00",
+        "session_id": "sess-7f3a",
+        "tool_use_id": "toolu_03QrS",
+        "tool": "greenbelay",
+        "repo": "sha256:3f1c9a7e2b4d6f8a0c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a",
+        "dedup_key": "sess-7f3a:greenbelay:outcome:toolu_03QrS",
+        "rule": "git.no-force-push",
+        "outcome": "ok",
+        "duration_ms": 90
+      }
+    },
+    {
+      "name": "a beacon without dedup_key is refused",
+      "expect": "invalid",
+      "beacon": {
+        "event": "harness.fire",
+        "event_id": "6b2f8c7a-9c0d-4eb5-8a5b-7c8d9e0f1a2b",
+        "occurred_at": "2026-11-29T10:05:00+01:00",
+        "session_id": "sess-7f3a",
+        "tool_use_id": "toolu_04TuV",
+        "tool": "greenbelay",
+        "arm": "control",
+        "repo": "allowlisted:blue-factory",
+        "rule": "git.no-force-push",
+        "verdict": "pass"
+      }
+    },
+    {
+      "name": "an unknown event name is refused",
+      "expect": "invalid",
+      "beacon": {
+        "event": "harness.shell",
+        "event_id": "7c3a9d8b-0d1e-4fc6-9b6c-8d9e0f1a2b3c",
+        "occurred_at": "2026-11-29T10:06:00+01:00",
+        "session_id": "sess-7f3a",
+        "tool_use_id": "toolu_05WxY",
+        "tool": "greenbelay",
+        "arm": "control",
+        "repo": "allowlisted:blue-factory",
+        "dedup_key": "sess-7f3a:greenbelay:shell:toolu_05WxY",
+        "rule": "git.no-force-push"
+      }
+    },
+    {
+      "name": "a negative duration is refused",
+      "expect": "invalid",
+      "beacon": {
+        "event": "harness.outcome",
+        "event_id": "8d4b0e9c-1e2f-4a07-8c7d-9e0f1a2b3c4d",
+        "occurred_at": "2026-11-29T10:07:00+01:00",
+        "session_id": "sess-7f3a",
+        "tool_use_id": "toolu_06ZaB",
+        "tool": "greenbelay",
+        "arm": "control",
+        "repo": "allowlisted:blue-factory",
+        "dedup_key": "sess-7f3a:greenbelay:outcome:toolu_06ZaB",
+        "rule": "git.no-force-push",
+        "outcome": "ok",
+        "duration_ms": -5
+      }
+    },
+    {
+      "name": "load with version, rules_sha and the armed rules",
+      "expect": "valid",
+      "beacon": {
+        "event": "harness.load",
+        "event_id": "0b6f2e1a-3c4d-4e5f-8a9b-1c2d3e4f5a6b",
+        "occurred_at": "2026-11-29T10:00:00+01:00",
+        "session_id": "sess-7f3a",
+        "tool_use_id": null,
+        "tool": "greenbelay",
+        "arm": "control",
+        "repo": "allowlisted:blue-factory",
+        "dedup_key": "sess-7f3a:greenbelay:load",
+        "parts": [
+          "greenbelay"
+        ],
+        "version": "6.14.0",
+        "rules_sha": "sha256:abababababababababababababababababababababababababababababababab",
+        "rules": {
+          "git-no-force-push": "deny",
+          "pipe-to-tail": "advise"
+        }
+      }
+    },
+    {
+      "name": "a rules_sha that is not a sha256 is refused",
+      "expect": "invalid",
+      "beacon": {
+        "event": "harness.load",
+        "event_id": "0b6f2e1a-3c4d-4e5f-8a9b-1c2d3e4f5a6b",
+        "occurred_at": "2026-11-29T10:00:00+01:00",
+        "session_id": "sess-7f3a",
+        "tool_use_id": null,
+        "tool": "greenbelay",
+        "arm": "control",
+        "repo": "allowlisted:blue-factory",
+        "dedup_key": "sess-7f3a:greenbelay:load",
+        "parts": [
+          "greenbelay"
+        ],
+        "version": "6.14.0",
+        "rules_sha": "not-a-sha",
+        "rules": {
+          "git-no-force-push": "deny",
+          "pipe-to-tail": "advise"
+        }
+      }
+    },
+    {
+      "name": "a rule with an empty stance is refused",
+      "expect": "invalid",
+      "beacon": {
+        "event": "harness.load",
+        "event_id": "0b6f2e1a-3c4d-4e5f-8a9b-1c2d3e4f5a6b",
+        "occurred_at": "2026-11-29T10:00:00+01:00",
+        "session_id": "sess-7f3a",
+        "tool_use_id": null,
+        "tool": "greenbelay",
+        "arm": "control",
+        "repo": "allowlisted:blue-factory",
+        "dedup_key": "sess-7f3a:greenbelay:load",
+        "parts": [
+          "greenbelay"
+        ],
+        "version": "6.14.0",
+        "rules_sha": "sha256:abababababababababababababababababababababababababababababababab",
+        "rules": {
+          "pipe-to-tail": ""
+        }
+      }
+    },
+    {
+      "name": "rules_sha belongs to harness.load only",
+      "expect": "invalid",
+      "beacon": {
+        "event": "harness.fire",
+        "event_id": "1c7a3f2b-4d5e-4f60-9b0c-2d3e4f5a6b7c",
+        "occurred_at": "2026-11-29T10:01:12+01:00",
+        "session_id": "sess-7f3a",
+        "tool_use_id": "toolu_01AbC",
+        "tool": "greenbelay",
+        "arm": "control",
+        "repo": "sha256:3f1c9a7e2b4d6f8a0c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a",
+        "dedup_key": "sess-7f3a:greenbelay:fire:toolu_01AbC",
+        "rule": "git.no-force-push",
+        "verdict": "block",
+        "rules_sha": "sha256:abababababababababababababababababababababababababababababababab"
+      }
+    }
+  ]
+}
