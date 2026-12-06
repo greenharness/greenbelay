@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit e6284295ed53ea4383cd078e348c40e6ce6f7800
+tree 438b153c1d43d011fae03385ea8f84d797c83bf1
+canon 999770c2ae98cac5faa8fcabd5e22591dc52bbf6
+patch e3b0cc67a344e69fb2ad7b5df5bc4b3588f59283
+plan docs/plans/2026-12-06-beacon-spool-ring.md ed7b6cc9fe007507db411a5b7a257e58a1cdd61cd4553e86d1ea4ffa0c33d3e7
+review reviewed 27fefef7cbc6c4c8f2ece0cdf3f080a80b5da5edb74ebc0f2d4f7424813dfa51
+preview not-required
+producer greenbelay 6.23.2
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAtE7rTrvOKoVChHxi2o9TDbaeDqnjWv8X3Z1NXC5057
+2BUjxx7o5arwOUg61FgGrRVzQms8LCv0wmo4XdTl03AA==
+-----END SSH SIGNATURE-----
