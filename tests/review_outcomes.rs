@@ -1008,7 +1008,7 @@ fn no_match_names_the_searched_directory_and_the_side_layout() {
     let o = discover(&w);
     assert_eq!(o.status.code(), Some(1));
     let said = err(&o);
-    let projects = w.root.join("claude/projects");
+    let projects = w.root.join("claude").join("projects");
     assert!(said.contains(&*projects.to_string_lossy()), "{said}");
     assert!(said.contains("subagents"), "{said}");
     assert!(said.contains("--transcript"), "{said}");
