@@ -503,6 +503,12 @@ fn abandon(child: &mut std::process::Child) {
     let _ = child.wait(); // reaping only; the answer is already "no"
 }
 
+/// SIGKILL to the process group led by `leader` (a child started with
+/// `process_group(0)`); a no-op off unix.
+pub fn kill_process_group(leader: u32) {
+    kill_group(leader);
+}
+
 /// SIGKILL to the process group led by `leader`. A group that is already gone
 /// (ESRCH) is the outcome wanted, so the result is not read.
 #[cfg(unix)]

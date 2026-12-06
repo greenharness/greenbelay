@@ -154,19 +154,19 @@ fn greenspotter_program() -> std::ffi::OsString {
         .unwrap_or_else(|| std::ffi::OsString::from("greenspotter"))
 }
 
-/// True only when no PATH entry holds anything named `greentopo` (with the
+/// True only when no PATH entry holds anything named `name` (with the
 /// platform's executable suffixes). A non-executable file, a dangling symlink
 /// or a lookup that fails for another reason is a candidate, not absence: the
 /// spawn then says what is wrong.
-fn no_greentopo_on_path() -> bool {
-    let mut names = vec![std::ffi::OsString::from("greentopo")];
+pub(crate) fn no_program_on_path(name: &str) -> bool {
+    let mut names = vec![std::ffi::OsString::from(name)];
     if cfg!(windows) {
         let suffixes = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
         names.extend(
             suffixes
                 .split(';')
                 .filter(|suffix| !suffix.is_empty())
-                .map(|suffix| std::ffi::OsString::from(format!("greentopo{suffix}"))),
+                .map(|suffix| std::ffi::OsString::from(format!("{name}{suffix}"))),
         );
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -185,7 +185,7 @@ fn no_greentopo_on_path() -> bool {
 fn run_greentopo(dir: &Path, args: &[&str]) -> Result<GreentopoAnswer, GreentopoFailed> {
     if std::env::var_os(greenbelay_guard::env_var!("GREENTOPO"))
         .is_none_or(|program| program.is_empty())
-        && no_greentopo_on_path()
+        && no_program_on_path("greentopo")
     {
         return Err(GreentopoFailed::NotInstalled);
     }
@@ -212,66 +212,200 @@ pub(crate) fn run_bounded_for(
     envs: &[(&str, &str)],
     limit: std::time::Duration,
 ) -> Result<GreentopoAnswer, GreentopoFailed> {
-    use std::io::Read;
-    let line = format!("{name} {}", args.join(" "));
-    let mut child = Command::new(program)
-        .args(args)
-        .envs(envs.iter().copied())
-        .current_dir(dir)
-        .stdin(Stdio::null())
+    let spec = RunSpec {
+        program,
+        name,
+        dir,
+        args,
+        envs,
+        stdin: None,
+        own_group: false,
+        stdout_cap: usize::MAX,
+        stderr_cap: usize::MAX,
+    };
+    run_spec(&spec, std::time::Instant::now() + limit, limit)
+        .map_err(|why| GreentopoFailed::Failed(why.to_string()))
+}
+
+/// What one bounded child run needs.
+pub(crate) struct RunSpec<'a> {
+    pub(crate) program: &'a std::ffi::OsStr,
+    /// How an error spells the command.
+    pub(crate) name: &'a str,
+    pub(crate) dir: &'a Path,
+    pub(crate) args: &'a [&'a str],
+    pub(crate) envs: &'a [(&'a str, &'a str)],
+    /// Bytes for the child's stdin (written from their own thread, then
+    /// closed); `None` is /dev/null.
+    pub(crate) stdin: Option<&'a [u8]>,
+    /// The child leads its own process group and the deadline kills the group.
+    pub(crate) own_group: bool,
+    /// Bytes kept of stdout and of stderr; the rest is read and dropped so the
+    /// child never blocks on a full pipe.
+    pub(crate) stdout_cap: usize,
+    pub(crate) stderr_cap: usize,
+}
+
+/// Why a bounded run gave no answer. The command line never carries stdin bytes.
+#[derive(Debug)]
+pub(crate) enum RunError {
+    /// The program could not be started.
+    Spawn { line: String, error: std::io::Error },
+    /// The deadline passed; the child (and its group) was killed.
+    Timeout {
+        line: String,
+        secs: u64,
+        kill: String,
+    },
+    /// Reading, writing or waiting failed.
+    Io { line: String, what: String },
+}
+
+impl std::fmt::Display for RunError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RunError::Spawn { line, error } => write!(f, "`{line}` could not run: {error}"),
+            RunError::Timeout { line, secs, kill } => {
+                write!(f, "`{line}` timed out after {secs} s (kill: {kill})")
+            }
+            RunError::Io { line, what } => write!(f, "`{line}` {what}"),
+        }
+    }
+}
+
+/// A pipe drained on its own thread: the first `cap` bytes are kept.
+fn drain<R: std::io::Read + Send + 'static>(
+    mut pipe: R,
+    cap: usize,
+) -> std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        let mut chunk = [0u8; 8192];
+        let drained = loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) => break Ok(kept),
+                Ok(count) => {
+                    let room = cap.saturating_sub(kept.len());
+                    kept.extend_from_slice(&chunk[..count.min(room)]);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => break Err(e),
+            }
+        };
+        let _ = sender.send(drained); // the receiver is gone once the deadline passed
+    });
+    receiver
+}
+
+/// Runs `spec` until `deadline`; `limit` only words the timeout error.
+pub(crate) fn run_spec(
+    spec: &RunSpec<'_>,
+    deadline: std::time::Instant,
+    limit: std::time::Duration,
+) -> Result<GreentopoAnswer, RunError> {
+    use std::io::Write;
+    use std::sync::mpsc::RecvTimeoutError;
+    let line = format!("{} {}", spec.name, spec.args.join(" "));
+    let io = |what: String| RunError::Io {
+        line: line.clone(),
+        what,
+    };
+    let mut cmd = Command::new(spec.program);
+    cmd.args(spec.args)
+        .envs(spec.envs.iter().copied())
+        .current_dir(spec.dir)
+        .stdin(if spec.stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| GreentopoFailed::Failed(format!("`{line}` could not run: {e}")))?;
-    let mut pipe = child
-        .stdout
-        .take()
-        .ok_or_else(|| GreentopoFailed::Failed(format!("`{line}` has no stdout")))?;
-    let reader = std::thread::spawn(move || {
-        let mut printed = Vec::new();
-        pipe.read_to_end(&mut printed).map(|_| printed)
-    });
-    // stderr on its own thread too: a full pipe would otherwise stall greentopo.
-    let mut err_pipe = child
-        .stderr
-        .take()
-        .ok_or_else(|| GreentopoFailed::Failed(format!("`{line}` has no stderr")))?;
-    let err_reader = std::thread::spawn(move || {
-        let mut said = Vec::new();
-        err_pipe.read_to_end(&mut said).map(|_| said)
-    });
-    let deadline = std::time::Instant::now() + limit;
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    if spec.own_group {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd.spawn().map_err(|error| RunError::Spawn {
+        line: line.clone(),
+        error,
+    })?;
+    let kill = |child: &mut std::process::Child| {
+        if spec.own_group {
+            greenbelay_guard::git::kill_process_group(child.id());
+        }
+        child.kill().and_then(|()| child.wait())
+    };
+    let (Some(out_pipe), Some(err_pipe)) = (child.stdout.take(), child.stderr.take()) else {
+        let _ = kill(&mut child); // best effort: the run already failed
+        return Err(io("has no stdout or stderr".into()));
+    };
+    let out_rx = drain(out_pipe, spec.stdout_cap);
+    let err_rx = drain(err_pipe, spec.stderr_cap);
+    // stdin from its own thread, alongside the drains: a child that stops
+    // reading, or writes a lot before it reads, cannot stall this one.
+    let in_rx = match (spec.stdin, child.stdin.take()) {
+        (Some(bytes), Some(mut pipe)) => {
+            let bytes = bytes.to_vec();
+            let (sender, receiver) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let written = pipe.write_all(&bytes).and_then(|()| pipe.flush());
+                drop(pipe);
+                let _ = sender.send(written); // the receiver is gone once the deadline passed
+            });
+            Some(receiver)
+        }
+        _ => None,
+    };
+    let kill_on_timeout = |child: &mut std::process::Child| RunError::Timeout {
+        line: line.clone(),
+        secs: limit.as_secs(),
+        kill: format!("{:?}", kill(child)),
+    };
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if std::time::Instant::now() < deadline => {
                 std::thread::sleep(GREENTOPO_POLL);
             }
-            Ok(None) => {
-                let killed = child.kill().and_then(|()| child.wait());
-                return Err(GreentopoFailed::Failed(format!(
-                    "`{line}` timed out after {} s (kill: {killed:?})",
-                    limit.as_secs()
-                )));
-            }
+            Ok(None) => return Err(kill_on_timeout(&mut child)),
             Err(e) => {
-                return Err(GreentopoFailed::Failed(format!(
-                    "`{line}` could not be waited on: {e}"
-                )))
+                let _ = kill(&mut child); // best effort: the run already failed
+                return Err(io(format!("could not be waited on: {e}")));
             }
         }
     };
-    let stdout = reader
-        .join()
-        .map_err(|_| GreentopoFailed::Failed(format!("`{line}` output reader panicked")))?
-        .map_err(|e| GreentopoFailed::Failed(format!("`{line}` output could not be read: {e}")))?;
-    // What greentopo said goes into an error message only; an unreadable stderr says nothing.
-    let stderr = err_reader
-        .join()
-        .ok()
-        .and_then(Result::ok)
-        .map(|said| String::from_utf8_lossy(&said).trim().to_string())
-        .unwrap_or_default();
+    // The child is gone; a grandchild may still hold a pipe. Wait for the
+    // readers only until the deadline, then kill the group.
+    let wait = |rx: &std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>| match rx
+        .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+    {
+        Ok(done) => Ok(done),
+        Err(RecvTimeoutError::Timeout) => Err(()),
+        Err(RecvTimeoutError::Disconnected) => Ok(Err(std::io::Error::other("reader panicked"))),
+    };
+    let stdout = match wait(&out_rx) {
+        Ok(done) => done.map_err(|e| io(format!("output could not be read: {e}")))?,
+        Err(()) => return Err(kill_on_timeout(&mut child)),
+    };
+    let stderr = match wait(&err_rx) {
+        // What the child said goes into an error message only; an unreadable stderr says nothing.
+        Ok(done) => done
+            .map(|said| String::from_utf8_lossy(&said).trim().to_string())
+            .unwrap_or_default(),
+        Err(()) => return Err(kill_on_timeout(&mut child)),
+    };
+    if let Some(rx) = &in_rx {
+        match rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
+            // The child exited without reading all of it: its exit status is the answer.
+            Ok(Err(e)) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+                return Err(io(format!("stdin could not be written: {e}")));
+            }
+            Ok(_) | Err(RecvTimeoutError::Disconnected) => {}
+            Err(RecvTimeoutError::Timeout) => return Err(kill_on_timeout(&mut child)),
+        }
+    }
     Ok(GreentopoAnswer {
         status,
         stdout,
@@ -672,6 +806,11 @@ pub fn build(request: &BriefRequest) -> Result<Brief, BriefError> {
             "greenspotter's candidates are unavailable: {cause}"
         ));
     }
+    let changed = if code_rules.is_some() || crate::features_block::applies(&repo) {
+        changed_names(&repo, &range)?
+    } else {
+        Vec::new()
+    };
     match &code_rules {
         Some((_, rules_text)) => {
             let index = greentopo(&repo, &["rules", "--level", "constraint"])?;
@@ -697,7 +836,7 @@ pub fn build(request: &BriefRequest) -> Result<Brief, BriefError> {
             }
 
             brief.push_str("# Decisions that apply to the changed paths\n\n");
-            brief.push_str(&decisions(&repo, &range)?);
+            brief.push_str(&decisions(&repo, &changed)?);
         }
         None if greentopo_missing => {
             if let Some(profile) = &request.profile {
@@ -727,6 +866,17 @@ pub fn build(request: &BriefRequest) -> Result<Brief, BriefError> {
                 repo.display()
             ));
         }
+    }
+
+    // The feature map has its own arm: it needs greencrag, not greentopo, and
+    // a repository with no `features/` sees no change at all.
+    if crate::features_block::applies(&repo) {
+        let features = crate::features_block::features(&repo, &changed);
+        if !brief.ends_with("\n\n") {
+            brief.push('\n');
+        }
+        brief.push_str(&features.text);
+        notices.extend(features.notice);
     }
 
     // A profile reads a slice of the work: what the plan is for and how it
@@ -872,11 +1022,30 @@ fn plan_of(
     Ok((label, Some(text)))
 }
 
+/// The paths the branch changes, as git prints them (NUL-separated, so a
+/// quoted or odd name arrives intact), a rename as a deletion and an
+/// addition: both names reach each block. Computed once for the decisions
+/// and the features blocks.
+fn changed_names(repo: &Path, range: &str) -> Result<Vec<Vec<u8>>, BriefError> {
+    let out = run_git(
+        repo,
+        &["diff", "--no-renames", "--name-only", "-z", range],
+        &format!("`git diff --name-only {range}`"),
+    )?;
+    Ok(out
+        .split(|b| *b == 0)
+        .filter(|name| !name.is_empty())
+        .map(<[u8]>::to_vec)
+        .collect())
+}
+
 /// `greentopo relevant` for every changed file, each key resolved.
-fn decisions(repo: &Path, range: &str) -> Result<String, BriefError> {
-    let changed = git::stdout_in(repo, &["diff", "--name-only", range])
-        .ok_or_else(|| BriefError::Repository(format!("`git diff --name-only {range}` failed")))?;
-    let files: Vec<&str> = changed.lines().filter(|l| !l.is_empty()).collect();
+fn decisions(repo: &Path, changed: &[Vec<u8>]) -> Result<String, BriefError> {
+    let names: Vec<String> = changed
+        .iter()
+        .map(|name| String::from_utf8_lossy(name).into_owned())
+        .collect();
+    let files: Vec<&str> = names.iter().map(String::as_str).collect();
     let mut args: Vec<&str> = vec!["--json", "relevant", "--top", "20"];
     for file in &files {
         args.push("--path");

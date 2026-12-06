@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: feat/features-block-in-review-brief
 repos: [greenbelay]
 adrs: [ADR-0093]
@@ -65,8 +65,8 @@ The new block sits after the decisions block in `build`, reads greencrag only wh
 
 ## Phases
 
-- [ ] Phase 1 — `features_block.rs` (binary lookup, stdin `for`, `show`, render, degrade), the shared changed-paths helper and the wiring in `review_brief.rs`, the `names.rs` registration; unit tests in the module and end-to-end tests in `tests/review_brief.rs` with a fake `greencrag` script, as `BRIEF_GREENTOPO` fakes greentopo (`:40`, `:209`).
-- [ ] Phase 2 — a gate before the PR opens: the real binary on relais PR #717 (t18's example). Pass when `work-programme-tickets` shows its 5 matched paths, the unmapped count is the expected one after the exclusion (state it from the run), the block is within 2,000 tokens, and a `rework` verdict is seen to hold a push (read the push check). The measured size goes back to t07's figures, and re-tunes the size and deadline constants in `crates/greenbelay-process/src/features_block.rs` if the block is over the cap.
+- [x] Phase 1 — `features_block.rs` (binary lookup, stdin `for`, `show`, render, degrade), the shared changed-paths helper and the wiring in `review_brief.rs`, the `names.rs` registration; unit tests in the module and end-to-end tests in `tests/review_brief.rs` with a fake `greencrag` script, as `BRIEF_GREENTOPO` fakes greentopo (`:40`, `:209`).
+- [x] Phase 2 — a gate before the PR opens: the real binary on relais PR #717 (t18's example). Pass when `work-programme-tickets` shows its 5 matched paths, the unmapped count is the expected one after the exclusion (state it from the run), the block is within 2,000 tokens, and a `rework` verdict is seen to hold a push (read the push check). The measured size goes back to t07's figures, and re-tunes the size and deadline constants in `crates/greenbelay-process/src/features_block.rs` if the block is over the cap.
 
 ## Verification
 
@@ -81,3 +81,12 @@ The new block sits after the decisions block in `build`, reads greencrag only wh
 Your steps: decide the four items above; install greencrag (`brew install fredericrous/tap/greencrag`) before Phase 2.
 
 <!-- panel: repos=greenbelay adds=contract reviewers=architect,backend,lang:rust,po,tui,unix body-sha=06678f8ce319 -->
+
+## Phase 2 result (2026-12-06)
+
+Real greencrag 0.1.0 and the built greenbelay on relais PR #717 (merge `38537ef59`, base its first parent), `--stdin -z` confirmed:
+- 25 changed paths; 8 excluded (`.adr/`, `changes/`, `docs/`) as stated before the run (2 + 1 + 5); 17 left; 10 `unmapped:`, so 7 matched. `work-programme-tickets` owns 5 of them (`programme/claim.rs`, `claim/rules.rs`, `claim/store.rs`, `cli/programme.rs`, `hooks/programme.ts`); `run-a-task-verified` and `watch-a-run` one each. The block lists each feature's `matched_code` entries from greencrag, which gave 3 for it, so the five paths show as three `code:` entries.
+- Block: 5,731 bytes, about 1,433 tokens (bytes/4), under the 2,000 cap. Brief wall time 1.8 s with the block, 1.7 s with greencrag absent (degraded).
+- A `rework` holding a push: read at `implementation_review.rs` (`hold_side_reworks`) and seen in `cargo test --test implementation_review rework`, 7 passed (`a_session_rework_blocks_a_filed_pass`, `the_verdict_is_read_and_a_rework_is_not_a_pass_until_a_delta_says_so`, and the others).
+- No constant changed.
+- Repository with no `features/`: `review-brief` here prints no features block (a test compares a brief with and without greencrag). The decisions block's input now comes from `git diff --no-renames --name-only -z`, so a brief with a renamed or oddly named file differs from the old binary's by design; the test covers it.
