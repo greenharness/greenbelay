@@ -356,7 +356,7 @@ pub struct Row {
 
 /// The fixed fields of one `F ` record line, or `None` for any other line and
 /// for a torn write that lacks them. The session may be absent (a record
-/// cut after the outcome still counts); the excerpt is not parsed.
+/// cut after the outcome still counts); the excerpt is read only for its `check=` token.
 pub fn fixed_fields(line: &str) -> Option<Row> {
     // F ts rule stance outcome session repo mode [arm=..] excerpt
     let mut f = line.strip_prefix("F ")?.split_whitespace();

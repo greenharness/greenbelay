@@ -77,7 +77,7 @@ pub struct CheckKey {
     pub arm: Arm,
 }
 
-/// Whether a journal record is counted per `check=`.
+/// The `check=` a record is counted under, if any.
 fn check_of<'a>(stance: &str, outcome: &str, check: &'a Option<String>) -> Option<&'a str> {
     if stance == "advise" && outcome == "advised" {
         check.as_deref().filter(|c| !c.is_empty() && *c != "-")
@@ -1079,6 +1079,7 @@ mod tests {
                 (TUESDAY + 3, "advise", "advised", "tree=- check=unknown"),
                 (TUESDAY + 4, "deny", "denied", "tree=gh check=missing"),
                 (TUESDAY + 5, "advise", "advised", "no-check-here"),
+                (TUESDAY + 6, "advise", "advised", "tree=xy check="),
             ]),
         )
         .unwrap();
@@ -1099,7 +1100,7 @@ mod tests {
         assert_eq!(loaded.checks.len(), 3, "deny and check-less rows add none");
         assert_eq!(
             live_count(&loaded, "push-browser-check"),
-            6,
+            7,
             "R rows are unchanged"
         );
         let before = fs::read_to_string(&rollup).unwrap();
@@ -1120,9 +1121,16 @@ mod tests {
             ]),
             TUESDAY + 100,
         );
+        let unfolded = |arm: &str| {
+            journal::fixed_fields(&format!(
+                "F {} push-browser-check advise advised sess repo default {arm} tree=gh check=missing",
+                TUESDAY + 50
+            ))
+            .expect("a record")
+        };
         let counted = Counted {
             rollup,
-            journal: Vec::new(),
+            journal: vec![unfolded("arm=live"), unfolded("arm=shadow")],
             ..Default::default()
         };
         let known = [Known {
@@ -1138,9 +1146,12 @@ mod tests {
         );
         let checks = &report.weeks[0].rules[0].checks;
         assert_eq!(checks.len(), 1);
-        assert_eq!(checks["missing"], 1);
+        assert_eq!(
+            checks["missing"], 2,
+            "one folded, one unfolded; shadow dropped"
+        );
         let json: serde_json::Value = serde_json::from_str(&report.to_json()).unwrap();
-        assert_eq!(json["weeks"][0]["rules"][0]["checks"]["missing"], 1);
+        assert_eq!(json["weeks"][0]["rules"][0]["checks"]["missing"], 2);
     }
 
     #[test]
