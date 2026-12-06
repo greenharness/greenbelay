@@ -93,7 +93,10 @@ pub enum Degrade {
     /// The answer was not the JSON that was asked for.
     BadJson(String),
     /// The answer named a schema this reader does not know.
-    UnknownSchema(String),
+    UnknownSchema {
+        found: String,
+        expected: &'static str,
+    },
 }
 
 /// One line of at most `cap` bytes: control characters become spaces, runs of
@@ -137,14 +140,17 @@ impl Degrade {
             }
             Degrade::Timeout { secs } => format!("greencrag timed out after {secs} s"),
             Degrade::Deadline => "the deadline passed".to_string(),
-            Degrade::Io(why) => format!("greencrag's pipes failed: {}", one_line(why, 200)),
+            Degrade::Io(why) => format!(
+                "greencrag's pipes failed: {}",
+                one_line(why, NOTICE_CAUSE_BYTES)
+            ),
             Degrade::BadJson(why) => format!(
                 "greencrag printed output that is not the expected JSON: {}",
                 one_line(why, NOTICE_CAUSE_BYTES)
             ),
-            Degrade::UnknownSchema(schema) => format!(
-                "greencrag printed schema `{}`, not `{FOR_SCHEMA}`",
-                one_line(schema, 64)
+            Degrade::UnknownSchema { found, expected } => format!(
+                "greencrag printed schema `{}`, not `{expected}`",
+                one_line(found, 64)
             ),
         }
     }
@@ -248,11 +254,14 @@ struct Fetched {
 
 /// Parses a greencrag answer: the `{schema}` envelope first, then the typed
 /// document.
-fn parse<T: for<'de> Deserialize<'de>>(bytes: &[u8], schema: &str) -> Result<T, Degrade> {
+fn parse<T: for<'de> Deserialize<'de>>(bytes: &[u8], schema: &'static str) -> Result<T, Degrade> {
     let envelope: Envelope =
         serde_json::from_slice(bytes).map_err(|e| Degrade::BadJson(e.to_string()))?;
     if envelope.schema != schema {
-        return Err(Degrade::UnknownSchema(envelope.schema));
+        return Err(Degrade::UnknownSchema {
+            found: envelope.schema,
+            expected: schema,
+        });
     }
     serde_json::from_slice(bytes).map_err(|e| Degrade::BadJson(e.to_string()))
 }
@@ -749,7 +758,10 @@ mod tests {
         let bytes = br#"{"schema":"greencrag.for/2","features":[]}"#;
         assert_eq!(
             parse::<ForV1>(bytes, FOR_SCHEMA).err(),
-            Some(Degrade::UnknownSchema("greencrag.for/2".to_string()))
+            Some(Degrade::UnknownSchema {
+                found: "greencrag.for/2".to_string(),
+                expected: FOR_SCHEMA
+            })
         );
         assert!(matches!(
             parse::<ForV1>(b"not json", FOR_SCHEMA),

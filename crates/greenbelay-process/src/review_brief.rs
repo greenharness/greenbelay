@@ -358,7 +358,7 @@ pub(crate) fn run_spec(
         }
         _ => None,
     };
-    let timed_out = |child: &mut std::process::Child| RunError::Timeout {
+    let kill_on_timeout = |child: &mut std::process::Child| RunError::Timeout {
         line: line.clone(),
         secs: limit.as_secs(),
         kill: format!("{:?}", kill(child)),
@@ -369,7 +369,7 @@ pub(crate) fn run_spec(
             Ok(None) if std::time::Instant::now() < deadline => {
                 std::thread::sleep(GREENTOPO_POLL);
             }
-            Ok(None) => return Err(timed_out(&mut child)),
+            Ok(None) => return Err(kill_on_timeout(&mut child)),
             Err(e) => {
                 let _ = kill(&mut child); // best effort: the run already failed
                 return Err(io(format!("could not be waited on: {e}")));
@@ -387,14 +387,14 @@ pub(crate) fn run_spec(
     };
     let stdout = match wait(&out_rx) {
         Ok(done) => done.map_err(|e| io(format!("output could not be read: {e}")))?,
-        Err(()) => return Err(timed_out(&mut child)),
+        Err(()) => return Err(kill_on_timeout(&mut child)),
     };
     let stderr = match wait(&err_rx) {
         // What the child said goes into an error message only; an unreadable stderr says nothing.
         Ok(done) => done
             .map(|said| String::from_utf8_lossy(&said).trim().to_string())
             .unwrap_or_default(),
-        Err(()) => return Err(timed_out(&mut child)),
+        Err(()) => return Err(kill_on_timeout(&mut child)),
     };
     if let Some(rx) = &in_rx {
         match rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
@@ -403,7 +403,7 @@ pub(crate) fn run_spec(
                 return Err(io(format!("stdin could not be written: {e}")));
             }
             Ok(_) | Err(RecvTimeoutError::Disconnected) => {}
-            Err(RecvTimeoutError::Timeout) => return Err(timed_out(&mut child)),
+            Err(RecvTimeoutError::Timeout) => return Err(kill_on_timeout(&mut child)),
         }
     }
     Ok(GreentopoAnswer {
