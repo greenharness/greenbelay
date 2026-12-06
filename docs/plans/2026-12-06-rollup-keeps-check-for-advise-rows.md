@@ -61,4 +61,4 @@ Decision log: the body-sha moved after the panel only by ticking Phase 1 and rec
 
 Round 1: backend, lang:rust, tui, unix, each approve-with-changes (json shape, retention, verification inputs, mixed-binary lower bound, no backfill). Round 2 backend: all resolved; carried: an old-parser survival fixture (existing `unknown_line_kinds_survive_a_fold` covers the carry path) and explicit whitespace fixture cases.
 
-<!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=a980243516d9 -->
+<!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=d276d8b76ade -->
