@@ -4581,6 +4581,7 @@ mod rollup_tests {
             tool: rollup::Tool::Bash,
             calls: Some(12_345_678),
             replay: "exact".to_string(),
+            checks: Default::default(),
         };
         let report = rollup::Report {
             covered_since: Some(0),

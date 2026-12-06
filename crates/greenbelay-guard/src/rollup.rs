@@ -13,7 +13,12 @@
 //! W <ts>                                       watermark: newest record folded
 //! R <week> <rule> <stance> <outcome> <arm> <n> firings; week is the Monday
 //! C <week> <tool> <n>                          a closed week's calls, frozen
+//! K <week> <rule> <check> <arm> <n>            advised firings of a rule, by `check=`
 //! ```
+//!
+//! `K` rows count the `advised` firings of an `advise` stance that name a
+//! `check=` in their excerpt; they add to the `R` rows and replace none. An
+//! older binary carries them through a rewrite as unknown lines.
 //!
 //! Any other line kind (`L` rows of a later release) is
 //! carried through a rewrite unchanged, so an older binary never drops them.
@@ -63,6 +68,24 @@ pub struct Key {
     pub arm: Arm,
 }
 
+/// One `K` bucket: a week's advised firings of one rule that named one check.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CheckKey {
+    pub week: civil::Day,
+    pub rule: String,
+    pub check: String,
+    pub arm: Arm,
+}
+
+/// Whether a journal record is counted per `check=`.
+fn check_of<'a>(stance: &str, outcome: &str, check: &'a Option<String>) -> Option<&'a str> {
+    if stance == "advise" && outcome == "advised" {
+        check.as_deref().filter(|c| !c.is_empty() && *c != "-")
+    } else {
+        None
+    }
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Rollup {
     /// `S`: the oldest record the first fold saw.
@@ -73,6 +96,8 @@ pub struct Rollup {
     /// `C` rows: calls of one tool in a closed week, frozen the first time the
     /// week is computed and never rescanned.
     pub calls: BTreeMap<(civil::Day, String), u64>,
+    /// `K` rows: advised firings by `check=`, per week, rule and arm.
+    pub checks: BTreeMap<CheckKey, u64>,
     /// Lines of a kind this version does not know, kept in order.
     pub carried: Vec<String>,
     /// Records the last [`Rollup::fold_text`] left out for a timestamp past its
@@ -191,6 +216,23 @@ impl Rollup {
                 *self.rows.entry(key).or_default() += count;
                 true
             }
+            ["K", week, rule, check, arm, count] => {
+                let (Some(week), Ok(count), Some(arm)) = (
+                    civil::day_of(week),
+                    count.parse::<u64>(),
+                    Arm::from_name(arm),
+                ) else {
+                    return false;
+                };
+                let key = CheckKey {
+                    week,
+                    rule: (*rule).to_string(),
+                    check: (*check).to_string(),
+                    arm,
+                };
+                *self.checks.entry(key).or_default() += count;
+                true
+            }
             ["C", week, tool, count] => {
                 let (Some(week), Ok(count)) = (civil::day_of(week), count.parse::<u64>()) else {
                     return false;
@@ -215,6 +257,15 @@ impl Rollup {
                 key.rule,
                 key.stance,
                 key.outcome,
+                key.arm.name()
+            ));
+        }
+        for (key, count) in &self.checks {
+            out.push_str(&format!(
+                "K {} {} {} {} {count}\n",
+                civil::iso(key.week),
+                key.rule,
+                key.check,
                 key.arm.name()
             ));
         }
@@ -251,6 +302,7 @@ impl Rollup {
             if Bucket::of(&row.stance, &row.outcome).is_none() {
                 continue;
             }
+            let check = check_of(&row.stance, &row.outcome, &row.check).map(str::to_string);
             let key = Key {
                 week: civil::week_start(i64::try_from(row.ts / SECONDS_PER_DAY).unwrap_or(0)),
                 rule: row.rule,
@@ -258,6 +310,15 @@ impl Rollup {
                 outcome: row.outcome,
                 arm: row.arm,
             };
+            if let Some(check) = check {
+                let key = CheckKey {
+                    week: key.week,
+                    rule: key.rule.clone(),
+                    check,
+                    arm: key.arm,
+                };
+                *self.checks.entry(key).or_default() += 1;
+            }
             *self.rows.entry(key).or_default() += 1;
         }
         let (Some(newest), Some(oldest)) = (newest, oldest) else {
@@ -275,6 +336,7 @@ impl Rollup {
             .rows
             .keys()
             .map(|k| k.week)
+            .chain(self.checks.keys().map(|k| k.week))
             .chain(self.calls.keys().map(|(week, _)| *week))
             .max();
         let Some(newest) = newest else {
@@ -282,6 +344,7 @@ impl Rollup {
         };
         let cutoff = newest - DAYS_PER_WEEK * (WEEKS_KEPT - 1);
         self.rows.retain(|key, _| key.week >= cutoff);
+        self.checks.retain(|key, _| key.week >= cutoff);
         self.calls.retain(|(week, _), _| *week >= cutoff);
     }
 }
@@ -671,6 +734,8 @@ pub struct RuleReport {
     pub tool: Tool,
     pub calls: Option<u64>,
     pub replay: String,
+    /// Advised firings by `check=`, for the `advise` stance; empty otherwise.
+    pub checks: BTreeMap<String, u64>,
 }
 
 impl RuleReport {
@@ -778,6 +843,27 @@ pub fn build(
                 .add(&row.stance, &row.outcome, 1);
         }
     }
+    let mut checks: BTreeMap<(civil::Day, &str), BTreeMap<String, u64>> = BTreeMap::new();
+    for (key, count) in &counted.rollup.checks {
+        if key.arm == Arm::Live {
+            *checks
+                .entry((key.week, key.rule.as_str()))
+                .or_default()
+                .entry(key.check.clone())
+                .or_default() += count;
+        }
+    }
+    for row in &counted.journal {
+        if row.arm == Arm::Live {
+            if let Some(check) = check_of(&row.stance, &row.outcome, &row.check) {
+                *checks
+                    .entry((week_of(row.ts), row.rule.as_str()))
+                    .or_default()
+                    .entry(check.to_string())
+                    .or_default() += 1;
+            }
+        }
+    }
     let since = covered_since(counted);
     let first_week = since.map(week_of);
     let current = civil::week_start(today);
@@ -807,6 +893,7 @@ pub fn build(
                             calls.get(&week).and_then(|tools| tool.calls_in(tools))
                         },
                         replay: rule.replay.to_string(),
+                        checks: checks.get(&(week, rule.id)).cloned().unwrap_or_default(),
                     }
                 })
                 .collect();
@@ -846,6 +933,7 @@ impl Report {
                             "calls": rule.calls,
                             "rate": rule.rate().map(|rate| (rate * 10.0).round() / 10.0),
                             "replay": rule.replay,
+                            "checks": rule.checks,
                         })
                     })
                     .collect();
@@ -965,6 +1053,110 @@ mod tests {
         assert!(after.rows.keys().all(|k| k.week == MONDAY_DAY));
         assert!(!lock_path(&rollup).exists(), "the lock is released");
         let _ = fs::remove_dir_all(&dir); // scratch cleanup
+    }
+
+    fn check_text(rows: &[(u64, &str, &str, &str)]) -> String {
+        let mut text = format!("{}\n", journal::FORMAT);
+        for (ts, stance, outcome, excerpt) in rows {
+            text.push_str(&format!(
+                "F {ts} push-browser-check {stance} {outcome} sess repo default arm=live {excerpt}\n"
+            ));
+        }
+        text
+    }
+
+    #[test]
+    fn advised_rows_of_the_advise_stance_keep_their_check() {
+        let dir = scratch("checks");
+        let rollup = dir.join("rollup.log");
+        let generation = dir.join("gen");
+        fs::write(
+            &generation,
+            check_text(&[
+                (TUESDAY, "advise", "advised", "tree=ab check=missing"),
+                (TUESDAY + 1, "advise", "advised", "tree=cd check=missing"),
+                (TUESDAY + 2, "advise", "advised", "tree=ef check=stale"),
+                (TUESDAY + 3, "advise", "advised", "tree=- check=unknown"),
+                (TUESDAY + 4, "deny", "denied", "tree=gh check=missing"),
+                (TUESDAY + 5, "advise", "advised", "no-check-here"),
+            ]),
+        )
+        .unwrap();
+        fold_generation(&generation, &rollup).expect("fold");
+        let loaded = load(&rollup);
+        let count = |check: &str| {
+            loaded
+                .checks
+                .iter()
+                .filter(|(k, _)| k.check == check && k.week == MONDAY_DAY)
+                .map(|(_, n)| n)
+                .sum::<u64>()
+        };
+        assert_eq!(
+            (count("missing"), count("stale"), count("unknown")),
+            (2, 1, 1)
+        );
+        assert_eq!(loaded.checks.len(), 3, "deny and check-less rows add none");
+        assert_eq!(
+            live_count(&loaded, "push-browser-check"),
+            6,
+            "R rows are unchanged"
+        );
+        let before = fs::read_to_string(&rollup).unwrap();
+        fold_generation(&generation, &rollup).expect("refold");
+        assert_eq!(fs::read_to_string(&rollup).unwrap(), before);
+        assert!(before.contains("K 2023-11-13 push-browser-check missing live 2\n"));
+        let _ = fs::remove_dir_all(&dir); // scratch cleanup
+    }
+
+    #[test]
+    fn the_report_and_json_carry_checks_for_live_advise_rows() {
+        let mut rollup = Rollup::default();
+        rollup.fold_text(
+            &check_text(&[
+                (TUESDAY, "advise", "advised", "tree=ab check=missing"),
+                (TUESDAY + 1, "advise", "advised", "tree=cd check=-"),
+                (TUESDAY + 2, "advise", "advised", "tree=ef"),
+            ]),
+            TUESDAY + 100,
+        );
+        let counted = Counted {
+            rollup,
+            journal: Vec::new(),
+            ..Default::default()
+        };
+        let known = [Known {
+            id: "push-browser-check",
+            replay: "none",
+        }];
+        let report = build(
+            &counted,
+            &Calls::new(),
+            &known,
+            MONDAY_DAY + 1,
+            &[MONDAY_DAY],
+        );
+        let checks = &report.weeks[0].rules[0].checks;
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks["missing"], 1);
+        let json: serde_json::Value = serde_json::from_str(&report.to_json()).unwrap();
+        assert_eq!(json["weeks"][0]["rules"][0]["checks"]["missing"], 1);
+    }
+
+    #[test]
+    fn a_rollup_without_k_rows_still_reads_and_k_rows_survive_a_rewrite() {
+        let old = format!("{FORMAT}\nW 5\nR 2023-11-13 r advise advised live 3\n");
+        let Loaded::Rollup(parsed) = parse(&old) else {
+            panic!("old rollup must parse");
+        };
+        assert!(parsed.checks.is_empty());
+        assert_eq!(parsed.rows.len(), 1);
+        assert_eq!(parsed.render(), old);
+        let new = format!("{old}K 2023-11-13 r missing live 3\n");
+        let Loaded::Rollup(parsed) = parse(&new) else {
+            panic!("new rollup must parse");
+        };
+        assert_eq!(parsed.render(), new);
     }
 
     #[test]

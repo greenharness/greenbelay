@@ -4,6 +4,7 @@
 
 - **The beacon spool is a ring of four rotated generations that greenbelay prunes itself** (blue-factory t42, t43).
   Past 1 MiB `beacons.jsonl` becomes `.1`, `.1` becomes `.2`, and the generation past `.4` is deleted. The 2 MiB drop rule and the "sender removes `.1`" contract are gone, so a collector's filelog receiver can ship the spool and delete nothing. `greenbelay doctor` no longer says `spool full`; it says how many generations exist and how old the oldest is.
+- **The rollup keeps `check=` for `advise advised` rows** (follow-ups t19): `rollup.log` gains `K <week> <rule> <check> <arm> <n>` rows and `rollup --json` a per-rule `checks` object, so a recount of a rule at advise needs no journal extract. Counts start at the first fold after the upgrade; older rollups read as before.
 - **Emitted beacons are validated against the pinned schema in CI** (ADR-0090, blue-factory t41).
   `tools/beacon-schema`, its own cargo workspace, runs the conformance battery
   and the real `harness.load` and `harness.fire` lines through a Draft 2020-12
