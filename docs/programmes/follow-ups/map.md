@@ -34,9 +34,14 @@ Reached when no ticket here is open.
 
 ## Handoff
 
-2026-12-01: filed t17 (the hook stub test flakes on ETXTBSY) and t18 (raise
-the relais wall budget to 4800 s, the person's choice) from the inbox of the
-blue-factory t40 session. Both are open and ready.
+2026-12-06: a drive closed t03, t04, t06, t09, t11 to t19 (#383 to #397);
+t19 was filed by a ticket session during the drive. One ticket stays open:
+t10 (name the known writers in home-fingerprint-drift) is held, not ready,
+because its filing branch `prog/follow-ups/t10-drift-known-writers` (PR
+#348, merged) still exists on origin and reads as in flight. Delete that
+branch and t10 becomes ready for the next drive. t13 is checked by
+cross-compiling only (`cargo check --target x86_64-pc-windows-gnu`), never
+on a real Windows host.
 
 ## Not yet specified
 
