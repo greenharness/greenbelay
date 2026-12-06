@@ -20,3 +20,16 @@ Carried into implementation (medium or low after round 2, no edit):
 - Read degraded share and tokens from the closing line's `feature map:` field (backend).
 - Join threads only after the kill, and close stdin on the early-exit path (backend).
 - codex: skipped. It would send the plan and its repository paths to an outside vendor; say so to run it.
+
+## Implementation review of the landed plan (tree 51b4dce9ada4, docs and a vendored pack only)
+
+implementation-review: **approve**. Carried into Phase 1, `deliberate: no code in this tree`:
+- Pass the deadline into the runner so timeout tests do not wait 10 s; keep one real-kill test.
+- Put a `holds-until:` comment on the bytes/4 estimate and the excluded-prefix const.
+- Align the Picture's `git diff` line with `--no-renames`.
+
+Code-review profiles, all approve-with-changes, none with code to review; each point is a Phase 1 build note:
+- backend: bound the `for` retry inside the one deadline; kill and drop stdin before the join, with a grandchild-holds-the-pipe test; one absolute deadline `Instant` shared by every call, a late `show` skipped with cause "deadline"; byte-identical covers the features block only (the decisions block changes for renames); an `#[ignore]`d test on the real binary; cut notices at a UTF-8 boundary.
+- lang:rust: an `enum Degrade` with a typed cause (`Exit(Option<i32>)`, not a string) and an `Ok | Unverifiable(Degrade)` map state; parse a `{schema}` envelope first, then typed `ForV1`/`ShowV1`; carry changed paths as bytes (`OsString`), with a non-UTF-8 test; cut at a char boundary and cap the bytes read; kill the process group, not only the child; split `fetch` (I/O) from a pure `render`; `Option<Degrade>` for the notice.
+- unix: process group and a bounded join, with a fake that forks a sleeper; a signal-killed child has its own cause, and SIGINT/SIGTERM kills the child and exits 130 without degrading; give `show` `Stdio::null()`, `NO_COLOR=1` and a capped capture; pass an absolute `-C` path; document `GREENBELAY_GREENCRAG` and its precedence in `review-brief --help`.
+- architect: name the rollback (delete the one call in `build`, or an off switch); the lead is a versioned copy of greencrag's class table, tied to the `schema` string with a test (or read from `show`); parse greencrag JSON into greenbelay-owned types and ignore unknown fields; resolve the program path once in `build` and pass it in.
