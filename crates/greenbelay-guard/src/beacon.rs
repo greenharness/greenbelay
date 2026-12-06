@@ -56,7 +56,7 @@ pub const KEY_OFF: &str = crate::config_key!("beacons");
 
 /// The active spool, beside `journal.log`.
 pub const SPOOL_FILE: &str = "beacons.jsonl";
-/// The lock every writer and the sender's drain take.
+/// The lock every writer takes, around rotation and append.
 pub const LOCK_FILE: &str = "beacons.lock";
 /// The newest rotated generation; older ones are `.2`, `.3`, ...
 pub const ROTATED_FILE: &str = "beacons.jsonl.1";

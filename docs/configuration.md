@@ -125,7 +125,7 @@ differ from the hook's.
 The spool is `~/.claude/greenbelay/beacons.jsonl`, one JSON object per line,
 written whole under a lock. It is a ring that greenbelay alone prunes. Past
 1 MiB the live file is renamed to `beacons.jsonl.1`, the older `.1` to `.2`, and
-so on up to `.4`; the generation past `.4` is deleted by the next rotation. The
+so on up to `.4`; `.4` is deleted when the next rotation would push it past the ring. The
 bound is by size (1 MiB a file, at most 5 MiB on disk), not by age. A beacon is
 never dropped for want of room, so a sender that is offline for longer than the
 ring holds loses the oldest beacons. A sender only reads: point a collector's

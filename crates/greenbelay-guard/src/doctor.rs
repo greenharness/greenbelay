@@ -168,7 +168,9 @@ fn beacon_findings(
                             if n == 1 { "" } else { "s" },
                             age_text(age)
                         ),
-                        (n, None) => format!("{n} rotated generations"),
+                        (n, None) => {
+                            format!("{n} rotated generation{}", if n == 1 { "" } else { "s" })
+                        }
                     };
                     out.push(Finding::good(format!(
                         "beacons: on (spool {}, {lines} lines, last write {last}; {ring})",

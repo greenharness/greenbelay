@@ -26,6 +26,21 @@ greenbelay owns the life of its spool (blue-factory t42).
   file was last written, which is its rotation), never `spool full`.
 - No verdict changes: the write stays after the verdict, errors stay silent.
 
+## Verification
+
+- Phase 1: unit tests in `beacon.rs` and `tests/beacons.rs` check rotated
+  contents by generation, deletion of `.5`, a write that succeeds under a full
+  ring, and a hook verdict identical to a run with beacons off.
+- Phase 2 (scenario F, 2026-12-06, otelcol-contrib v0.165.0, configs as t10:
+  `file_storage`, include `beacons.jsonl*`): the real `append_line` wrote 400
+  lines in four batches, rotating every 20 kB with 4 generations, so `.1`→`.2`
+  →`.3` renames ran while the collector ran, after `kill -9` (3 runs) or SIGTERM
+  (1 run), and while it was down. Expected: each line arrives at least once, a
+  renamed file is not re-read. Seen: 400 of 400 distinct, 0 missing; the only
+  duplicates were 4 to 14 lines of the batch in flight at the stop, the same
+  count as with rotation off. No counter naming needed. Details in the
+  blue-factory t43 Resolution.
+
 ## Phases
 
 - [x] Phase 1 — ring in `beacon.rs`, `doctor` line, tests, `docs/configuration.md`, CHANGELOG
