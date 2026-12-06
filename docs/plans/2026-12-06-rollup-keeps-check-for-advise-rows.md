@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t19-rollup-keeps-check-for-advise-rows
 repos: [greenbelay]
 adrs: []
@@ -35,7 +35,7 @@ plan-id: p-01M94E42HPPJ59HMFJE0TKJYEP
 
 ## Phases
 
-- [ ] Phase 1 — `crates/greenbelay-guard/src/journal.rs` (Row.check), `crates/greenbelay-guard/src/rollup.rs` (K rows, report, JSON, tests), `src/main.rs` (test literal)
+- [x] Phase 1 — `crates/greenbelay-guard/src/journal.rs` (Row.check), `crates/greenbelay-guard/src/rollup.rs` (K rows, report, JSON, tests), `src/main.rs` (test literal)
 
 ## Verification
 
@@ -47,9 +47,18 @@ plan-id: p-01M94E42HPPJ59HMFJE0TKJYEP
 - greenbelay: backend, lang:rust (unix, tui, architect left out: an additive `--json` key and a `K` line only this crate reads, no new flag, no new module)
 
 Your steps: none.
+Observed: `cargo test -p greenbelay-guard rollup` → ok (26 tests in the module's run, including `advised_rows_of_the_advise_stance_keep_their_check`, `the_report_and_json_carry_checks_for_live_advise_rows`, `a_rollup_without_k_rows_still_reads_and_k_rows_survive_a_rewrite`). `greenbelay rollup --json` on the real journal, newest week, push-browser-check → `checks` = `{"missing": 13, "stale": 8}`; output parsed as JSON.
+
+## Implementation review
+
+- implementation-review round 1: approve-with-changes; fixed the stale doc comment, added the unfolded-journal and empty-`check=` tests, reworded `check_of`'s comment; candidates both fine.
+- Delta: all resolved except results recording, done in this commit.
+
+
+Decision log: the body-sha moved after the panel only by ticking Phase 1 and recording observed results.
 
 ## Full reviews (reference)
 
 Round 1: backend, lang:rust, tui, unix, each approve-with-changes (json shape, retention, verification inputs, mixed-binary lower bound, no backfill). Round 2 backend: all resolved; carried: an old-parser survival fixture (existing `unknown_line_kinds_survive_a_fold` covers the carry path) and explicit whitespace fixture cases.
 
-<!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=a6de751739ef -->
+<!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=a980243516d9 -->
