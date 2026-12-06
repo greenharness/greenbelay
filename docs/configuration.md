@@ -119,16 +119,19 @@ written as `null`, with no message, so a `null` on a tool-call beacon means the
 id was absent or not usable. A beacon never holds a command, a path, an excerpt or the
 endpoint. `greenbelay doctor` says which of off (no endpoint, not opted in, an
 off switch) or on the current environment gives, and whether the spool is
-unwritable or full. It reads the environment of the shell it runs in, which can
+unwritable. It reads the environment of the shell it runs in, which can
 differ from the hook's.
 
 The spool is `~/.claude/greenbelay/beacons.jsonl`, one JSON object per line,
-written whole under a lock. Past 1 MiB it is renamed to `beacons.jsonl.1` (only
-when no `.1` exists); with `.1` present, beacons are dropped once the two files
-reach 2 MiB, until a sender drains `.1`: until a sender exists, beacons stop at the cap and `greenbelay doctor` says `spool full`. A sender reads `.1` first, then the
-live file, skips a malformed or unterminated line, and removes `.1` only while
-holding `beacons.lock` in the same directory, after the collector's
-acknowledgement. Greenbelay never deletes `.1`.
+written whole under a lock. It is a ring that greenbelay alone prunes. Past
+1 MiB the live file is renamed to `beacons.jsonl.1`, the older `.1` to `.2`, and
+so on up to `.4`; the generation past `.4` is deleted by the next rotation. The
+bound is by size (1 MiB a file, at most 5 MiB on disk), not by age. A beacon is
+never dropped for want of room, so a sender that is offline for longer than the
+ring holds loses the oldest beacons. A sender only reads: point a collector's
+filelog receiver at `beacons.jsonl*`, skip a malformed or unterminated line, and
+delete nothing. `greenbelay doctor` says how many rotated generations exist and
+how long ago the oldest was last written.
 
 ## What is deliberately not configurable
 

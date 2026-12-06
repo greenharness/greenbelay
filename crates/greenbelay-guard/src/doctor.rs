@@ -156,21 +156,28 @@ fn beacon_findings(
                     path,
                     lines,
                     last_write,
+                    generations,
+                    oldest_age,
                 }) => {
                     let last =
                         last_write.map_or_else(|| "never".to_string(), crate::beacon::rfc3339);
+                    let ring = match (generations, oldest_age) {
+                        (0, _) => "no rotated generations".to_string(),
+                        (n, Some(age)) => format!(
+                            "{n} rotated generation{}, oldest {}",
+                            if n == 1 { "" } else { "s" },
+                            age_text(age)
+                        ),
+                        (n, None) => format!("{n} rotated generations"),
+                    };
                     out.push(Finding::good(format!(
-                        "beacons: on (spool {}, {lines} lines, last write {last})",
+                        "beacons: on (spool {}, {lines} lines, last write {last}; {ring})",
                         tilde(&path)
                     )));
                 }
                 Some(SpoolState::Unwritable { path, reason }) => out.push(Finding::warn(
                     format!("beacons: spool unwritable: {}: {reason}", tilde(&path)),
                     "beacons are dropped; the guard is unaffected",
-                )),
-                Some(SpoolState::Full) => out.push(Finding::warn(
-                    "beacons: spool full: beacons dropped",
-                    "beacons.jsonl.1 is present and both files are at 2 MiB",
                 )),
                 None => out.push(Finding::warn(
                     "beacons: spool unwritable: no data directory",
@@ -1040,6 +1047,16 @@ pub fn report(findings: &[Finding]) -> bool {
         }
     }
     healthy
+}
+
+/// A span of seconds as the largest whole unit.
+fn age_text(secs: u64) -> String {
+    match secs {
+        0..=59 => format!("{secs} s old"),
+        60..=3599 => format!("{} min old", secs / 60),
+        3600..=86399 => format!("{} h old", secs / 3600),
+        _ => format!("{} d old", secs / 86400),
+    }
 }
 
 #[cfg(test)]
