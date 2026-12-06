@@ -1836,8 +1836,6 @@ fn a_brief_for_an_origin_that_holds_a_branch_still_needs_a_base() {
     );
 }
 
-// ---------------------------------------------------------------- features
-
 /// `run`, with the machine's own greencrag out of reach: the PATH leaves out
 /// every directory that holds one, and `crag` (when given) is the override.
 #[cfg(unix)]

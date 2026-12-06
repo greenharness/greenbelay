@@ -282,7 +282,7 @@ fn drain<R: std::io::Read + Send + 'static>(
     std::thread::spawn(move || {
         let mut kept = Vec::new();
         let mut chunk = [0u8; 8192];
-        let result = loop {
+        let drained = loop {
             match pipe.read(&mut chunk) {
                 Ok(0) => break Ok(kept),
                 Ok(count) => {
@@ -293,7 +293,7 @@ fn drain<R: std::io::Read + Send + 'static>(
                 Err(e) => break Err(e),
             }
         };
-        let _ = sender.send(result); // the receiver is gone once the deadline passed
+        let _ = sender.send(drained); // the receiver is gone once the deadline passed
     });
     receiver
 }
@@ -338,7 +338,7 @@ pub(crate) fn run_spec(
         child.kill().and_then(|()| child.wait())
     };
     let (Some(out_pipe), Some(err_pipe)) = (child.stdout.take(), child.stderr.take()) else {
-        let _ = kill(&mut child);
+        let _ = kill(&mut child); // best effort: the run already failed
         return Err(io("has no stdout or stderr".into()));
     };
     let out_rx = drain(out_pipe, spec.stdout_cap);
@@ -352,7 +352,7 @@ pub(crate) fn run_spec(
             std::thread::spawn(move || {
                 let written = pipe.write_all(&bytes).and_then(|()| pipe.flush());
                 drop(pipe);
-                let _ = sender.send(written);
+                let _ = sender.send(written); // the receiver is gone once the deadline passed
             });
             Some(receiver)
         }
@@ -371,7 +371,7 @@ pub(crate) fn run_spec(
             }
             Ok(None) => return Err(timed_out(&mut child)),
             Err(e) => {
-                let _ = kill(&mut child);
+                let _ = kill(&mut child); // best effort: the run already failed
                 return Err(io(format!("could not be waited on: {e}")));
             }
         }

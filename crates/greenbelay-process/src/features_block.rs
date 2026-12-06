@@ -634,9 +634,9 @@ mod tests {
 
     #[test]
     fn past_the_token_cap_the_rest_are_ids_only() {
-        let mut data = fetched(3, Vec::new());
-        data.features[0].1.as_mut().unwrap().rules[0].text = "word ".repeat(100);
-        data.features[0]
+        let mut fetched_doc = fetched(3, Vec::new());
+        fetched_doc.features[0].1.as_mut().unwrap().rules[0].text = "word ".repeat(100);
+        fetched_doc.features[0]
             .1
             .as_mut()
             .unwrap()
@@ -645,7 +645,7 @@ mod tests {
                 n,
                 text: "x ".repeat(190),
             }));
-        let text = render(&data);
+        let text = render(&fetched_doc);
         assert!(tokens(&text) < MAX_TOKENS + 200, "{}", tokens(&text));
         assert!(text.contains("Ids only"), "{text}");
         assert!(text.contains("- f00 \u{2014} Title of f00\n"), "{text}");
@@ -668,9 +668,9 @@ mod tests {
 
     #[test]
     fn a_failed_show_is_an_id_and_a_gap_line() {
-        let mut data = fetched(2, Vec::new());
-        data.features[1].1 = Err(Degrade::Timeout { secs: 10 });
-        let text = render(&data);
+        let mut fetched_doc = fetched(2, Vec::new());
+        fetched_doc.features[1].1 = Err(Degrade::Timeout { secs: 10 });
+        let text = render(&fetched_doc);
         assert!(text.contains("## f00"), "{text}");
         assert!(!text.contains("## f01"), "{text}");
         assert!(text.contains("- f01 \u{2014} Title of f01\n"), "{text}");
@@ -680,9 +680,10 @@ mod tests {
 
     #[test]
     fn skipped_files_follow_the_paths() {
-        let mut data = fetched(0, Vec::new());
-        data.skipped = vec!["features/x.md: no front matter".to_string()];
-        assert!(render(&data).contains("skipped feature files: features/x.md: no front matter\n"));
+        let mut fetched_doc = fetched(0, Vec::new());
+        fetched_doc.skipped = vec!["features/x.md: no front matter".to_string()];
+        assert!(render(&fetched_doc)
+            .contains("skipped feature files: features/x.md: no front matter\n"));
     }
 
     #[test]
@@ -879,7 +880,7 @@ mod tests {
     fn a_grandchild_that_holds_the_pipe_open_is_killed_with_its_group() {
         let marker =
             std::env::temp_dir().join(format!("greenbelay-grandchild-{}", std::process::id()));
-        let _ = std::fs::remove_file(&marker);
+        let _ = std::fs::remove_file(&marker); // the marker may not exist yet
         let fake = script(
             "grandchild",
             &format!(

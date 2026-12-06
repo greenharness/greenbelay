@@ -89,3 +89,4 @@ Real greencrag 0.1.0 and the built greenbelay on relais PR #717 (merge `38537ef5
 - Block: 5,731 bytes, about 1,433 tokens (bytes/4), under the 2,000 cap. Brief wall time 1.8 s with the block, 1.7 s with greencrag absent (degraded).
 - A `rework` holding a push: read at `implementation_review.rs` (`hold_side_reworks`) and seen in `cargo test --test implementation_review rework`, 7 passed (`a_session_rework_blocks_a_filed_pass`, `the_verdict_is_read_and_a_rework_is_not_a_pass_until_a_delta_says_so`, and the others).
 - No constant changed.
+- Repository with no `features/`: `review-brief` here prints no features block (a test compares a brief with and without greencrag). The decisions block's input now comes from `git diff --no-renames --name-only -z`, so a brief with a renamed or oddly named file differs from the old binary's by design; the test covers it.
