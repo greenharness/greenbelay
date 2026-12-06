@@ -6,6 +6,8 @@
 //! the guard is simply gone. So these tests assert on the exact bytes, not on
 //! "something sensible happened".
 
+mod common;
+
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -177,19 +179,15 @@ fn stdout_is_empty_when_nothing_fires() {
 /// A stub `amont` that answers `--version` with `version`, in its own dir.
 #[cfg(unix)]
 fn amont_stub(version: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let bin = home().join("amont-version-stub");
     std::fs::create_dir_all(&bin).unwrap();
     // Both gate names: the hook asks `greengate` when one is on PATH, and
     // this machine's own would otherwise answer instead of the stub.
     for name in ["amont", "greengate"] {
         let stub = bin.join(name);
-        std::fs::write(&stub, format!("#!/bin/sh\necho '{name} {version}'\n")).unwrap();
-        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-        // macOS can hold the first exec of a fresh script past the probe's
-        // deadline; run it once so the hook's call is not the first.
-        let primed = Command::new(&stub).output().expect("the stub runs");
-        assert!(primed.status.success());
+        // `write_fake` primes the stub and retries ETXTBSY, which a sibling
+        // test's fork causes while it holds the write handle open.
+        common::write_fake(&stub, &format!("#!/bin/sh\necho '{name} {version}'\n"));
     }
     bin
 }
