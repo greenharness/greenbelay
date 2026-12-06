@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`review-brief` carries a `# Features for the changed paths` block** (feature-map t21, ADR-0093), built from greencrag 0.1.0's `for --json` and `show --json` when the repository has a `features/` directory: matched features with their rules and scenario names, `unmapped:` product paths, and a lead that tells implementation-review how to class drift. A repository with no `features/` sees no change. A greencrag that is absent, fails or times out (10 s) degrades the block to one `unverifiable` line and a stderr notice; the brief still builds. `GREENBELAY_GREENCRAG` names the program. Changed paths are now read with `git diff --no-renames --name-only -z` for both blocks.
+
 ## v6.24.0
 
 greenbelay 6.24.0: a release ships `beacon-expectations.toml` beside its manifest (blue-factory t50), and the beacon spool is a ring of generations.

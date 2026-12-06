@@ -1835,3 +1835,381 @@ fn a_brief_for_an_origin_that_holds_a_branch_still_needs_a_base() {
         "{out:?}"
     );
 }
+
+// ---------------------------------------------------------------- features
+
+/// `run`, with the machine's own greencrag out of reach: the PATH leaves out
+/// every directory that holds one, and `crag` (when given) is the override.
+#[cfg(unix)]
+fn run_crag(args: &[&str], bin: &std::path::Path, crag: Option<&std::path::Path>) -> Output {
+    let mut cmd = greenbelay_command();
+    cmd.args(args);
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs = vec![bin.to_path_buf()];
+    dirs.extend(std::env::split_paths(&inherited).filter(|dir| !dir.join("greencrag").exists()));
+    cmd.env("PATH", std::env::join_paths(dirs).unwrap());
+    cmd.env("GREENBELAY_GREENSPOTTER", bin.join("greenspotter"));
+    match crag {
+        Some(path) => cmd.env("GREENBELAY_GREENCRAG", path),
+        None => cmd.env_remove("GREENBELAY_GREENCRAG"),
+    };
+    cmd.output().expect("greenbelay runs")
+}
+
+/// A fake `greencrag`: records `for`'s stdin and every argument line in `bin`,
+/// answers `for` with `for.json` and `show <id>` with `show.json` (`@ID@` is
+/// the id), each exiting `exit`.
+#[cfg(unix)]
+fn fake_greencrag(bin: &std::path::Path, for_json: &str, exit: i32) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(bin.join("for.json"), for_json).unwrap();
+    std::fs::write(
+        bin.join("show.json"),
+        r#"{"schema":"greencrag.show/1","id":"@ID@","title":"T","file":"features/@ID@.md","code":[],"governed_by":["names.reveal-intent"],"depends_on":[],"scenarios":[{"id":"@ID@/s","name":"cli:thing","trigger":"t","outcome":"o","after":[]}],"rules":[{"id":"@ID@/rule-1","n":1,"text":"A rule of @ID@."}],"notes":"","skipped":[],"future":1}"#,
+    )
+    .unwrap();
+    let path = bin.join("greencrag");
+    std::fs::write(
+        &path,
+        format!(
+            "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$*\" >> \"$d/args\"\ncase \"$1\" in\n  for) cat > \"$d/stdin\"; cat \"$d/for.json\" ;;\n  show) for a; do id=$a; done; sed \"s/@ID@/$id/g\" \"$d/show.json\" ;;\nesac\nexit {exit}\n"
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+#[cfg(unix)]
+fn for_json(ids: &[String], unmatched: &[String]) -> String {
+    let features: Vec<String> = ids
+        .iter()
+        .map(|id| {
+            format!(r#"{{"id":"{id}","title":"Title {id}","file":"features/{id}.md","matched_code":["src/lib.rs"],"future":true}}"#)
+        })
+        .collect();
+    let unmatched: Vec<String> = unmatched.iter().map(|p| format!("{p:?}")).collect();
+    format!(
+        r#"{{"schema":"greencrag.for/1","paths":[],"matched_total":{},"features":[{}],"unmatched_paths":[{}],"skipped":[]}}"#,
+        ids.len(),
+        features.join(","),
+        unmatched.join(",")
+    )
+}
+
+/// A repository with a corpus, a `features/` directory, and the usual change.
+#[cfg(unix)]
+fn features_repo(name: &str) -> PathBuf {
+    let repo = two_commit_repo(name);
+    std::fs::create_dir_all(repo.join("features")).unwrap();
+    std::fs::write(repo.join("features/x.md"), "x\n").unwrap();
+    repo
+}
+
+#[cfg(unix)]
+fn crag_brief(
+    bin: &std::path::Path,
+    repo: &std::path::Path,
+    crag: Option<&std::path::Path>,
+) -> (Output, String) {
+    let out = run_crag(
+        &[
+            "review-brief",
+            "-C",
+            repo.to_str().unwrap(),
+            "--base",
+            "HEAD~1",
+        ],
+        bin,
+        crag,
+    );
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    (out, text)
+}
+
+#[cfg(unix)]
+fn ids(count: usize) -> Vec<String> {
+    (0..count).map(|n| format!("feat-{n:02}")).collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn features_follow_the_decisions_block_with_matches_unmapped_lines_and_counts() {
+    let bin = scratch("features-ok");
+    fake_greentopo(&bin, BRIEF_GREENTOPO);
+    let crag = fake_greencrag(
+        &bin,
+        &for_json(
+            &ids(2),
+            &["web/app.ts".to_string(), "docs/x.md".to_string()],
+        ),
+        0,
+    );
+    let repo = features_repo("features-ok-repo");
+    let (out, text) = crag_brief(&bin, &repo, Some(&crag));
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let decisions = text
+        .find("# Decisions that apply to the changed paths")
+        .unwrap();
+    let features = text.find("# Features for the changed paths").unwrap();
+    assert!(decisions < features, "{text}");
+    assert!(
+        text.contains("## feat-00 \u{2014} Title feat-00\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("## feat-01 \u{2014} Title feat-01\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("governed_by: names.reveal-intent\n"),
+        "{text}"
+    );
+    assert!(text.contains("- 1. A rule of feat-00.\n"), "{text}");
+    assert!(text.contains("- cli:thing\n"), "{text}");
+    assert!(text.contains("unmapped: web/app.ts\n"), "{text}");
+    assert!(!text.contains("unmapped: docs/x.md"), "{text}");
+    assert!(
+        text.contains("Matched 2 features (cap 8); unmapped 1; excluded 1; feature map: ok.\n"),
+        "{text}"
+    );
+    assert!(
+        !String::from_utf8_lossy(&out.stderr).contains("features block"),
+        "{out:?}"
+    );
+    let args = std::fs::read_to_string(bin.join("args")).unwrap();
+    let root = repo.canonicalize().unwrap();
+    assert!(args.contains("for --json -z --stdin -C "), "{args}");
+    assert!(args.contains("show --json -C "), "{args}");
+    assert!(args.contains(" -- feat-00\n"), "{args}");
+    assert!(args.contains(root.to_str().unwrap()), "{args}");
+}
+
+#[cfg(unix)]
+#[test]
+fn features_without_a_features_directory_the_brief_is_unchanged_and_greencrag_is_never_run() {
+    let bin = scratch("features-none");
+    fake_greentopo(&bin, BRIEF_GREENTOPO);
+    let crag = fake_greencrag(&bin, &for_json(&ids(1), &[]), 0);
+    let repo = two_commit_repo("features-none-repo");
+    let (with, with_text) = crag_brief(&bin, &repo, Some(&crag));
+    let (without, without_text) = crag_brief(&bin, &repo, None);
+    let (nowhere, nowhere_text) = crag_brief(
+        &bin,
+        &repo,
+        Some(std::path::Path::new("/nonexistent/greencrag")),
+    );
+    assert_eq!(with.status.code(), Some(0), "{with:?}");
+    assert!(
+        !with_text.contains("Features for the changed paths"),
+        "{with_text}"
+    );
+    assert_eq!(with_text, without_text);
+    assert_eq!(with_text, nowhere_text);
+    assert_eq!(with.stderr, without.stderr);
+    assert_eq!(with.stderr, nowhere.stderr);
+    assert!(!bin.join("args").exists(), "greencrag ran");
+}
+
+/// The brief still builds, says `unverifiable` once, and notes it on stderr.
+#[cfg(unix)]
+fn assert_degraded(out: &Output, text: &str, cause: &str) {
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(text.contains("# Features for the changed paths"), "{text}");
+    assert_eq!(
+        text.matches("drift | unverifiable | none | all changed paths |")
+            .count(),
+        1,
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("feature map: unverifiable ({cause}")),
+        "{text}"
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    let notices: Vec<&str> = err
+        .lines()
+        .filter(|l| l.contains("features block"))
+        .collect();
+    assert_eq!(notices.len(), 1, "{err}");
+    assert!(notices[0].contains(cause), "{err}");
+    assert!(notices[0].contains("GREENBELAY_GREENCRAG=<path>"), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn features_an_absent_greencrag_is_unverifiable_with_a_notice() {
+    let bin = scratch("features-absent");
+    fake_greentopo(&bin, BRIEF_GREENTOPO);
+    let repo = features_repo("features-absent-repo");
+    let (out, text) = crag_brief(&bin, &repo, None);
+    assert_degraded(&out, &text, "greencrag is not installed");
+}
+
+#[cfg(unix)]
+#[test]
+fn features_an_unrunnable_override_is_unverifiable_and_names_the_path() {
+    let bin = scratch("features-unrunnable");
+    fake_greentopo(&bin, BRIEF_GREENTOPO);
+    let repo = features_repo("features-unrunnable-repo");
+    let (out, text) = crag_brief(
+        &bin,
+        &repo,
+        Some(std::path::Path::new("/nonexistent/greencrag")),
+    );
+    assert_degraded(
+        &out,
+        &text,
+        "greencrag could not be run (`/nonexistent/greencrag`)",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn features_a_failing_greencrag_is_unverifiable_even_with_valid_json() {
+    let bin = scratch("features-failing");
+    fake_greentopo(&bin, BRIEF_GREENTOPO);
+    let crag = fake_greencrag(&bin, &for_json(&ids(1), &[]), 1);
+    let repo = features_repo("features-failing-repo");
+    let (out, text) = crag_brief(&bin, &repo, Some(&crag));
+    assert_degraded(&out, &text, "greencrag exited 1");
+    assert!(!text.contains("## feat-00"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn features_a_wrong_schema_or_non_json_greencrag_is_unverifiable() {
+    let bin = scratch("features-schema");
+    fake_greentopo(&bin, BRIEF_GREENTOPO);
+    let repo = features_repo("features-schema-repo");
+    let wrong = for_json(&ids(1), &[]).replace("greencrag.for/1", "greencrag.for/9");
+    let crag = fake_greencrag(&bin, &wrong, 0);
+    let (out, text) = crag_brief(&bin, &repo, Some(&crag));
+    assert_degraded(&out, &text, "greencrag printed schema `greencrag.for/9`");
+    let crag = fake_greencrag(&bin, "not json", 0);
+    let (out, text) = crag_brief(&bin, &repo, Some(&crag));
+    assert_degraded(
+        &out,
+        &text,
+        "greencrag printed output that is not the expected JSON",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn features_a_show_with_another_schema_leaves_that_feature_id_only_with_a_gap() {
+    let bin = scratch("features-show-bad");
+    fake_greentopo(&bin, BRIEF_GREENTOPO);
+    let crag = fake_greencrag(&bin, &for_json(&ids(1), &[]), 0);
+    let shown = std::fs::read_to_string(bin.join("show.json")).unwrap();
+    std::fs::write(
+        bin.join("show.json"),
+        shown.replace("greencrag.show/1", "greencrag.show/2"),
+    )
+    .unwrap();
+    let repo = features_repo("features-show-bad-repo");
+    let (out, text) = crag_brief(&bin, &repo, Some(&crag));
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(!text.contains("## feat-00"), "{text}");
+    assert!(
+        text.contains("- feat-00 \u{2014} Title feat-00\n"),
+        "{text}"
+    );
+    assert!(text.contains("gap: `greencrag show feat-00`"), "{text}");
+    assert!(text.contains("feature map: ok."), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn features_more_than_eight_features_and_twenty_unmapped_paths_are_capped() {
+    let bin = scratch("features-caps");
+    fake_greentopo(&bin, BRIEF_GREENTOPO);
+    let unmatched: Vec<String> = (0..23).map(|n| format!("src/u{n:02}.rs")).collect();
+    let crag = fake_greencrag(&bin, &for_json(&ids(10), &unmatched), 0);
+    let repo = features_repo("features-caps-repo");
+    let (out, text) = crag_brief(&bin, &repo, Some(&crag));
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(text.matches("\n## feat-").count(), 8, "{text}");
+    for id in ["feat-08", "feat-09"] {
+        assert!(
+            text.contains(&format!("- {id} \u{2014} Title {id}\n")),
+            "{text}"
+        );
+    }
+    let shows = std::fs::read_to_string(bin.join("args")).unwrap();
+    assert_eq!(shows.matches("show ").count(), 8, "{shows}");
+    assert_eq!(text.matches("\nunmapped: src/").count(), 20, "{text}");
+    assert!(text.contains("unmapped: and 3 more\n"), "{text}");
+    assert!(
+        text.contains("Matched 10 features (cap 8); unmapped 23; excluded 0; feature map: ok.\n"),
+        "{text}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn features_odd_paths_and_both_names_of_a_rename_reach_greencrag_and_greentopo_intact() {
+    let bin = scratch("features-paths");
+    let recording = BRIEF_GREENTOPO.replace(
+        r#""--json relevant"*) printf '{"keys":[]}' ;;"#,
+        r#""--json relevant"*) printf '%s\n' "$*" > "$(dirname "$0")/relevant-args"; printf '{"keys":[]}' ;;"#,
+    );
+    assert_ne!(recording, BRIEF_GREENTOPO);
+    fake_greentopo(&bin, &recording);
+    let crag = fake_greencrag(&bin, &for_json(&[], &[]), 0);
+    let (repo, _) = rename_repo("features-paths-repo");
+    std::fs::create_dir_all(repo.join("features")).unwrap();
+    std::fs::write(repo.join("features/x.md"), "x\n").unwrap();
+    for odd in ["a b.rs", "line\nbreak.rs", "-dash.rs", "caf\u{e9}.rs"] {
+        std::fs::write(repo.join(odd), "x\n").unwrap();
+    }
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "odd names"]);
+    let (out, text) = crag_brief_base(&bin, &repo, "main", &crag);
+    assert_eq!(out.status.code(), Some(0), "{out:?}\n{text}");
+    let stdin = std::fs::read(bin.join("stdin")).unwrap();
+    let got: Vec<&[u8]> = stdin.split(|b| *b == 0).filter(|p| !p.is_empty()).collect();
+    assert!(stdin.ends_with(&[0]), "NUL-terminated");
+    for want in [
+        "a b.rs",
+        "line\nbreak.rs",
+        "-dash.rs",
+        "caf\u{e9}.rs",
+        "src/old.rs",
+        "web/new.ts",
+    ] {
+        assert!(got.contains(&want.as_bytes()), "{want:?} in {got:?}");
+    }
+    let relevant = std::fs::read_to_string(bin.join("relevant-args")).unwrap();
+    assert!(relevant.contains("--path src/old.rs"), "{relevant}");
+    assert!(relevant.contains("--path web/new.ts"), "{relevant}");
+}
+
+#[cfg(unix)]
+fn crag_brief_base(
+    bin: &std::path::Path,
+    repo: &std::path::Path,
+    base: &str,
+    crag: &std::path::Path,
+) -> (Output, String) {
+    let out = run_crag(
+        &["review-brief", "-C", repo.to_str().unwrap(), "--base", base],
+        bin,
+        Some(crag),
+    );
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    (out, text)
+}
+
+#[cfg(unix)]
+#[test]
+fn features_a_features_block_needs_no_greentopo_corpus() {
+    let bin = scratch("features-no-corpus");
+    fake_greentopo(&bin, "#!/bin/sh\nexit 1\n");
+    let crag = fake_greencrag(&bin, &for_json(&ids(1), &[]), 0);
+    let repo = two_commit_repo_with("features-no-corpus-repo", &[]);
+    std::fs::create_dir_all(repo.join("features")).unwrap();
+    let (out, text) = crag_brief(&bin, &repo, Some(&crag));
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(text.contains("## feat-00"), "{text}");
+}
