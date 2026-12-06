@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -23,3 +23,9 @@ rows, so that the next recount of a rule at advise needs no agent.
 
 A PR where a rollup row for an `advise` outcome carries a per-`check=` count,
 with a test, and the rollup's reader still reads old rows.
+
+## Resolution
+
+gist: the rollup keeps a per-`check=` count of `advise advised` rows as `K` lines, and `rollup --json` reports it as `checks`.
+
+`K <week> <rule> <check> <arm> <n>` rows sit beside the `R` rows in `rollup.log` (format header unchanged; an older binary carries them as unknown lines). `check=` empty, `-` or with whitespace writes none. Counts begin at the first fold after the upgrade; earlier weeks still need an extract. Plan: `docs/plans/2026-12-06-rollup-keeps-check-for-advise-rows.md`.
