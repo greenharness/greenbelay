@@ -26,13 +26,16 @@
 //! One advisory lock file, `beacons.lock`, serialises every writer: it is
 //! taken without waiting (contention drops that beacon) before sizes are
 //! checked, the file rotated, opened and appended, and the spool descriptor is
-//! closed before the lock is released. Past 1 MiB the active file is renamed
-//! to `beacons.jsonl.1`, but only when no `.1` exists. An append that would
-//! take both files past 2 MiB is dropped.
+//! closed before the lock is released.
 //!
-//! The sender (t10) reads `.1` first, then the live file. It removes or
-//! drains `.1` only while holding the same lock, so no writer can append to
-//! an inode that was drained. It deletes `.1` after the collector's ack.
+//! The spool is a ring of generations that greenbelay alone prunes (blue-factory
+//! t42, t43). Past 1 MiB the active file is renamed to `beacons.jsonl.1`, the
+//! older `.1` to `.2`, and so on; the generation past [`GENERATIONS`] is
+//! deleted. The bound is by size (1 MiB each, so at most 5 MiB on disk), not by
+//! age: a quiet machine keeps its beacons for as long as it stays quiet, and a
+//! bound by age is a setting the operator asks for. A beacon is never dropped
+//! for want of room, and nothing else reads or deletes a generation: a sender
+//! (the collector's filelog receiver) only reads, `beacons.jsonl*`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -53,13 +56,14 @@ pub const KEY_OFF: &str = crate::config_key!("beacons");
 
 /// The active spool, beside `journal.log`.
 pub const SPOOL_FILE: &str = "beacons.jsonl";
-/// The lock every writer and the sender's drain take.
+/// The lock every writer takes, around rotation and append.
 pub const LOCK_FILE: &str = "beacons.lock";
-/// The rotated generation, read first by the sender.
+/// The newest rotated generation; older ones are `.2`, `.3`, ...
 pub const ROTATED_FILE: &str = "beacons.jsonl.1";
 
 const ROTATE_AT_BYTES: u64 = 1024 * 1024;
-const CAP_BYTES: u64 = 2 * 1024 * 1024;
+/// How many rotated generations the ring keeps beside the live file.
+pub const GENERATIONS: usize = 4;
 const MAX_FIRE_LINE_BYTES: usize = 4 * 1024;
 const MAX_LOAD_LINE_BYTES: usize = 64 * 1024;
 
@@ -175,8 +179,6 @@ impl Verdict {
 pub enum Dropped {
     /// Another writer held the lock.
     Contended,
-    /// `.1` is present and the two files are at the cap.
-    Full,
     /// The line is over its size cap.
     TooLong,
     /// Not on this platform.
@@ -190,26 +192,43 @@ impl Dropped {
     }
 }
 
-/// The two thresholds, parameters so a unit test needs no megabytes.
+/// The ring's two bounds, parameters so a unit test needs no megabytes.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     pub rotate_at_bytes: u64,
-    pub cap_bytes: u64,
+    pub generations: usize,
 }
 
 pub const LIMITS: Limits = Limits {
     rotate_at_bytes: ROTATE_AT_BYTES,
-    cap_bytes: CAP_BYTES,
+    generations: GENERATIONS,
 };
+
+/// The path of rotated generation `n` (1 is the newest).
+pub fn generation_path(dir: &Path, n: usize) -> PathBuf {
+    dir.join(format!("{SPOOL_FILE}.{n}"))
+}
 
 fn file_len(path: &Path) -> u64 {
     fs::symlink_metadata(path).map_or(0, |meta| meta.len())
 }
 
-/// Whether `extra` more bytes would take the spool and its rotated generation
-/// past the cap. The writer and `doctor` ask this one question.
-fn over_cap(spool: u64, rotated: u64, extra: u64, limits: Limits) -> bool {
-    spool.saturating_add(rotated).saturating_add(extra) > limits.cap_bytes
+/// Rotate the ring: delete the oldest generation, shift each one up, and move
+/// the live file to `.1`. Oldest first, so no step replaces a file that is
+/// still wanted; a failure part way leaves every beacon in some file, and the
+/// next rotation retries.
+fn rotate(dir: &Path, generations: usize) -> std::io::Result<()> {
+    let oldest = generation_path(dir, generations);
+    if oldest.symlink_metadata().is_ok() {
+        fs::remove_file(&oldest)?;
+    }
+    for n in (1..generations).rev() {
+        let from = generation_path(dir, n);
+        if from.symlink_metadata().is_ok() {
+            fs::rename(&from, generation_path(dir, n + 1))?;
+        }
+    }
+    fs::rename(dir.join(SPOOL_FILE), generation_path(dir, 1))
 }
 
 /// Open the spool to append, creating it 0600. A symlink where the spool
@@ -274,25 +293,14 @@ pub fn append_line(dir: &Path, line: &str, limits: Limits) -> Result<(), Dropped
     };
     let _lock = SpoolLock(held);
     let spool = dir.join(SPOOL_FILE);
-    let rotated = dir.join(ROTATED_FILE);
-    if file_len(&spool) > limits.rotate_at_bytes && rotated.symlink_metadata().is_err() {
-        fs::rename(&spool, &rotated).map_err(|e| Dropped::io(&e))?;
+    if file_len(&spool) > limits.rotate_at_bytes {
+        rotate(dir, limits.generations).map_err(|e| Dropped::io(&e))?;
     }
     let text = if ends_on_a_line_break(&spool) {
         line.to_string()
     } else {
         format!("\n{line}")
     };
-    // holds-until: a sender drains `.1` (blue-factory t10). Until one exists,
-    // the spool stops taking beacons at the cap, and `doctor` says so.
-    if over_cap(
-        file_len(&spool),
-        file_len(&rotated),
-        text.len() as u64,
-        limits,
-    ) {
-        return Err(Dropped::Full);
-    }
     let mut file = open_spool_for_append(&spool).map_err(|e| Dropped::io(&e))?;
     file.write_all(text.as_bytes()).map_err(|e| Dropped::io(&e))
 }
@@ -624,12 +632,15 @@ pub enum SpoolState {
         path: PathBuf,
         lines: usize,
         last_write: Option<u64>,
+        /// Rotated generations present, and the seconds since the oldest was
+        /// last written (it was closed at its rotation).
+        generations: usize,
+        oldest_age: Option<u64>,
     },
     Unwritable {
         path: PathBuf,
         reason: String,
     },
-    Full,
 }
 
 /// The state of the spool in `dir`. It creates nothing: a spool that does not
@@ -637,17 +648,6 @@ pub enum SpoolState {
 /// a spool that cannot be opened to append, is not.
 pub fn spool_state(dir: &Path) -> SpoolState {
     let path = dir.join(SPOOL_FILE);
-    let rotated_present = dir.join(ROTATED_FILE).symlink_metadata().is_ok();
-    if rotated_present
-        && over_cap(
-            file_len(&path),
-            file_len(&dir.join(ROTATED_FILE)),
-            1,
-            LIMITS,
-        )
-    {
-        return SpoolState::Full;
-    }
     let unwritable = |reason: String| SpoolState::Unwritable {
         path: path.clone(),
         reason,
@@ -672,10 +672,23 @@ pub fn spool_state(dir: &Path) -> SpoolState {
         .ok()
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|elapsed| elapsed.as_secs());
+    let present: Vec<usize> = (1..=LIMITS.generations)
+        .filter(|n| generation_path(dir, *n).symlink_metadata().is_ok())
+        .collect();
+    let now = std::time::SystemTime::now();
+    let oldest_age = present.last().and_then(|n| {
+        fs::metadata(generation_path(dir, *n))
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|time| now.duration_since(time).ok())
+            .map(|age| age.as_secs())
+    });
     SpoolState::Writable {
         path,
         lines,
         last_write,
+        generations: present.len(),
+        oldest_age,
     }
 }
 
@@ -742,45 +755,82 @@ mod tests {
     }
 
     #[test]
-    fn rotation_moves_the_file_once_and_never_over_an_existing_generation() {
+    fn rotation_shifts_the_ring_and_deletes_only_past_the_last_generation() {
         let dir = scratch("rotate");
         let limits = Limits {
             rotate_at_bytes: 50,
-            cap_bytes: 10_000,
+            generations: 2,
         };
-        let line = format!("{}\n", "x".repeat(30));
-        append_line(&dir, &line, limits).unwrap();
-        append_line(&dir, &line, limits).unwrap();
-        assert!(
-            !dir.join(ROTATED_FILE).exists(),
-            "60 bytes is not yet past 50 before the second append"
-        );
-        append_line(&dir, &line, limits).unwrap();
-        assert_eq!(file_len(&dir.join(ROTATED_FILE)), 62);
-        assert_eq!(file_len(&dir.join(SPOOL_FILE)), 31);
-        for _ in 0..4 {
-            append_line(&dir, &line, limits).unwrap();
+        let line = |c: char| format!("{}\n", c.to_string().repeat(30));
+        // Two lines pass 50 bytes; the third append rotates first.
+        for c in ['a', 'b', 'c'] {
+            append_line(&dir, &line(c), limits).unwrap();
         }
         assert_eq!(
-            file_len(&dir.join(ROTATED_FILE)),
-            62,
-            "an existing .1 is never replaced"
+            fs::read_to_string(generation_path(&dir, 1)).unwrap(),
+            line('a') + &line('b')
         );
-        assert_eq!(file_len(&dir.join(SPOOL_FILE)), 31 * 5);
+        assert_eq!(fs::read_to_string(dir.join(SPOOL_FILE)).unwrap(), line('c'));
+        for c in ['d', 'e', 'f'] {
+            append_line(&dir, &line(c), limits).unwrap();
+        }
+        assert_eq!(
+            fs::read_to_string(generation_path(&dir, 1)).unwrap(),
+            line('c') + &line('d')
+        );
+        assert_eq!(
+            fs::read_to_string(generation_path(&dir, 2)).unwrap(),
+            line('a') + &line('b')
+        );
+        for c in ['g', 'h', 'i'] {
+            append_line(&dir, &line(c), limits).unwrap();
+        }
+        assert_eq!(
+            fs::read_to_string(generation_path(&dir, 2)).unwrap(),
+            line('e') + &line('f')
+        );
+        assert!(!generation_path(&dir, 3).exists(), "the ring is bounded");
         let _ = fs::remove_dir_all(&dir); // scratch cleanup
     }
 
     #[test]
-    fn the_cap_counts_both_files_and_the_new_line() {
-        let dir = scratch("cap");
+    fn a_full_ring_never_drops_a_beacon() {
+        let dir = scratch("never-full");
         let limits = Limits {
             rotate_at_bytes: 10,
-            cap_bytes: 100,
+            generations: 2,
         };
-        fs::write(dir.join(ROTATED_FILE), vec![b'a'; 60]).unwrap();
-        fs::write(dir.join(SPOOL_FILE), format!("{}\n", "b".repeat(29))).unwrap();
-        assert_eq!(append_line(&dir, &"c".repeat(10), limits), Ok(()));
-        assert_eq!(append_line(&dir, "d", limits), Err(Dropped::Full));
+        for _ in 0..50 {
+            assert_eq!(append_line(&dir, "0123456789ab\n", limits), Ok(()));
+        }
+        let _ = fs::remove_dir_all(&dir); // scratch cleanup
+    }
+
+    #[test]
+    fn doctor_counts_generations_and_the_age_of_the_oldest() {
+        let dir = scratch("ring-state");
+        assert!(matches!(
+            spool_state(&dir),
+            SpoolState::Writable {
+                generations: 0,
+                oldest_age: None,
+                ..
+            }
+        ));
+        fs::write(dir.join(SPOOL_FILE), "x\n").unwrap();
+        fs::write(generation_path(&dir, 1), "x\n").unwrap();
+        fs::write(generation_path(&dir, 2), "x\n").unwrap();
+        match spool_state(&dir) {
+            SpoolState::Writable {
+                generations,
+                oldest_age,
+                ..
+            } => {
+                assert_eq!(generations, 2);
+                assert!(oldest_age.is_some_and(|age| age < 60));
+            }
+            other => panic!("{other:?}"),
+        }
         let _ = fs::remove_dir_all(&dir); // scratch cleanup
     }
 
@@ -806,16 +856,6 @@ mod tests {
         let lines: Vec<_> = text.lines().collect();
         assert_eq!(lines, ["{\"event\":\"cut", "{\"event\":\"whole\"}"]);
         let _ = fs::remove_dir_all(&dir); // scratch cleanup
-    }
-
-    #[test]
-    fn doctor_and_the_writer_agree_on_full() {
-        let limits = Limits {
-            rotate_at_bytes: 10,
-            cap_bytes: 100,
-        };
-        assert!(!over_cap(30, 60, 10, limits));
-        assert!(over_cap(30, 60, 11, limits));
     }
 
     #[test]

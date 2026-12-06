@@ -717,53 +717,45 @@ fn fill_with_valid_lines(path: &Path, bytes: usize) {
 }
 
 #[test]
-fn the_spool_rotates_past_one_mebibyte_and_stops_at_two_with_a_generation_present() {
-    let rotating = Rig::new("rotate");
-    std::fs::create_dir_all(rotating.data()).unwrap();
-    fill_with_valid_lines(&rotating.spool(), 1024 * 1024 + 100);
-    let before = std::fs::metadata(rotating.spool()).unwrap().len();
-    rotating.hook(&denied_bash(), ON);
-    let rotated = rotating.data().join(beacon::ROTATED_FILE);
+fn the_spool_rotates_past_one_mebibyte_and_the_ring_deletes_its_oldest_generation() {
+    let rig = Rig::new("rotate");
+    std::fs::create_dir_all(rig.data()).unwrap();
+    // A full ring: .1 to .4 present, each a different size, the live file past 1 MiB.
+    for n in 1..=beacon::GENERATIONS {
+        fill_with_valid_lines(&beacon::generation_path(&rig.data(), n), 1000 * n);
+    }
+    fill_with_valid_lines(&rig.spool(), 1024 * 1024 + 100);
+    let len = |n: usize| {
+        std::fs::metadata(beacon::generation_path(&rig.data(), n))
+            .unwrap()
+            .len()
+    };
+    let (g1, g2, g3) = (len(1), len(2), len(3));
+    let live = std::fs::metadata(rig.spool()).unwrap().len();
+    let wanted = Rig::new("rotate-reference").hook(&denied_bash(), &[]);
+    let out = rig.hook(&denied_bash(), ON);
+    assert_eq!((len(1), len(2), len(3), len(4)), (live, g1, g2, g3));
+    assert!(!beacon::generation_path(&rig.data(), 5).exists());
     assert_eq!(
-        std::fs::metadata(&rotated).unwrap().len(),
-        before,
-        ".1 holds the old file"
-    );
-    assert_eq!(
-        rotating.lines().len(),
+        rig.lines().len(),
         1,
         "the live file holds the new line only"
     );
-
-    let full = Rig::new("full");
-    std::fs::create_dir_all(full.data()).unwrap();
-    fill_with_valid_lines(&full.data().join(beacon::ROTATED_FILE), 1536 * 1024);
-    fill_with_valid_lines(&full.spool(), 640 * 1024);
-    let live_before = std::fs::metadata(full.spool()).unwrap().len();
-    let wanted = Rig::new("full-reference").hook(&denied_bash(), &[]);
-    let out = full.hook(&denied_bash(), ON);
-    assert_eq!(
-        std::fs::metadata(full.spool()).unwrap().len(),
-        live_before,
-        "a full spool drops"
-    );
     assert_eq!(
         (out.code, out.stdout, out.stderr),
-        (wanted.code, wanted.stdout, String::new())
+        (wanted.code, wanted.stdout, String::new()),
+        "rotation changes no verdict"
     );
-    assert!(full
-        .doctor(ON)
-        .contains("beacons: spool full: beacons dropped"));
+    let report = rig.doctor(ON);
+    assert!(report.contains("4 rotated generations, oldest"), "{report}");
+    assert!(!report.contains("spool full"));
 }
 
 #[test]
-fn twenty_parallel_hooks_across_the_cap_leave_only_whole_lines_under_the_cap() {
+fn twenty_parallel_hooks_across_a_rotation_leave_only_whole_lines() {
     let rig = Rig::new("parallel");
     std::fs::create_dir_all(rig.data()).unwrap();
-    fill_with_valid_lines(
-        &rig.data().join(beacon::ROTATED_FILE),
-        2 * 1024 * 1024 - 3000,
-    );
+    fill_with_valid_lines(&rig.spool(), 1024 * 1024 - 3000);
     let workers: Vec<_> = (0..20)
         .map(|_| {
             let mut command = rig.command("");
@@ -776,10 +768,8 @@ fn twenty_parallel_hooks_across_the_cap_leave_only_whole_lines_under_the_cap() {
         let out = worker.join().unwrap();
         assert_eq!((out.code, out.stderr.as_str()), (0, ""));
     }
-    let mut total = 0;
     for name in [beacon::SPOOL_FILE, beacon::ROTATED_FILE] {
         let text = std::fs::read_to_string(rig.data().join(name)).unwrap_or_default();
-        total += text.len();
         assert!(
             text.is_empty() || text.ends_with('\n'),
             "{name} ends mid-line"
@@ -788,7 +778,10 @@ fn twenty_parallel_hooks_across_the_cap_leave_only_whole_lines_under_the_cap() {
             serde_json::from_str::<Value>(line).unwrap_or_else(|e| panic!("{name}: {e}: {line}"));
         }
     }
-    assert!(total <= 2 * 1024 * 1024, "{total} bytes");
+    assert!(
+        !beacon::generation_path(&rig.data(), 2).exists(),
+        "one rotation at most"
+    );
 }
 
 #[test]
@@ -813,38 +806,15 @@ fn a_held_lock_drops_the_beacon_and_the_decision_is_unchanged() {
     assert_eq!(rig.lines().len(), 1, "a released lock lets the next one in");
 }
 
-/// Writers race rotation while a sender drains `.1` under the lock: every
-/// accepted event is in the drained output or in a file, and nothing else is.
+/// Writers race rotation: with a ring long enough to prune nothing, every
+/// accepted event is in exactly one generation, and nothing else is.
 #[test]
-fn accepted_events_reconcile_across_rotation_and_a_simulated_drain() {
+fn accepted_events_reconcile_across_rotation() {
     let rig = Rig::new("reconcile");
     let dir = rig.data();
     let limits = Limits {
         rotate_at_bytes: 2_000,
-        cap_bytes: 6_000,
-    };
-    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let drained = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-    let drainer = {
-        let (dir, stop, drained) = (dir.clone(), stop.clone(), drained.clone());
-        std::thread::spawn(move || {
-            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                let lock = dir.join(beacon::LOCK_FILE);
-                if let Ok(Some(_held)) =
-                    greenbelay_guard::lock::lock_within(&lock, std::time::Duration::from_millis(5))
-                {
-                    let rotated = dir.join(beacon::ROTATED_FILE);
-                    if let Ok(text) = std::fs::read_to_string(&rotated) {
-                        drained
-                            .lock()
-                            .unwrap()
-                            .extend(text.lines().map(str::to_string));
-                        std::fs::remove_file(&rotated).unwrap();
-                    }
-                }
-                std::thread::sleep(std::time::Duration::from_millis(1));
-            }
-        })
+        generations: 100,
     };
     let writers: Vec<_> = (0..6)
         .map(|writer| {
@@ -856,7 +826,7 @@ fn accepted_events_reconcile_across_rotation_and_a_simulated_drain() {
                     let line = format!("{{\"id\":\"{id}\",\"pad\":\"{}\"}}\n", "x".repeat(60));
                     match beacon::append_line(&dir, &line, limits) {
                         Ok(()) => accepted.push(id),
-                        Err(Dropped::Contended | Dropped::Full) => {}
+                        Err(Dropped::Contended) => {}
                         Err(other) => panic!("{other:?}"),
                     }
                 }
@@ -868,11 +838,12 @@ fn accepted_events_reconcile_across_rotation_and_a_simulated_drain() {
         .into_iter()
         .flat_map(|w| w.join().unwrap())
         .collect();
-    stop.store(true, std::sync::atomic::Ordering::Relaxed);
-    drainer.join().unwrap();
-    let mut seen: Vec<String> = drained.lock().unwrap().clone();
-    for name in [beacon::ROTATED_FILE, beacon::SPOOL_FILE] {
-        let text = std::fs::read_to_string(dir.join(name)).unwrap_or_default();
+    let mut seen: Vec<String> = Vec::new();
+    let names = (1..=100)
+        .map(|n| beacon::generation_path(&dir, n))
+        .chain([dir.join(beacon::SPOOL_FILE)]);
+    for name in names {
+        let text = std::fs::read_to_string(&name).unwrap_or_default();
         seen.extend(text.lines().map(str::to_string));
     }
     let ids: Vec<String> = seen
