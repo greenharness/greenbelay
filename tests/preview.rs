@@ -2177,18 +2177,24 @@ fn land_plan_naming(w: &World, ticket: &str) {
 
 /// The push hook's stdout and stderr for `git push` of `refs`.
 fn push_of(w: &World, refs: &str) -> (String, String) {
+    let (_, out, err) = push_with_code(w, refs);
+    (out, err)
+}
+
+/// [`push_of`] with the hook's exit code.
+fn push_with_code(w: &World, refs: &str) -> (i32, String, String) {
     let payload = serde_json::json!({
         "hook_event_name": "PreToolUse", "tool_name": "Bash",
         "cwd": w.work, "session_id": "s", "prompt_id": "p1",
         "tool_use_id": "push1", "permission_mode": "default",
         "tool_input": {"command": format!("git push -u origin {refs}")}
     });
-    let (_, out, err) = w.run(&["hook"], Some(&payload.to_string()));
-    (out, err)
+    w.run(&["hook"], Some(&payload.to_string()))
 }
 
 fn assert_covered(w: &World, key: &str) {
-    let (out, err) = push_of(w, "feat/x");
+    let (code, out, err) = push_with_code(w, "feat/x");
+    assert_eq!(code, 0, "{out} {err}");
     assert!(!out.contains("greenbelay/push-preview"), "{out} {err}");
     assert!(!err.contains("cause:"), "{err}");
     let journal = w.journal();
@@ -2319,6 +2325,20 @@ fn a_map_that_is_not_approved_or_standing_holds() {
             &format!("prog-map-{name}"),
         );
     }
+    // A proposed map with CRLF line endings is read as a block, never as
+    // a legacy map.
+    held_by_map(
+        &[
+            (
+                "docs/programmes/p/map.md",
+                "+++\r\nstatus = \"proposed\"\r\n+++\r\n# Map\r\n",
+            ),
+            ("docs/programmes/p/t01.md", OPEN_TICKET),
+        ],
+        "app:p/t01",
+        "status `proposed`",
+        "prog-map-crlf-proposed",
+    );
     held_by_map(
         &[
             ("docs/programmes/p/map.md", "+++\nstatus = approved\n+++\n"),
@@ -2501,7 +2521,8 @@ fn a_worktree_elsewhere_finds_the_map_beside_its_primary_checkout() {
         "tool_use_id": "push1", "permission_mode": "default",
         "tool_input": {"command": "git push -u origin feat/wt"}
     });
-    let (_, out, err) = w.run(&["hook"], Some(&payload.to_string()));
+    let (code, out, err) = w.run(&["hook"], Some(&payload.to_string()));
+    assert_eq!(code, 0, "{out} {err}");
     assert!(!out.contains("greenbelay/push-preview"), "{out} {err}");
     assert!(w.journal().contains("maprepo:p/t01"), "{}", w.journal());
 }
