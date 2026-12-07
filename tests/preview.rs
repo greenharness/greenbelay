@@ -2451,7 +2451,59 @@ fn a_malformed_or_traversing_key_holds() {
 fn a_missing_sibling_checkout_holds_naming_the_path() {
     let w = World::new("prog-no-sibling");
     land_plan_naming(&w, "nowhere:p/t01");
-    assert_held(&w, "nowhere does not exist");
+    assert_held(&w, "`nowhere` is not a checkout beside this one");
+}
+
+#[test]
+fn a_worktree_elsewhere_finds_the_map_beside_its_primary_checkout() {
+    let w = World::new("prog-wt-elsewhere");
+    sibling_map(
+        &w,
+        "maprepo",
+        &[
+            ("docs/programmes/p/map.md", APPROVED_MAP),
+            ("docs/programmes/p/t01.md", OPEN_TICKET),
+        ],
+    );
+    // A linked worktree in a directory with no sibling checkouts, as a
+    // relais or temp-directory ticket worktree is.
+    let elsewhere = w.root.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let wt = elsewhere.join("app-wt-t01");
+    git(
+        &w.work,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feat/wt",
+            &wt.display().to_string(),
+            "main",
+        ],
+    );
+    for (path, body) in [
+        (
+            "docs/plans/2026-12-07-small.md",
+            "---\nstatus: active\nbranch: feat/wt\nticket: maprepo:p/t01\n---\n\n# Small\n",
+        ),
+        ("app/routes/home.tsx", "export default 1\n"),
+    ] {
+        let f = wt.join(path);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, body).unwrap();
+        git(&wt, &["add", path]);
+        git(&wt, &["commit", "-q", "-m", path]);
+    }
+    let payload = serde_json::json!({
+        "hook_event_name": "PreToolUse", "tool_name": "Bash",
+        "cwd": wt, "session_id": "s", "prompt_id": "p1",
+        "tool_use_id": "push1", "permission_mode": "default",
+        "tool_input": {"command": "git push -u origin feat/wt"}
+    });
+    let (_, out, err) = w.run(&["hook"], Some(&payload.to_string()));
+    assert!(!out.contains("greenbelay/push-preview"), "{out} {err}");
+    assert!(w.journal().contains("maprepo:p/t01"), "{}", w.journal());
 }
 
 #[test]

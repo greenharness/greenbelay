@@ -2140,7 +2140,7 @@ fn toml_front(text: &str) -> Result<Option<TomlPairs>, String> {
         {
             return Err(format!("front matter key `{key}` is not a bare key"));
         }
-        let mut value = value.trim().to_string();
+        let mut value = strip_comment(value).trim().to_string();
         let (open, close) = match value.chars().next() {
             Some('[') => ('[', ']'),
             Some('{') => ('{', '}'),
@@ -2151,7 +2151,7 @@ fn toml_front(text: &str) -> Result<Option<TomlPairs>, String> {
                 return Err(format!("front matter value of `{key}` is never closed"));
             };
             value.push(' ');
-            value.push_str(more.trim());
+            value.push_str(strip_comment(more).trim());
         }
         if value.is_empty() {
             return Err(format!("front matter key `{key}` has no value"));
@@ -2161,6 +2161,21 @@ fn toml_front(text: &str) -> Result<Option<TomlPairs>, String> {
         }
         pairs.push((key.to_string(), value));
     }
+}
+
+/// A line without its trailing TOML comment: everything from a `#` that is
+/// not inside a `"…"` string. Real tickets carry them
+/// (`repos = ["grh", "amont"]   # amont: greengate's checkout`).
+fn strip_comment(line: &str) -> &str {
+    let mut quoted = false;
+    for (i, c) in line.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            '#' if !quoted => return &line[..i],
+            _ => {}
+        }
+    }
+    line
 }
 
 /// A TOML basic string value: `"text"`.
@@ -2274,17 +2289,37 @@ pub(crate) fn programme_of(repo: &Path, commit: &str) -> Result<Option<Pass>, Ca
     let dir = if names.iter().any(|n| n == map_repo) {
         repo.to_path_buf()
     } else {
-        let sibling = repo
-            .parent()
-            .map(|p| p.join(map_repo))
-            .unwrap_or_else(|| PathBuf::from(map_repo));
-        if !sibling.is_dir() {
-            return Err(programme_cause(format!(
-                "the map repository `{map_repo}` is not a checkout beside this one: {} does not exist",
-                sibling.display()
-            )));
+        // Beside this checkout, then beside its primary checkout: a ticket
+        // worktree may live elsewhere (a temp directory) while the
+        // repositories sit side by side.
+        let mut tried: Vec<PathBuf> = Vec::new();
+        if let Some(p) = repo.parent() {
+            tried.push(p.join(map_repo));
         }
-        sibling
+        if let Some(common) = git(
+            repo,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        ) {
+            let common = PathBuf::from(common.trim());
+            if common.file_name().is_some_and(|n| n == ".git") {
+                if let Some(p) = common.parent().and_then(Path::parent) {
+                    let candidate = p.join(map_repo);
+                    if !tried.contains(&candidate) {
+                        tried.push(candidate);
+                    }
+                }
+            }
+        }
+        match tried.iter().find(|d| d.is_dir()) {
+            Some(d) => d.clone(),
+            None => {
+                let paths: Vec<String> = tried.iter().map(|d| d.display().to_string()).collect();
+                return Err(programme_cause(format!(
+                    "the map repository `{map_repo}` is not a checkout beside this one: tried {}",
+                    paths.join(", ")
+                )));
+            }
+        }
     };
     let map_base = greenbelay_guard::stale::remote_of(&dir)
         .and_then(|r| greenbelay_guard::stale::default_base(&dir, &r))
@@ -2472,6 +2507,15 @@ pub fn sweep() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trailing_comment_is_not_part_of_a_ticket_value() {
+        assert_eq!(strip_comment(r#"["a"]   # note"#), r#"["a"]   "#);
+        assert_eq!(strip_comment(r#""a # b""#), r#""a # b""#);
+        let ticket = "+++\nstatus = \"open\"  # still open\nrepos = [\"grh\", \"amont\"]   # amont: greengate's checkout\n+++\n# T\n";
+        let names = vec!["amont".to_string()];
+        assert_eq!(ticket_covers(ticket, "t.md", &names), Ok(()));
+    }
     use crate::plan_text::package_is_ui;
 
     #[test]
