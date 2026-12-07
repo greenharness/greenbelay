@@ -512,6 +512,7 @@ pub fn needs_preview(
             }
             let mut any_ui = false;
             let mut evidenced = false;
+            let mut programmes: Vec<String> = Vec::new();
             for t in targets.iter().filter(|t| t.kind == Kind::Branch) {
                 let Some(stands) = standing(&repo, t) else {
                     return if stance == Stance::Deny {
@@ -527,15 +528,28 @@ pub fn needs_preview(
                         note("evidence", "-", &repo.to_string_lossy(), &detail);
                         evidenced = true;
                     }
-                    Standing::Approval { mockup } => {
+                    Standing::Programme(detail) => {
+                        any_ui = true;
+                        programmes.push(detail);
+                    }
+                    Standing::Approval { mockup, cause } => {
                         any_ui = true;
                         if !approved(&repo, &t.src) {
+                            if let Some(cause) = cause {
+                                eprintln!("cause: {}", cause.cause);
+                                eprintln!("fix: {}", cause.fix);
+                            }
                             return Ok(Needs::Unapproved { mockup });
                         }
                     }
                 }
             }
-            if evidenced {
+            for detail in &programmes {
+                note("programme", "-", &repo.to_string_lossy(), detail);
+            }
+            if !programmes.is_empty() {
+                Err("every interface change is covered by a programme ticket or an approval")
+            } else if evidenced {
                 Err("the plan the person approved declares the preview's evidence")
             } else if any_ui {
                 Err("every interface change is approved")
@@ -555,7 +569,14 @@ enum Standing {
     Evidence(String),
     /// An interface change that needs the person's approval; `mockup` when
     /// a picked mockup's screens are listed or cannot be listed.
-    Approval { mockup: bool },
+    Approval {
+        mockup: bool,
+        /// Why a programme ticket the plan names does not cover the push.
+        cause: Option<Cause>,
+    },
+    /// The landed plan names an open ticket of an approved or standing
+    /// programme map (ADR-0098); the journal detail.
+    Programme(String),
 }
 
 /// The standing of a branch target, or `None` when its files cannot be
@@ -565,6 +586,11 @@ fn standing(repo: &Path, t: &Target) -> Option<Standing> {
     if !carries_ui(repo, t)? {
         return Some(Standing::NoUi);
     }
+    let cause = match programme_of(repo, &t.src) {
+        Ok(Some(pass)) => return Some(Standing::Programme(pass.detail())),
+        Ok(None) => None,
+        Err(cause) => Some(cause),
+    };
     let screens = mockup_screens(repo, &t.src);
     if matches!(&screens, Ok(s) if s.is_empty()) {
         if let Some(detail) = evidence_of(repo, &t.src) {
@@ -573,6 +599,7 @@ fn standing(repo: &Path, t: &Target) -> Option<Standing> {
     }
     Some(Standing::Approval {
         mockup: screens.map_or(true, |s| !s.is_empty()),
+        cause,
     })
 }
 
@@ -588,6 +615,7 @@ pub enum Outcome {
     Approved,
     Evidence,
     NotRequired,
+    Programme,
 }
 
 impl Outcome {
@@ -596,6 +624,7 @@ impl Outcome {
             Outcome::Approved => "approved",
             Outcome::Evidence => "evidence",
             Outcome::NotRequired => "not-required",
+            Outcome::Programme => "programme",
         }
     }
 }
@@ -607,6 +636,7 @@ pub(crate) fn outcome(repo: &Path, t: &Target) -> Option<Outcome> {
     match standing(repo, t)? {
         Standing::NoUi => Some(Outcome::NotRequired),
         Standing::Evidence(_) => Some(Outcome::Evidence),
+        Standing::Programme(_) => Some(Outcome::Programme),
         Standing::Approval { .. } => approval_of(repo, &t.src).map(|_| Outcome::Approved),
     }
 }
@@ -1975,6 +2005,355 @@ pub(crate) fn plan_declares(
     Some(declaration_detail(
         &path, commit, &shas.sha, prefix, &reason,
     ))
+}
+
+// --- programme tickets (ADR-0098) -------------------------------------------
+
+/// Why a programme ticket does not cover a push, and what to do about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Cause {
+    cause: String,
+    fix: String,
+}
+
+fn programme_cause(cause: impl Into<String>) -> Cause {
+    Cause {
+        cause: cause.into(),
+        fix: "name an open ticket of an approved or standing programme map whose `repos` lists this repository in the plan's `ticket:` front matter, or ask the person to approve the preview".to_string(),
+    }
+}
+
+/// A programme ticket that covers the push.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Pass {
+    key: String,
+    status: String,
+    map: String,
+}
+
+impl Pass {
+    fn detail(&self) -> String {
+        format!("{} status={} map={}", self.key, self.status, self.map)
+    }
+}
+
+/// How long one git read of a map repository may take.
+const MAP_READ_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// `git -C dir <args>` for a read of another repository: the variables that
+/// would aim git at the session's own repository are removed, nothing
+/// prompts, and the wait is bounded. A timeout, like any failure, is a miss.
+fn map_git(dir: &Path, args: &[&str]) -> Option<String> {
+    use std::io::Read;
+    let mut child = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let read = stdout.read_to_end(&mut bytes).map(|_| bytes);
+        let _ = sender.send(read); // the receiver is gone after the deadline; nobody wants the bytes
+    });
+    let bytes = match receiver.recv_timeout(MAP_READ_BUDGET) {
+        Ok(Ok(bytes)) => bytes,
+        _ => {
+            let _ = child.kill(); // a stuck read is a miss; the child is reaped next
+            let _ = child.wait(); // reaping only
+            return None;
+        }
+    };
+    let status = child.wait().ok()?;
+    status
+        .success()
+        .then(|| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// One part of a ticket key: `^[a-z0-9][a-z0-9._-]*$`, and not `.` or `..`.
+fn valid_key_part(part: &str) -> bool {
+    let mut chars = part.chars();
+    let first_ok = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+    first_ok
+        && chars
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
+        && part != "."
+        && part != ".."
+}
+
+/// `<map-repo>:<slug>/<id>`, each part valid.
+fn parse_ticket_key(key: &str) -> Result<(&str, &str, &str), Cause> {
+    let malformed = || {
+        programme_cause(format!(
+            "the plan's `ticket: {key}` is not `<map-repo>:<slug>/<id>` with each part matching ^[a-z0-9][a-z0-9._-]*$"
+        ))
+    };
+    let (map_repo, rest) = key.split_once(':').ok_or_else(malformed)?;
+    let (slug, id) = rest.split_once('/').ok_or_else(malformed)?;
+    if [map_repo, slug, id].iter().all(|p| valid_key_part(p)) {
+        Ok((map_repo, slug, id))
+    } else {
+        Err(malformed())
+    }
+}
+
+/// A `+++` TOML front matter as `(key, raw value)` pairs, one per key, plus
+/// the rest of the file. `Ok(None)` when the file has no block at all.
+type TomlPairs = Vec<(String, String)>;
+
+fn toml_front(text: &str) -> Result<Option<TomlPairs>, String> {
+    let Some(rest) = text.strip_prefix("+++\n") else {
+        return Ok(None);
+    };
+    let mut pairs: TomlPairs = Vec::new();
+    let mut lines = rest.lines();
+    loop {
+        let Some(line) = lines.next() else {
+            return Err("the `+++` front matter is never closed".to_string());
+        };
+        let line = line.trim();
+        if line == "+++" {
+            return Ok(Some(pairs));
+        }
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (key, value) = line
+            .split_once('=')
+            .ok_or_else(|| format!("front matter line `{line}` is not `key = value`"))?;
+        let key = key.trim();
+        if key.is_empty()
+            || !key
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        {
+            return Err(format!("front matter key `{key}` is not a bare key"));
+        }
+        let mut value = value.trim().to_string();
+        let (open, close) = match value.chars().next() {
+            Some('[') => ('[', ']'),
+            Some('{') => ('{', '}'),
+            _ => (' ', ' '),
+        };
+        while open != ' ' && !value.contains(close) {
+            let Some(more) = lines.next() else {
+                return Err(format!("front matter value of `{key}` is never closed"));
+            };
+            value.push(' ');
+            value.push_str(more.trim());
+        }
+        if value.is_empty() {
+            return Err(format!("front matter key `{key}` has no value"));
+        }
+        if pairs.iter().any(|(k, _)| k == key) {
+            return Err(format!("front matter key `{key}` is given twice"));
+        }
+        pairs.push((key.to_string(), value));
+    }
+}
+
+/// A TOML basic string value: `"text"`.
+fn toml_string(raw: &str) -> Option<&str> {
+    let inner = raw.strip_prefix('"')?.strip_suffix('"')?;
+    (!inner.contains(['"', '\\'])).then_some(inner)
+}
+
+fn toml_strings(raw: &str) -> Option<Vec<&str>> {
+    let inner = raw.strip_prefix('[')?.strip_suffix(']')?.trim();
+    if inner.is_empty() {
+        return Some(Vec::new());
+    }
+    inner
+        .trim_end_matches(',')
+        .split(',')
+        .map(|item| toml_string(item.trim()))
+        .collect()
+}
+
+fn pair<'a>(pairs: &'a TomlPairs, key: &str) -> Option<&'a str> {
+    pairs
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.as_str())
+}
+
+fn is_date(text: &str) -> bool {
+    let b = text.as_bytes();
+    b.len() == 10
+        && b.iter().enumerate().all(|(i, c)| {
+            if i == 4 || i == 7 {
+                *c == b'-'
+            } else {
+                c.is_ascii_digit()
+            }
+        })
+}
+
+/// The status a map's front matter gives, or `legacy` for no block.
+fn map_status(text: &str, at: &str) -> Result<String, Cause> {
+    let pairs = match toml_front(text) {
+        Ok(None) => return Ok("legacy".to_string()),
+        Ok(Some(pairs)) => pairs,
+        Err(why) => {
+            return Err(programme_cause(format!(
+                "{at} front matter does not parse: {why}"
+            )))
+        }
+    };
+    if let Some((unknown, _)) = pairs
+        .iter()
+        .find(|(k, _)| !matches!(k.as_str(), "status" | "approved" | "pause"))
+    {
+        return Err(programme_cause(format!(
+            "{at} front matter has an unknown key `{unknown}`, so it authorises nothing"
+        )));
+    }
+    let status = pair(&pairs, "status")
+        .and_then(toml_string)
+        .ok_or_else(|| programme_cause(format!("{at} front matter has no valid `status`")))?;
+    match status {
+        "standing" => Ok(status.to_string()),
+        "approved" => {
+            let dated = pair(&pairs, "approved")
+                .and_then(toml_string)
+                .is_some_and(is_date);
+            if dated {
+                Ok(status.to_string())
+            } else {
+                Err(programme_cause(format!(
+                    "{at} is `approved` without a quoted `approved = \"YYYY-MM-DD\"` date"
+                )))
+            }
+        }
+        other => Err(programme_cause(format!(
+            "the programme map {at} has status `{other}`, not approved or standing"
+        ))),
+    }
+}
+
+/// Whether the branch's first landed plan names an open ticket of an
+/// approved or standing programme map (ADR-0098).
+///
+/// `Ok(None)` when the plan names no `ticket:` (or there is no plan to read):
+/// the other paths decide, silently. `Err` when it names one that does not
+/// cover the push, with the reason. No fetch: the map is read at the map
+/// repository's default branch as this checkout last saw it.
+pub(crate) fn programme_of(repo: &Path, commit: &str) -> Result<Option<Pass>, Cause> {
+    let Some(base) = greenbelay_guard::stale::remote_of(repo)
+        .and_then(|r| greenbelay_guard::stale::default_base(repo, &r))
+    else {
+        return Ok(None);
+    };
+    let Some(from) = git(repo, &["merge-base", &base, commit]) else {
+        return Ok(None);
+    };
+    let Some((added, path)) = first_plan(repo, &from, commit) else {
+        return Ok(None);
+    };
+    let Some(text) = greenbelay_guard::git::stdout_in(repo, &["show", &format!("{added}:{path}")])
+    else {
+        return Ok(None);
+    };
+    let (front, _) = crate::plans::split_front_matter(&text);
+    let Some(key) = crate::plans::field(front, "ticket").filter(|k| !k.is_empty()) else {
+        return Ok(None);
+    };
+    let (map_repo, slug, id) = parse_ticket_key(&key)?;
+    let names = checkout_names(repo);
+    let dir = if names.iter().any(|n| n == map_repo) {
+        repo.to_path_buf()
+    } else {
+        let sibling = repo
+            .parent()
+            .map(|p| p.join(map_repo))
+            .unwrap_or_else(|| PathBuf::from(map_repo));
+        if !sibling.is_dir() {
+            return Err(programme_cause(format!(
+                "the map repository `{map_repo}` is not a checkout beside this one: {} does not exist",
+                sibling.display()
+            )));
+        }
+        sibling
+    };
+    let map_base = greenbelay_guard::stale::remote_of(&dir)
+        .and_then(|r| greenbelay_guard::stale::default_base(&dir, &r))
+        .ok_or_else(|| {
+            programme_cause(format!(
+                "{} has no default remote branch to read the map from",
+                dir.display()
+            ))
+        })?;
+    let map_path = format!("docs/programmes/{slug}/map.md");
+    let ticket_path = format!("docs/programmes/{slug}/{id}.md");
+    let read = |file: &str| {
+        map_git(&dir, &["show", &format!("{map_base}:{file}")]).ok_or_else(|| {
+            programme_cause(format!(
+                "{file} cannot be read at {map_base} of {} (missing, or git timed out)",
+                dir.display()
+            ))
+        })
+    };
+    let map_text = read(&map_path)?;
+    let status = map_status(&map_text, &map_path)?;
+    let ticket_text = read(&ticket_path)?;
+    ticket_covers(&ticket_text, &ticket_path, &names)?;
+    let map = map_git(&dir, &["rev-parse", &map_base])
+        .map(|s| s.trim().chars().take(12).collect::<String>())
+        .unwrap_or_else(|| "-".to_string());
+    Ok(Some(Pass { key, status, map }))
+}
+
+/// A ticket covers the push when its front matter parses, it is open, and its
+/// `repos` names the pushed repository.
+fn ticket_covers(text: &str, at: &str, names: &[String]) -> Result<(), Cause> {
+    let pairs = match toml_front(text) {
+        Ok(Some(pairs)) => pairs,
+        Ok(None) => {
+            return Err(programme_cause(format!("{at} has no `+++` front matter")));
+        }
+        Err(why) => {
+            return Err(programme_cause(format!(
+                "{at} front matter does not parse: {why}"
+            )));
+        }
+    };
+    if let Some(raw) = pair(&pairs, "status") {
+        match toml_string(raw) {
+            Some("open") => {}
+            Some(other) => {
+                return Err(programme_cause(format!(
+                    "the ticket {at} has status `{other}`, not open"
+                )));
+            }
+            None => {
+                return Err(programme_cause(format!(
+                    "the ticket {at} has a `status` that is not a quoted string"
+                )));
+            }
+        }
+    }
+    let repos = pair(&pairs, "repos")
+        .and_then(toml_strings)
+        .ok_or_else(|| programme_cause(format!("the ticket {at} has no valid `repos` list")))?;
+    if repos.iter().any(|r| names.iter().any(|n| n == r)) {
+        Ok(())
+    } else {
+        Err(programme_cause(format!(
+            "the ticket {at} lists repos {repos:?}, not this repository ({})",
+            names.first().map(String::as_str).unwrap_or("?")
+        )))
+    }
 }
 
 /// The journal detail of a declared reason: the plan, the commit and the
