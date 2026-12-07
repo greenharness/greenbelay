@@ -2120,7 +2120,7 @@ fn register_open_reports_opened_false_and_still_exits_0_when_the_opener_fails() 
     assert_eq!(r["opened"], serde_json::Value::Bool(false));
 }
 
-// --- programme tickets (ADR-0098) -------------------------------------------
+// programme tickets (ADR-0098)
 
 const APPROVED_MAP: &str = "+++\nstatus = \"approved\"\napproved = \"2026-12-01\"\n+++\n# Map\n";
 const OPEN_TICKET: &str = "+++\ntype = \"decision\"\nmode = \"agent\"\nstatus = \"open\"\nblocked_by = []\nrepos = [\"app\"]\n+++\n# T\n";
