@@ -2119,3 +2119,444 @@ fn register_open_reports_opened_false_and_still_exits_0_when_the_opener_fails() 
     let r = register_opening("opened-false", "false {}");
     assert_eq!(r["opened"], serde_json::Value::Bool(false));
 }
+
+// programme tickets (ADR-0098)
+
+const APPROVED_MAP: &str = "+++\nstatus = \"approved\"\napproved = \"2026-12-01\"\n+++\n# Map\n";
+const OPEN_TICKET: &str = "+++\ntype = \"decision\"\nmode = \"agent\"\nstatus = \"open\"\nblocked_by = []\nrepos = [\"app\"]\n+++\n# T\n";
+
+fn ticket_with(status_line: &str, repos: &str) -> String {
+    format!("+++\ntype = \"decision\"\nmode = \"agent\"\n{status_line}blocked_by = []\nrepos = {repos}\n+++\n# T\n")
+}
+
+/// Commit `files` to `main` of the work checkout, publish it, and start a
+/// fresh `feat/x` from it.
+fn map_on_main(w: &World, files: &[(&str, &str)]) {
+    git(&w.work, &["checkout", "-q", "main"]);
+    for (path, body) in files {
+        w.commit(path, body);
+    }
+    git(&w.work, &["push", "-q", "origin", "main"]);
+    git(&w.work, &["checkout", "-q", "-B", "feat/x"]);
+}
+
+/// A checkout `name` beside the work checkout, with `files` on its `main`.
+fn sibling_map(w: &World, name: &str, files: &[(&str, &str)]) {
+    let dir = w.root.join(name);
+    let remote = w.root.join(format!("{name}-remote.git"));
+    std::fs::create_dir_all(&dir).unwrap();
+    Command::new("git")
+        .args(["init", "-q", "--bare", "--template="])
+        .arg(&remote)
+        .output()
+        .unwrap();
+    git(&dir, &["init", "-q", "-b", "main", "--template=", "."]);
+    git(&dir, &["config", "user.email", "t@t"]);
+    git(&dir, &["config", "user.name", "t"]);
+    for (path, body) in files {
+        let p = dir.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    }
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-qm", "map"]);
+    git(
+        &dir,
+        &["remote", "add", "origin", &remote.display().to_string()],
+    );
+    git(&dir, &["push", "-q", "origin", "main"]);
+}
+
+fn land_plan_naming(w: &World, ticket: &str) {
+    w.commit(
+        "docs/plans/2026-12-07-small.md",
+        &format!("---\nstatus: active\nbranch: feat/x\nticket: {ticket}\n---\n\n# Small\n"),
+    );
+    w.commit("app/routes/home.tsx", "export default 1\n");
+}
+
+/// The push hook's stdout and stderr for `git push` of `refs`.
+fn push_of(w: &World, refs: &str) -> (String, String) {
+    let (_, out, err) = push_with_code(w, refs);
+    (out, err)
+}
+
+/// [`push_of`] with the hook's exit code.
+fn push_with_code(w: &World, refs: &str) -> (i32, String, String) {
+    let payload = serde_json::json!({
+        "hook_event_name": "PreToolUse", "tool_name": "Bash",
+        "cwd": w.work, "session_id": "s", "prompt_id": "p1",
+        "tool_use_id": "push1", "permission_mode": "default",
+        "tool_input": {"command": format!("git push -u origin {refs}")}
+    });
+    w.run(&["hook"], Some(&payload.to_string()))
+}
+
+fn assert_covered(w: &World, key: &str) {
+    let (code, out, err) = push_with_code(w, "feat/x");
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(!out.contains("greenbelay/push-preview"), "{out} {err}");
+    assert!(!err.contains("cause:"), "{err}");
+    let journal = w.journal();
+    let line = journal
+        .lines()
+        .find(|l| l.contains(" programme "))
+        .unwrap_or_else(|| panic!("a programme line: {journal}"));
+    assert!(line.contains(key), "{line}");
+    assert!(line.contains("map="), "{line}");
+}
+
+fn assert_held(w: &World, cause: &str) {
+    let (out, err) = push_of(w, "feat/x");
+    assert!(out.contains("greenbelay/push-preview"), "{out} {err}");
+    assert!(err.contains("cause: "), "{err}");
+    assert!(err.contains("fix: "), "{err}");
+    assert!(err.contains(cause), "wanted `{cause}` in {err}");
+    assert!(!w.journal().contains(" programme "), "{}", w.journal());
+}
+
+fn held_by_map(files: &[(&str, &str)], ticket: &str, cause: &str, name: &str) {
+    let w = World::new(name);
+    map_on_main(&w, files);
+    land_plan_naming(&w, ticket);
+    assert_held(&w, cause);
+}
+
+#[test]
+fn an_approved_map_covers_an_open_ticket() {
+    let w = World::new("prog-approved");
+    map_on_main(
+        &w,
+        &[
+            ("docs/programmes/p/map.md", APPROVED_MAP),
+            ("docs/programmes/p/t01.md", OPEN_TICKET),
+        ],
+    );
+    land_plan_naming(&w, "app:p/t01");
+    assert_covered(&w, "app:p/t01 status=approved");
+}
+
+#[test]
+fn a_standing_map_a_legacy_map_and_a_ticket_with_no_status_cover() {
+    let w = World::new("prog-standing");
+    map_on_main(
+        &w,
+        &[
+            (
+                "docs/programmes/p/map.md",
+                "+++\nstatus = \"standing\"\n+++\n# Map\n",
+            ),
+            ("docs/programmes/p/t01.md", OPEN_TICKET),
+        ],
+    );
+    land_plan_naming(&w, "app:p/t01");
+    assert_covered(&w, "status=standing");
+
+    let w = World::new("prog-legacy");
+    map_on_main(
+        &w,
+        &[
+            ("docs/programmes/p/map.md", "# Map\n"),
+            ("docs/programmes/p/t01.md", OPEN_TICKET),
+        ],
+    );
+    land_plan_naming(&w, "app:p/t01");
+    assert_covered(&w, "status=legacy");
+
+    let w = World::new("prog-no-status");
+    map_on_main(
+        &w,
+        &[
+            ("docs/programmes/p/map.md", APPROVED_MAP),
+            ("docs/programmes/p/t01.md", &ticket_with("", "[\"app\"]")),
+        ],
+    );
+    land_plan_naming(&w, "app:p/t01");
+    assert_covered(&w, "app:p/t01");
+}
+
+#[test]
+fn a_map_in_a_sibling_checkout_covers() {
+    let w = World::new("prog-sibling");
+    sibling_map(
+        &w,
+        "maprepo",
+        &[
+            ("docs/programmes/p/map.md", APPROVED_MAP),
+            ("docs/programmes/p/t01.md", OPEN_TICKET),
+        ],
+    );
+    land_plan_naming(&w, "maprepo:p/t01");
+    assert_covered(&w, "maprepo:p/t01");
+}
+
+#[test]
+fn a_programme_ticket_covers_picked_mockup_screens() {
+    let w = World::new("prog-mockup");
+    map_on_main(
+        &w,
+        &[
+            ("docs/programmes/p/map.md", APPROVED_MAP),
+            ("docs/programmes/p/t01.md", OPEN_TICKET),
+        ],
+    );
+    land_plan_naming(&w, "app:p/t01");
+    w.commit("docs/mockups/home/a.dc.html", "<html></html>\n");
+    assert_covered(&w, "app:p/t01");
+}
+
+#[test]
+fn a_map_that_is_not_approved_or_standing_holds() {
+    for (name, front) in [
+        ("proposed", "+++\nstatus = \"proposed\"\n+++\n"),
+        ("abandoned", "+++\nstatus = \"abandoned\"\n+++\n"),
+        (
+            "done",
+            "+++\nstatus = \"done\"\napproved = \"2026-12-01\"\n+++\n",
+        ),
+    ] {
+        held_by_map(
+            &[
+                ("docs/programmes/p/map.md", front),
+                ("docs/programmes/p/t01.md", OPEN_TICKET),
+            ],
+            "app:p/t01",
+            &format!("status `{name}`"),
+            &format!("prog-map-{name}"),
+        );
+    }
+    // A proposed map with CRLF line endings is read as a block, never as
+    // a legacy map.
+    held_by_map(
+        &[
+            (
+                "docs/programmes/p/map.md",
+                "+++\r\nstatus = \"proposed\"\r\n+++\r\n# Map\r\n",
+            ),
+            ("docs/programmes/p/t01.md", OPEN_TICKET),
+        ],
+        "app:p/t01",
+        "status `proposed`",
+        "prog-map-crlf-proposed",
+    );
+    held_by_map(
+        &[
+            ("docs/programmes/p/map.md", "+++\nstatus = approved\n+++\n"),
+            ("docs/programmes/p/t01.md", OPEN_TICKET),
+        ],
+        "app:p/t01",
+        "no valid `status`",
+        "prog-map-bad",
+    );
+    held_by_map(
+        &[
+            (
+                "docs/programmes/p/map.md",
+                "+++\nstatus = \"approved\"\n+++\n",
+            ),
+            ("docs/programmes/p/t01.md", OPEN_TICKET),
+        ],
+        "app:p/t01",
+        "date",
+        "prog-map-undated",
+    );
+    held_by_map(
+        &[
+            (
+                "docs/programmes/p/map.md",
+                "+++\nstatus \"approved\"\n+++\n",
+            ),
+            ("docs/programmes/p/t01.md", OPEN_TICKET),
+        ],
+        "app:p/t01",
+        "does not parse",
+        "prog-map-unparsed",
+    );
+}
+
+#[test]
+fn a_missing_map_or_ticket_file_holds() {
+    held_by_map(
+        &[("docs/programmes/p/t01.md", OPEN_TICKET)],
+        "app:p/t01",
+        "docs/programmes/p/map.md cannot be read",
+        "prog-no-map",
+    );
+    held_by_map(
+        &[("docs/programmes/p/map.md", APPROVED_MAP)],
+        "app:p/t01",
+        "docs/programmes/p/t01.md cannot be read",
+        "prog-no-ticket",
+    );
+}
+
+#[test]
+fn a_ticket_that_is_not_open_holds() {
+    for status in ["closed", "out-of-scope", "done", "abandoned", "unknown"] {
+        held_by_map(
+            &[
+                ("docs/programmes/p/map.md", APPROVED_MAP),
+                (
+                    "docs/programmes/p/t01.md",
+                    &ticket_with(&format!("status = \"{status}\"\n"), "[\"app\"]"),
+                ),
+            ],
+            "app:p/t01",
+            &format!("status `{status}`"),
+            &format!("prog-ticket-{status}"),
+        );
+    }
+}
+
+#[test]
+fn malformed_ticket_metadata_or_repos_holds() {
+    held_by_map(
+        &[
+            ("docs/programmes/p/map.md", APPROVED_MAP),
+            ("docs/programmes/p/t01.md", "+++\nstatus open\n+++\n"),
+        ],
+        "app:p/t01",
+        "does not parse",
+        "prog-ticket-bad",
+    );
+    held_by_map(
+        &[
+            ("docs/programmes/p/map.md", APPROVED_MAP),
+            ("docs/programmes/p/t01.md", "# no front matter\n"),
+        ],
+        "app:p/t01",
+        "no `+++` front matter",
+        "prog-ticket-none",
+    );
+    held_by_map(
+        &[
+            ("docs/programmes/p/map.md", APPROVED_MAP),
+            (
+                "docs/programmes/p/t01.md",
+                &ticket_with("status = \"open\"\n", "[\"other\"]"),
+            ),
+        ],
+        "app:p/t01",
+        "not this repository",
+        "prog-ticket-repos",
+    );
+}
+
+#[test]
+fn a_malformed_or_traversing_key_holds() {
+    for (i, key) in [
+        "app:p",
+        "app:P/t01",
+        "../x:a/b",
+        "app:a/../b",
+        "app:./t01",
+        ":p/t01",
+    ]
+    .iter()
+    .enumerate()
+    {
+        held_by_map(
+            &[
+                ("docs/programmes/p/map.md", APPROVED_MAP),
+                ("docs/programmes/p/t01.md", OPEN_TICKET),
+            ],
+            key,
+            "ticket:",
+            &format!("prog-key-{i}"),
+        );
+    }
+}
+
+#[test]
+fn a_missing_sibling_checkout_holds_naming_the_path() {
+    let w = World::new("prog-no-sibling");
+    land_plan_naming(&w, "nowhere:p/t01");
+    assert_held(&w, "`nowhere` is not a checkout beside this one");
+}
+
+#[test]
+fn a_worktree_elsewhere_finds_the_map_beside_its_primary_checkout() {
+    let w = World::new("prog-wt-elsewhere");
+    sibling_map(
+        &w,
+        "maprepo",
+        &[
+            ("docs/programmes/p/map.md", APPROVED_MAP),
+            ("docs/programmes/p/t01.md", OPEN_TICKET),
+        ],
+    );
+    // A linked worktree in a directory with no sibling checkouts, as a
+    // relais or temp-directory ticket worktree is.
+    let elsewhere = w.root.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let wt = elsewhere.join("app-wt-t01");
+    git(
+        &w.work,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feat/wt",
+            &wt.display().to_string(),
+            "main",
+        ],
+    );
+    for (path, body) in [
+        (
+            "docs/plans/2026-12-07-small.md",
+            "---\nstatus: active\nbranch: feat/wt\nticket: maprepo:p/t01\n---\n\n# Small\n",
+        ),
+        ("app/routes/home.tsx", "export default 1\n"),
+    ] {
+        let f = wt.join(path);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, body).unwrap();
+        git(&wt, &["add", path]);
+        git(&wt, &["commit", "-q", "-m", path]);
+    }
+    let payload = serde_json::json!({
+        "hook_event_name": "PreToolUse", "tool_name": "Bash",
+        "cwd": wt, "session_id": "s", "prompt_id": "p1",
+        "tool_use_id": "push1", "permission_mode": "default",
+        "tool_input": {"command": "git push -u origin feat/wt"}
+    });
+    let (code, out, err) = w.run(&["hook"], Some(&payload.to_string()));
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(!out.contains("greenbelay/push-preview"), "{out} {err}");
+    assert!(w.journal().contains("maprepo:p/t01"), "{}", w.journal());
+}
+
+#[test]
+fn a_branch_with_no_ticket_holds_without_a_cause() {
+    let w = World::new("prog-no-ticket-key");
+    w.commit(
+        "docs/plans/2026-12-07-small.md",
+        "---\nstatus: active\n---\n\n# Small\n",
+    );
+    w.commit("app/routes/home.tsx", "export default 1\n");
+    let (out, err) = push_of(&w, "feat/x");
+    assert!(out.contains("greenbelay/push-preview"), "{out}");
+    assert!(!err.contains("cause:"), "{err}");
+}
+
+#[test]
+fn a_mixed_push_stays_held_in_both_orders_and_journals_no_programme() {
+    for (i, refs) in ["feat/x feat/y", "feat/y feat/x"].iter().enumerate() {
+        let w = World::new(&format!("prog-mixed-{i}"));
+        map_on_main(
+            &w,
+            &[
+                ("docs/programmes/p/map.md", APPROVED_MAP),
+                ("docs/programmes/p/t01.md", OPEN_TICKET),
+            ],
+        );
+        land_plan_naming(&w, "app:p/t01");
+        git(&w.work, &["checkout", "-q", "-b", "feat/y", "main"]);
+        w.commit("app/routes/other.tsx", "export default 2\n");
+        git(&w.work, &["checkout", "-q", "feat/x"]);
+        let (out, _) = push_of(&w, refs);
+        assert!(out.contains("greenbelay/push-preview"), "{out}");
+        assert!(!w.journal().contains(" programme "), "{}", w.journal());
+    }
+}

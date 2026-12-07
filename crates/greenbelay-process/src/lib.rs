@@ -31,6 +31,7 @@ pub mod plan_time;
 pub mod plan_words;
 pub mod plans;
 pub mod preview;
+pub mod programme;
 pub mod provenance;
 pub mod push_browser_check;
 pub mod push_preview;

@@ -36,6 +36,7 @@
 //! whether the call arrived pre-answered; a pre-answered marked question never
 //! approves, and under `deny` it is refused before it runs.
 
+use crate::programme::{programme_of, Cause};
 use greenbelay_guard::names::BIN;
 use std::path::{Path, PathBuf};
 
@@ -469,7 +470,7 @@ pub fn is_comment_line(line: &str) -> bool {
     false
 }
 
-fn git(dir: &Path, args: &[&str]) -> Option<String> {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<String> {
     greenbelay_guard::git::stdout_in(dir, args).filter(|s| !s.is_empty())
 }
 
@@ -512,6 +513,7 @@ pub fn needs_preview(
             }
             let mut any_ui = false;
             let mut evidenced = false;
+            let mut programmes: Vec<String> = Vec::new();
             for t in targets.iter().filter(|t| t.kind == Kind::Branch) {
                 let Some(stands) = standing(&repo, t) else {
                     return if stance == Stance::Deny {
@@ -527,15 +529,28 @@ pub fn needs_preview(
                         note("evidence", "-", &repo.to_string_lossy(), &detail);
                         evidenced = true;
                     }
-                    Standing::Approval { mockup } => {
+                    Standing::Programme(detail) => {
+                        any_ui = true;
+                        programmes.push(detail);
+                    }
+                    Standing::Approval { mockup, cause } => {
                         any_ui = true;
                         if !approved(&repo, &t.src) {
+                            if let Some(cause) = cause {
+                                eprintln!("cause: {}", cause.cause);
+                                eprintln!("fix: {}", cause.fix);
+                            }
                             return Ok(Needs::Unapproved { mockup });
                         }
                     }
                 }
             }
-            if evidenced {
+            for detail in &programmes {
+                note("programme", "-", &repo.to_string_lossy(), detail);
+            }
+            if !programmes.is_empty() {
+                Err("every interface change is covered by a programme ticket or an approval")
+            } else if evidenced {
                 Err("the plan the person approved declares the preview's evidence")
             } else if any_ui {
                 Err("every interface change is approved")
@@ -555,7 +570,14 @@ enum Standing {
     Evidence(String),
     /// An interface change that needs the person's approval; `mockup` when
     /// a picked mockup's screens are listed or cannot be listed.
-    Approval { mockup: bool },
+    Approval {
+        mockup: bool,
+        /// Why a programme ticket the plan names does not cover the push.
+        cause: Option<Cause>,
+    },
+    /// The landed plan names an open ticket of an approved or standing
+    /// programme map (ADR-0098); the journal detail.
+    Programme(String),
 }
 
 /// The standing of a branch target, or `None` when its files cannot be
@@ -565,6 +587,11 @@ fn standing(repo: &Path, t: &Target) -> Option<Standing> {
     if !carries_ui(repo, t)? {
         return Some(Standing::NoUi);
     }
+    let cause = match programme_of(repo, &t.src) {
+        Ok(Some(pass)) => return Some(Standing::Programme(pass.detail())),
+        Ok(None) => None,
+        Err(cause) => Some(cause),
+    };
     let screens = mockup_screens(repo, &t.src);
     if matches!(&screens, Ok(s) if s.is_empty()) {
         if let Some(detail) = evidence_of(repo, &t.src) {
@@ -573,6 +600,7 @@ fn standing(repo: &Path, t: &Target) -> Option<Standing> {
     }
     Some(Standing::Approval {
         mockup: screens.map_or(true, |s| !s.is_empty()),
+        cause,
     })
 }
 
@@ -588,6 +616,7 @@ pub enum Outcome {
     Approved,
     Evidence,
     NotRequired,
+    Programme,
 }
 
 impl Outcome {
@@ -596,6 +625,7 @@ impl Outcome {
             Outcome::Approved => "approved",
             Outcome::Evidence => "evidence",
             Outcome::NotRequired => "not-required",
+            Outcome::Programme => "programme",
         }
     }
 }
@@ -607,6 +637,7 @@ pub(crate) fn outcome(repo: &Path, t: &Target) -> Option<Outcome> {
     match standing(repo, t)? {
         Standing::NoUi => Some(Outcome::NotRequired),
         Standing::Evidence(_) => Some(Outcome::Evidence),
+        Standing::Programme(_) => Some(Outcome::Programme),
         Standing::Approval { .. } => approval_of(repo, &t.src).map(|_| Outcome::Approved),
     }
 }
@@ -750,7 +781,7 @@ impl Registration {
 /// The names a person knows a checkout by, most specific first: its
 /// directory, the main worktree's directory (a task worktree is
 /// `app-wt-x`; the person calls it `app`), and the origin repository's name.
-fn checkout_names(repo: &Path) -> Vec<String> {
+pub(crate) fn checkout_names(repo: &Path) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut push = |s: &str| {
         let s = s.trim();
@@ -1904,7 +1935,7 @@ pub(crate) fn declared_reason(text: &str, section: &str, prefix: &str) -> Option
 
 /// The first plan the branch adds: `(commit, path)` of the earliest
 /// `docs/plans/<name>` added in `from..commit`.
-fn first_plan(repo: &Path, from: &str, commit: &str) -> Option<(String, String)> {
+pub(crate) fn first_plan(repo: &Path, from: &str, commit: &str) -> Option<(String, String)> {
     let log = git(
         repo,
         &[
