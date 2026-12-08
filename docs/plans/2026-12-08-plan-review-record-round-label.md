@@ -12,7 +12,7 @@ plan-id: p-01M9BB91F8DX5FYDQ61NDNB8E3
 👉 **Decide:** none (programme ticket; the map's approval covers it).
 📍 greenbelay · 1 phase · next: implement. Panel: backend, rust, tui, unix (sonnet-5-5), codex.
 **Changed by review:** pilot made able to fail; wording and listed form fixed; tests widened.
-**Verdicts:** backend, tui approve; rust, unix, codex approve-with-changes; 4 carried into implementation; remove 0, merge 0.
+**Verdicts:** backend, tui approve; rust, unix, codex approve-with-changes; 4 carried into implementation; words 491 → 582 (×1.19); remove 0, merge 0.
 📄 Full reviews: [sidecar](2026-12-08-plan-review-record-round-label.reviews.md)
 
 ## Picture
@@ -84,4 +84,17 @@ and one third-body row, and read as "round 3" for all seven.
   binary prints `round 3`; the built one prints
   `round 1: 4; round 2: 4; body 3 after round 2: 1` and no `round 3`.
 
-<!-- panel: repos=greenbelay -->
+## Decision log
+- 2026-12-08 — programme ticket: no ExitPlanMode; the map's approval covers it.
+- 2026-12-08 — the four carried points are built: tests for each, and `last plan` follows the last written row's plan id.
+
+## Outcome
+Observed 2026-12-08.
+- New and changed tests on the old source → fail → 8 failed, 33 passed (`wrote 5 rows (round 3, …)`).
+- The same tests with the change → pass → 41 passed.
+- Repository checks (relais run-66222c82d604c-1222d) → pass → accepted.
+- Pilot, installed 6.27.1 → says round 3 → `wrote 9 rows (round 3, plan 1146d37bc9cb)`.
+- Pilot, built binary → no round 3 → `wrote 9 rows (round 1: 4; round 2: 4; body 3 after round 2: 1; last plan 1146d37bc9cb)`; both exit 0.
+- Both pilot ledgers → same rows → 9 and 9, identical apart from `recorded_at`; the stub's directories removed.
+
+<!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix,codex body-sha=1161a8d0ee39 -->

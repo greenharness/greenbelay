@@ -710,6 +710,16 @@ struct Placement {
     first: String,
 }
 
+/// What a body at position `round` of its plan is called on stderr. Only two
+/// rounds exist, so a later body is named as one that follows them; the
+/// ledger keeps the position.
+fn round_label(round: usize) -> String {
+    match round {
+        0..=2 => format!("round {round}"),
+        _ => format!("body {round} after round 2"),
+    }
+}
+
 /// The saved body of `plan_id`'s round 1, when the ledger has one.
 pub(crate) fn round1_body(plan_id: &PlanId) -> Option<String> {
     let store = greenbelay_guard::journal::dir()?.join("plan-review");
@@ -895,10 +905,12 @@ fn record_locked(
     // (round, body) of every row this call writes: a round counts within
     // its plan id, so it no longer indexes the transcript's bodies.
     let mut written: BTreeSet<(usize, String)> = BTreeSet::new();
-    // The row written last: the round `said` names.
+    // The row written last: `said` names a body of its plan.
     let mut last_written: Option<(usize, String)> = None;
     let mut written_roles: BTreeSet<&str> = BTreeSet::new();
     let mut count = 0;
+    // Rows appended per round, for `said`.
+    let mut rows_per_round: BTreeMap<usize, usize> = BTreeMap::new();
     // The findings on stdin are this call's merge: they belong to the
     // highest round it writes, which is not always the transcript's top.
     let attach_round = found
@@ -969,6 +981,7 @@ fn record_locked(
             written_roles.insert(l.role.as_str());
         }
         count += 1;
+        *rows_per_round.entry(round).or_default() += 1;
     }
     if count > 0 {
         let mut f =
@@ -1024,7 +1037,10 @@ fn record_locked(
     for (round, sha) in &written {
         let (round, sha) = (*round, sha.as_str());
         if plan_sha != sha {
-            eprintln!("body of round {round} not saved: the plan changed since it was reviewed");
+            eprintln!(
+                "plan text of {} not saved: the plan changed since it was reviewed",
+                round_label(round)
+            );
             continue;
         }
         match create_body(&bodies.join(format!("{sha}.md"))) {
@@ -1049,17 +1065,33 @@ fn record_locked(
         missing = true;
     }
 
+    // Round numbers of different plan ids are not comparable, so the body
+    // named is the highest one written for the last written row's plan.
     let (round, sha) = match &last_written {
-        Some((r, s)) => (*r, s.as_str()),
+        Some((r, s)) => {
+            let plan_id = place(s).plan_id;
+            written
+                .iter()
+                .rev()
+                .find(|(_, other)| place(other).plan_id == plan_id)
+                .map_or((*r, s.as_str()), |(r, s)| (*r, s.as_str()))
+        }
         None => (place(shas[top - 1]).round, shas[top - 1]),
     };
-    let mut said = if count > 0 {
-        format!("wrote {count} rows (round {round}, plan {})\n", &sha[..12])
+    let label = round_label(round);
+    let mut said = if rows_per_round.len() > 1 {
+        let listed: String = rows_per_round
+            .iter()
+            .map(|(round, rows)| format!("{}: {rows}; ", round_label(*round)))
+            .collect();
+        format!("wrote {count} rows ({listed}last plan {})\n", &sha[..12])
+    } else if count > 0 {
+        format!("wrote {count} rows ({label}, plan {})\n", &sha[..12])
     } else if missing {
-        format!("no rows written for round {round} of {}\n", &sha[..12])
+        format!("no rows written for {label} of {}\n", &sha[..12])
     } else {
         format!(
-            "already recorded round {round} of {}; nothing written\n",
+            "already recorded {label} of {}; nothing written\n",
             &sha[..12]
         )
     };
