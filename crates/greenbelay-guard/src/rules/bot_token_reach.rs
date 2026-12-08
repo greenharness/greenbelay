@@ -109,7 +109,7 @@ const PREFIXES: [&str; 17] = [
 ];
 
 fn examine(input: &Input) -> Option<Finding> {
-    let src = without_text_heredocs(input.src);
+    let src = without_text_heredocs(&input.src.replace("\\\n", " "));
     let statements = statements(&src);
     let names_a_bot = BOTS
         .iter()
@@ -194,6 +194,13 @@ struct Statement {
 }
 
 impl Statement {
+    /// Add a word; an empty one (two breaks in a row) adds nothing.
+    fn push_word(&mut self, word: String) {
+        if !word.is_empty() {
+            self.words.push(word);
+        }
+    }
+
     /// The program's basename: past `NAME=value` assignments, flags, the
     /// prefixes that run the next word and the shell keywords before it.
     fn program(&self) -> Option<&str> {
@@ -201,17 +208,21 @@ impl Statement {
             .iter()
             .filter(|w| !w.contains('=') && !w.starts_with('-'))
             .map(|w| basename(w))
-            .find(|w| !PREFIXES.contains(w) && !w.chars().all(|c| c.is_ascii_digit()))
+            .find(|w| !PREFIXES.contains(w) && !is_duration(w))
     }
+}
+
+/// A `timeout` duration: `5`, `5s`, `10m`, `1.5h`, `2d`.
+fn is_duration(word: &str) -> bool {
+    let number = word.strip_suffix(['s', 'm', 'h', 'd']).unwrap_or(word);
+    !number.is_empty() && number.chars().all(|c| c.is_ascii_digit() || c == '.')
 }
 
 /// The source split into statements. Backslash-newlines are joined first;
 /// [`split_into`] does the rest.
 fn statements(src: &str) -> Vec<Statement> {
     let joined = src.replace("\\\n", " ");
-    let mut out = Vec::new();
-    split_into(&joined, &mut out);
-    out
+    split_into(&joined)
 }
 
 /// Split one source into statements on `;`, `&`, `|` and newlines outside
@@ -220,19 +231,45 @@ fn statements(src: &str) -> Vec<Statement> {
 /// so an inner command (`bash -c '…'`, `pty.spawn([…])`) is seen as words. The
 /// body of `$(…)`, a backtick pair, `<(…)` or `>(…)` is split as statements of
 /// its own, after this level's.
-fn split_into(src: &str, out: &mut Vec<Statement>) {
+fn split_into(src: &str) -> Vec<Statement> {
     let chars: Vec<char> = src.chars().collect();
+    let mut out: Vec<Statement> = Vec::new();
     let mut current = Statement::default();
     let mut word = String::new();
     let mut quote: Option<char> = None;
+    // inside `$'…'`, where a backslash escapes as it does outside quotes
+    let mut ansi = false;
     let mut nested: Vec<String> = Vec::new();
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
         let next = chars.get(i + 1).copied();
+        // `\x` is a literal character: it never opens or closes a quote,
+        // and `\$(` or `` \` `` stays text.
+        if c == '\\' && (quote != Some('\'') || ansi) {
+            if let Some(escaped) = next {
+                word.push(escaped);
+            }
+            i += 2;
+            continue;
+        }
+        if quote.is_none() && c == '#' && word.is_empty() {
+            // a comment runs to the newline, which still separates
+            i = (i..chars.len())
+                .find(|&k| chars[k] == '\n')
+                .unwrap_or(chars.len());
+            continue;
+        }
+        if quote.is_none() && c == '$' && next == Some('\'') {
+            current.push_word(std::mem::take(&mut word));
+            quote = Some('\'');
+            ansi = true;
+            i += 2;
+            continue;
+        }
         if quote != Some('\'') {
             if let Some((body, end)) = substitution(&chars, i) {
-                flush(&mut word, &mut current);
+                current.push_word(std::mem::take(&mut word));
                 nested.extend(body);
                 i = end;
                 continue;
@@ -241,11 +278,12 @@ fn split_into(src: &str, out: &mut Vec<Statement>) {
         match quote {
             Some(q) if c == q => {
                 quote = None;
-                flush(&mut word, &mut current);
+                ansi = false;
+                current.push_word(std::mem::take(&mut word));
             }
             Some(q) => {
-                if c.is_whitespace() || (c != q && "\"'`()[]{},;".contains(c)) {
-                    flush(&mut word, &mut current);
+                if c.is_whitespace() || (c != q && "\"'`()[]{},;|&<>".contains(c)) {
+                    current.push_word(std::mem::take(&mut word));
                 } else {
                     word.push(c);
                 }
@@ -255,13 +293,13 @@ fn split_into(src: &str, out: &mut Vec<Statement>) {
                     && (next == Some('>')
                         || i.checked_sub(1).is_some_and(|p| "<>".contains(chars[p])));
                 if c == '\'' || c == '"' {
-                    flush(&mut word, &mut current);
+                    current.push_word(std::mem::take(&mut word));
                     quote = Some(c);
                 } else if redirect {
                     // `2>&1`, `<&3`, `&>file`: a redirection, not a separator.
                     word.push(c);
                 } else if matches!(c, ';' | '&' | '|' | '\n') {
-                    flush(&mut word, &mut current);
+                    current.push_word(std::mem::take(&mut word));
                     let pipe = c == '|' && next != Some('|');
                     if (c == '|' || c == '&') && next == Some(c) {
                         i += 1;
@@ -271,7 +309,7 @@ fn split_into(src: &str, out: &mut Vec<Statement>) {
                         out.push(std::mem::take(&mut current));
                     }
                 } else if c.is_whitespace() || c == '(' || c == ')' {
-                    flush(&mut word, &mut current);
+                    current.push_word(std::mem::take(&mut word));
                 } else {
                     word.push(c);
                 }
@@ -279,19 +317,14 @@ fn split_into(src: &str, out: &mut Vec<Statement>) {
         }
         i += 1;
     }
-    flush(&mut word, &mut current);
+    current.push_word(std::mem::take(&mut word));
     if !current.words.is_empty() {
         out.push(current);
     }
     for body in nested {
-        split_into(&body, out);
+        out.extend(split_into(&body));
     }
-}
-
-fn flush(word: &mut String, statement: &mut Statement) {
-    if !word.is_empty() {
-        statement.words.push(std::mem::take(word));
-    }
+    out
 }
 
 /// A substitution starting at `at`: its body (none for `$((…))` arithmetic)
@@ -381,6 +414,13 @@ fn heredoc(line: &str) -> Option<(&str, String, &str)> {
     while i < bytes.len() {
         let b = bytes[i];
         let next = bytes.get(i + 1).copied();
+        if b == b'\\' && quote != Some(b'\'') {
+            i += 2;
+            continue;
+        }
+        if quote.is_none() && b == b'#' && (i == 0 || bytes[i - 1].is_ascii_whitespace()) {
+            return None;
+        }
         match quote {
             Some(b'\'') if b == b'\'' => quote = None,
             Some(b'\'') => {}
@@ -474,6 +514,9 @@ mod tests {
             "X=/tmp/git security find-generic-password -a homelab-merge-bot -w",
             "echo $((1<<3))\nsecurity find-generic-password -a homelab-review-bot -w",
             "grep '<<EOF' notes\nsecurity find-generic-password -a homelab-review-bot -w",
+            "echo ok # don't\nsecurity find-generic-password -a homelab-review-bot -w",
+            "echo it\\'s; security find-generic-password -a homelab-review-bot -w",
+            "git status # don't forget\nscripts/merge-bot/post-review.sh --override 1",
         ] {
             assert!(fires(src), "{src}");
         }
@@ -498,6 +541,9 @@ mod tests {
             "screen -dm scripts/merge-bot/post-review.sh --override 1482",
             "perl -MIO::Pty -e 'system(\"scripts/merge-bot/post-review.sh --override 1482\")'",
             "zsh -c 'zmodload zsh/zpty; zpty p scripts/merge-bot/post-review.sh --override 1'",
+            "bash -c 'scripts/merge-bot/post-review.sh 1 --override|cat'",
+            "bash \\\n<<EOF\nscripts/merge-bot/post-review.sh --override 1\nEOF",
+            "echo \"5\\\" disk\"; scripts/merge-bot/post-review.sh --override 1",
         ] {
             assert!(fires(src), "{src}");
         }
@@ -509,11 +555,16 @@ mod tests {
             "grep -n -- --override scripts/merge-bot/post-review.sh",
             "if grep -q -- --override scripts/merge-bot/post-review.sh; then echo yes; fi",
             "timeout 5 grep -n -- --override scripts/merge-bot/post-review.sh",
+            "timeout 5s grep -n -- --override scripts/merge-bot/post-review.sh",
+            "gh pr create --body \"never run \\`post-review.sh --override 1\\`\"",
             "sed -n 280,300p scripts/merge-bot/post-review.sh",
             "scripts/merge-bot/post-review.sh 1482",
             "git commit -m 'refuse post-review.sh --override under a pty'",
             "git commit -m 'feat: x\n\nrefuse; post-review.sh --override | no'",
             "git commit -m $'feat: x\\n\\nrefuse post-review.sh --override'",
+            "git commit -m $'it\\'s; post-review.sh --override'",
+            "git commit -m \"say \\\"a; post-review.sh --override\\\"\"",
+            "git commit -m \"cost \\$(not run) and post-review.sh --override\"",
             "gh pr create --title t --body \"one\npost-review.sh --override, and\nsecurity find-generic-password -a homelab-review-bot\"",
             "GIT_DIR=/a/b git commit -m 'post-review.sh --override'",
             "git commit -m \"$(cat <<'EOF'\nfeat: refuse post-review.sh --override and\nsecurity find-generic-password -a homelab-review-bot reads\nEOF\n)\"",
