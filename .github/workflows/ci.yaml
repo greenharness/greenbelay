@@ -257,5 +257,8 @@ jobs:
           git config --global user.email ci@example.com
           git config --global user.name CI
           git config --global init.defaultBranch main
+      # The command of the gate whose signature skips it, which `greengate
+      # tree-parity` compares: no `--locked` here, job `msrv` holds the
+      # lockfile and is never skipped.
       - if: ${{ !contains(fromJSON(steps.attest.outputs.gates), 'pre-push-cargo-test') }}
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --all-features
