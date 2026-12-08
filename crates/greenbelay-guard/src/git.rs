@@ -505,6 +505,8 @@ fn abandon(child: &mut std::process::Child) {
 
 /// SIGKILL to the process group led by `leader` (a child started with
 /// `process_group(0)`); a no-op off unix.
+/// Also called from a signal handler (`greenbelay-process`'s interrupted
+/// brief), so it stays async-signal-safe: no allocation, lock or logging.
 pub fn kill_process_group(leader: u32) {
     kill_group(leader);
 }
