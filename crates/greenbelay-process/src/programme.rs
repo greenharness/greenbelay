@@ -14,6 +14,7 @@
 //! repository's default branch; every pass is journalled `programme`.
 
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 use crate::repo_read::{checkout_names, first_plan, git};
@@ -49,6 +50,17 @@ impl Pass {
 /// How long all the git reads of one `programme_of` call may take together.
 const MAP_READ_BUDGET: Duration = Duration::from_secs(10);
 
+/// The variables that would aim git at the session's own repository.
+const GIT_REPO_VARS: [&str; 7] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+];
+
 /// Kills and reaps its child however the reader leaves.
 struct Reaped(std::process::Child);
 
@@ -64,32 +76,31 @@ impl Drop for Reaped {
 /// prompts, and the wait ends at `deadline`. A timeout, like any failure, is
 /// a miss.
 fn map_git(dir: &Path, args: &[&str], deadline: Instant) -> Option<String> {
+    map_git_with(dir, args, deadline, Command::spawn)
+}
+
+/// `map_git` with the process start passed in, so a test can observe it.
+fn map_git_with(
+    dir: &Path,
+    args: &[&str],
+    deadline: Instant,
+    spawn: impl FnOnce(&mut Command) -> std::io::Result<Child>,
+) -> Option<String> {
     use std::io::Read;
     if Instant::now() >= deadline {
         return None; // nothing to spawn for a read that has no time left
     }
-    let mut command = std::process::Command::new("git");
+    let mut command = Command::new("git");
     command.arg("-C").arg(dir).args(args);
-    for variable in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_COMMON_DIR",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_NAMESPACE",
-    ] {
+    for variable in GIT_REPO_VARS {
         command.env_remove(variable);
     }
-    let mut child = Reaped(
-        command
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .ok()?,
-    );
+    command
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    let mut child = Reaped(spawn(&mut command).ok()?);
     let mut stdout = child.0.stdout.take()?;
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -573,15 +584,7 @@ mod tests {
         ] {
             let mut command = std::process::Command::new("git");
             // Under a git hook these aim git at the hooked repository.
-            for variable in [
-                "GIT_DIR",
-                "GIT_WORK_TREE",
-                "GIT_INDEX_FILE",
-                "GIT_COMMON_DIR",
-                "GIT_OBJECT_DIRECTORY",
-                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-                "GIT_NAMESPACE",
-            ] {
+            for variable in GIT_REPO_VARS {
                 command.env_remove(variable);
             }
             let ok = command
@@ -597,16 +600,50 @@ mod tests {
     }
 
     #[test]
-    fn map_git_reads_with_time_left_and_misses_once_the_deadline_is_past() {
+    fn map_git_reads_with_time_left() {
         let repo = temp_repo();
         let dir = &repo.0;
         let live = Instant::now() + Duration::from_secs(10);
         let read = map_git(dir, &["rev-parse", "HEAD"], live);
         assert!(read.is_some_and(|s| s.trim().len() == 40 || s.trim().len() == 64));
+    }
+
+    #[test]
+    fn map_git_spawns_only_with_time_left_and_scrubs_the_environment() {
+        let calls = std::cell::Cell::new(0);
+        let mut environment = std::collections::HashMap::new();
+        let mut run = |deadline| {
+            map_git_with(Path::new("."), &["rev-parse"], deadline, |command| {
+                calls.set(calls.get() + 1);
+                environment = command
+                    .get_envs()
+                    .map(|(name, value)| (name.to_owned(), value.map(|v| v.to_owned())))
+                    .collect();
+                Err(std::io::Error::other("recorded, never started"))
+            })
+        };
         let past = Instant::now()
             .checked_sub(Duration::from_secs(1))
             .unwrap_or_else(Instant::now);
-        assert_eq!(map_git(dir, &["rev-parse", "HEAD"], past), None);
+        assert_eq!(run(past), None);
+        assert_eq!(calls.get(), 0, "no spawn past the deadline");
+        assert_eq!(run(Instant::now() + Duration::from_secs(10)), None);
+        assert_eq!(calls.get(), 1, "one spawn with time left");
+        // The two literals pin the list itself: dropping one from it fails here.
+        for name in GIT_REPO_VARS
+            .into_iter()
+            .chain(["GIT_DIR", "GIT_WORK_TREE"])
+        {
+            assert_eq!(
+                environment.get(std::ffi::OsStr::new(name)),
+                Some(&None),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            environment.get(std::ffi::OsStr::new("GIT_TERMINAL_PROMPT")),
+            Some(&Some("0".into()))
+        );
     }
 
     const DATED: &str = "+++\nstatus = \"approved\"\napproved = \"2026-12-01\"\n+++\n# Map\n";
