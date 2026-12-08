@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t28-answer-latency-test-timing
 repos: [greenbelay]
 adrs: []
@@ -85,5 +85,10 @@ Observed 2026-12-08.
 
 ## Outcome
 The one test was rewritten; no production change.
+
+## Implementation review
+- implementation-review: approve after Delta; low (clock order unasserted) fixed. opus; 43k/35 s, delta 15k/8 s.
+- code-review-backend: approve, no findings. sonnet; 51k, 110 s.
+- code-review-language (rust): approve-with-changes after rebase; deliberate: `epoch_ms` stays a closure, one test uses it. sonnet.
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix,codex body-sha=1146d37bc9cb -->
