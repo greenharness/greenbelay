@@ -13,6 +13,11 @@
 //! It advises only, by construction: an assertion cannot refuse, and the
 //! person decided this net warns and never blocks. A file the person edited
 //! while the command ran shows too, and the advice says so.
+//!
+//! A change that stays inside a known writer's own part of a file
+//! ([`home_print::known_writer`]) is counted, not listed, so the changes
+//! nothing explains are not buried. With no listed real change beside the
+//! count there is no remedy, which would tell the model to undo that write.
 
 use crate::assertions::{Assertion, Claim, Verdict};
 use crate::home_print;
@@ -21,6 +26,8 @@ use crate::rules::heavy_build_unqueued::is_heavy;
 use crate::rules::test_output_trimmed::{exempt_words, is_check_run};
 use crate::rules::{Context, Evidence, Stance, Trend};
 use crate::shell::{Parsed, Simple};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 pub const ASSERTION: Assertion = Assertion {
     id: "home-fingerprint-drift",
@@ -177,18 +184,70 @@ fn verify(context: &Context, claim: &Claim) -> Verdict {
         return Verdict::Held;
     }
     let home = home_print::home(&|key| std::env::var_os(key));
+    let drift = Drift::split(changed, |path| {
+        home_print::known_writer(&before, &after, path)
+    });
     Verdict::Broken {
-        reason: reason(context.command, claim, &changed, home.as_deref()),
-        remedy: REMEDY.to_string(),
+        reason: reason(context.command, claim, &drift, home.as_deref()),
+        remedy: drift.remedy().to_string(),
+    }
+}
+
+/// The changes of one run: the paths to list, and how many each known
+/// writer explains.
+struct Drift {
+    listed: Vec<(PathBuf, home_print::Change)>,
+    counted: BTreeMap<&'static str, usize>,
+}
+
+impl Drift {
+    fn split(
+        changed: Vec<(PathBuf, home_print::Change)>,
+        writer: impl Fn(&Path) -> Option<&'static str>,
+    ) -> Drift {
+        let mut listed = Vec::new();
+        let mut counted: BTreeMap<&'static str, usize> = BTreeMap::new();
+        for (path, change) in changed {
+            match writer(&path) {
+                Some(name) => *counted.entry(name).or_default() += 1,
+                None => listed.push((path, change)),
+            }
+        }
+        // "Not checked: over 500 files" speaks only beside an unexplained
+        // real change.
+        if !listed.iter().any(|(_, change)| change.is_real()) {
+            listed.retain(|(_, change)| *change != home_print::Change::Truncated);
+        }
+        Drift { listed, counted }
+    }
+
+    /// Whether a listed path really changed.
+    fn lists_a_change(&self) -> bool {
+        self.listed.iter().any(|(_, change)| change.is_real())
+    }
+
+    /// Whether there is something the model should inspect.
+    fn needs_remedy(&self) -> bool {
+        self.counted.is_empty() || self.lists_a_change()
+    }
+
+    fn remedy(&self) -> &'static str {
+        if self.needs_remedy() {
+            REMEDY
+        } else {
+            ""
+        }
     }
 }
 
 /// Starts on its own line: [`reason`] ends with one, and `decision::phrase`
 /// then joins the two without a space. Wrapped under [`COLUMNS`].
-const REMEDY: &str = "Inspect each file (`git config --list --show-origin` for git config);\n\
+const REMEDY: &str =
+    "Inspect each listed file (`git config --list --show-origin` for git config);\n\
 the snapshot keeps hashes, not contents, so compare with your dotfiles\n\
 source or a backup. If this command changed them, restore them and rerun\n\
-it with HOME and XDG_CONFIG_HOME set to a scratch directory.";
+it with HOME, XDG_CONFIG_HOME and CLAUDE_CONFIG_DIR set to a scratch\n\
+directory.";
 
 /// The widest line the advice may print.
 const COLUMNS: usize = 80;
@@ -201,18 +260,14 @@ fn shown_width(heading: &str) -> usize {
     COLUMNS.saturating_sub(prefix + heading.chars().count() + " `` ran:".len())
 }
 
-fn reason(
-    command: &str,
-    claim: &Claim,
-    changed: &[(std::path::PathBuf, home_print::Change)],
-    home: Option<&std::path::Path>,
-) -> String {
+fn reason(command: &str, claim: &Claim, drift: &Drift, home: Option<&Path>) -> String {
     let clause = command
         .get(claim.span.clone())
         .unwrap_or(command)
         .trim()
         .replace(['\n', '\r'], " ");
-    let heading = if changed.iter().any(|(_, change)| change.is_real()) {
+    // A counted path is a change as much as a listed one.
+    let heading = if !drift.counted.is_empty() || drift.lists_a_change() {
         "Changed while"
     } else {
         "Could not check while"
@@ -226,14 +281,22 @@ fn reason(
         clause
     };
     let mut text = format!("{heading} `{shown}` ran:");
-    for (path, change) in changed {
+    for (path, change) in &drift.listed {
         text.push_str(&format!(
             "\n  {} ({})",
             home_print::display(path, home),
             change.as_str()
         ));
     }
-    text.push_str("\nAn edit made at the same time, by you or another session, shows too.\n");
+    for (writer, count) in &drift.counted {
+        text.push_str(&format!("\n  {count} by known writer: {writer}"));
+    }
+    if drift.needs_remedy() {
+        text.push_str("\nAn edit made at the same time, by you or another session, shows too.\n");
+    } else if drift.listed.is_empty() {
+        // An unreadable file is unknown, so this is not said beside one.
+        text.push_str("\nNothing to restore.");
+    }
     text
 }
 
@@ -291,6 +354,73 @@ mod tests {
         std::path::PathBuf::from(text)
     }
 
+    fn listed(changes: Vec<(PathBuf, home_print::Change)>) -> Drift {
+        Drift::split(changes, |_| None)
+    }
+
+    /// `changes` where every path named `config` is git's own write.
+    fn with_git(changes: Vec<(PathBuf, home_print::Change)>) -> Drift {
+        Drift::split(changes, |path| {
+            path.ends_with("config")
+                .then(|| home_print::WriterPart::RepoConfig.writer())
+        })
+    }
+
+    fn said(drift: &Drift) -> String {
+        let claim = Claim {
+            what: String::new(),
+            span: 0..10,
+        };
+        crate::decision::phrase(
+            ASSERTION.id,
+            &reason("cargo test", &claim, drift, Some(Path::new("/h"))),
+            drift.remedy(),
+        )
+    }
+
+    const COUNT: &str = "  1 by known writer: git branch tracking or greengate keys";
+
+    #[test]
+    fn unexplained_paths_come_first_then_the_count_and_the_remedy() {
+        let text = said(&with_git(vec![
+            (path("/r/.git/config"), home_print::Change::Modified),
+            (path("/r/settings.json"), home_print::Change::Modified),
+        ]));
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[1].ends_with("settings.json (modified)"), "{text}");
+        assert_eq!(lines[2], COUNT, "{text}");
+        assert!(lines[3].contains("by you or another session"), "{text}");
+        assert!(lines[4].starts_with("Inspect each listed file"), "{text}");
+        assert!(!text.contains("config (modified)"), "{text}");
+    }
+
+    #[test]
+    fn all_known_has_no_remedy_and_a_cut_directory_is_not_named() {
+        let text = said(&with_git(vec![
+            (path("/r/.git/config"), home_print::Change::Modified),
+            (path("/h/.ssh"), home_print::Change::Truncated),
+        ]));
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[0].contains("Changed while"), "{text}");
+        assert_eq!(lines[1..], [COUNT, "Nothing to restore."], "{text}");
+        assert!(!text.ends_with('\n'), "{text}");
+        for line in lines {
+            assert!(line.chars().count() <= COLUMNS, "{line}");
+        }
+    }
+
+    #[test]
+    fn an_unreadable_file_beside_a_count_is_listed_with_no_verdict() {
+        let text = said(&with_git(vec![
+            (path("/h/.netrc"), home_print::Change::Unreadable),
+            (path("/r/.git/config"), home_print::Change::Modified),
+        ]));
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[0].contains("Changed while"), "{text}");
+        assert!(lines[1].ends_with("(not checked: unreadable)"), "{text}");
+        assert_eq!(lines[2..], [COUNT], "{text}");
+    }
+
     #[test]
     fn the_reason_lists_one_path_per_line_and_says_a_concurrent_edit_shows() {
         let claim = Claim {
@@ -304,7 +434,7 @@ mod tests {
         let text = reason(
             "cargo test",
             &claim,
-            &changed,
+            &listed(changed),
             Some(std::path::Path::new("/h")),
         );
         let lines: Vec<&str> = text.lines().collect();
@@ -322,7 +452,7 @@ mod tests {
             span: 0..10,
         };
         let changed = vec![(path("/h/.netrc"), home_print::Change::Unreadable)];
-        let text = reason("cargo test", &claim, &changed, None);
+        let text = reason("cargo test", &claim, &listed(changed), None);
         assert!(
             text.starts_with("Could not check while `cargo test` ran:"),
             "{text}"
@@ -342,7 +472,7 @@ mod tests {
             let changed = vec![(path("/h/.gitconfig"), change)];
             let said = crate::decision::phrase(
                 ASSERTION.id,
-                &reason(command, &claim, &changed, Some(std::path::Path::new("/h"))),
+                &reason(command, &claim, &listed(changed), Some(Path::new("/h"))),
                 REMEDY,
             );
             let lines: Vec<&str> = said.lines().collect();

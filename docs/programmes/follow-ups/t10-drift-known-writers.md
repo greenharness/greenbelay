@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -32,3 +32,14 @@ The home-fingerprint plan keeps no code shared between relais and greenbelay.
 A plan: which writers are named, what the snapshot keeps so it can tell,
 and the advice's shape (unexplained first, one count line for known
 writers). The check's p95 stays at most 50 ms; f08 measured 29 ms.
+
+## Resolution
+
+gist: `home-fingerprint-drift` counts a plugin refresh and `[branch]`/greengate-key writes instead of listing them, from a second hash per file; its cost stays under 6 ms p95.
+
+Plan: `docs/plans/2026-12-08-drift-known-writers.md`. Two writers are named:
+`claude code plugin refresh` and `git branch tracking or greengate keys`. The
+snapshot keeps a second sha256 of each of the three files with the writer's
+part cut out, never any bytes. The advice lists unexplained paths first, then
+one count line per writer; with nothing else changed it says `Nothing to
+restore.` and gives no remedy. `settings*.json` has no writer.

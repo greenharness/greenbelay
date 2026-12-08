@@ -135,6 +135,18 @@ Inspect each listed file …
   `fingerprint_cost_on_this_machine`.
 - `cargo test --workspace --locked`, clippy `-D warnings`.
 
+## Outcome
+
+Phase 1 done. Observed on the release binary, scratch `HOME`,
+`XDG_CONFIG_HOME` and `CLAUDE_CONFIG_DIR`, copies of the live settings and
+plugin files, a repository with 20 tracked branches:
+
+- `lastUpdated`-only rewrite of `installed_plugins.json` → `1 by known writer: claude code plugin refresh`, `Nothing to restore.`
+- `git branch --set-upstream-to` between Pre and Post → `1 by known writer: git branch tracking or greengate keys`, `Nothing to restore.`
+- `settings.json` write beside a branch change → `settings.json (modified)` first, the count line, the concurrent-edit sentence, the remedy.
+- Cost, 120 paired runs, load 6 to 9: PreToolUse p50 1.2 ms, p95 5.4 ms; PostToolUse p50 1.1 ms, p95 5.7 ms. `fingerprint_cost_on_this_machine`: p95 2.4 ms.
+- `cargo test --workspace --locked` and `cargo clippy --workspace --all-targets -- -D warnings` pass.
+
 ## Code review
 
 - greenbelay: backend, lang:rust, unix, tui

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+minor: `home-fingerprint-drift` counts a known writer's upkeep instead of listing it: a Claude Code plugin refresh of the two plugin JSON files, and `[branch]` tracking or greengate's `trusted` and `knownidentity` keys in `.git/config`. With nothing else changed it says `Nothing to restore.` and gives no remedy. The remedy now also sets `CLAUDE_CONFIG_DIR` for the rerun (follow-ups t10).
+
 ## v6.27.2
 
 patch: a degraded features block in `review-brief` now gives advice for its own cause, not the install advice for all of them. An interrupted brief (SIGINT, SIGTERM or SIGHUP) now stops its greencrag child, says so on stderr and dies by that signal; before, greencrag ran on until its deadline (follow-ups t20).
