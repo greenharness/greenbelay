@@ -1131,6 +1131,10 @@ fn the_answer_latency_is_measured_not_read_from_duration_ms() {
     let at = journal.find("by option,").expect("an approval line") + "by option,".len();
     let (secs, rest) = journal[at..].split_once("s,").expect("<secs>s,");
     let secs: u64 = secs.parse().expect("whole seconds");
+    assert!(
+        asked <= before_post && before_post <= after_post,
+        "the wall clock stepped back: {asked} {before_post} {after_post}"
+    );
     let expected = (before_post - asked) / 1000..=(after_post - asked) / 1000;
     assert!(expected.contains(&secs), "{expected:?}: {journal}");
     assert!(rest.starts_with("dur=4200ms"), "{journal}");
