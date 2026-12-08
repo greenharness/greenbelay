@@ -702,7 +702,14 @@ fn a_json_line_printed_before_a_failed_register_is_not_bound() {
     let w = World::new("forged");
     w.commit("app/a.tsx", "1\n");
     let (_, out, _) = w.register_cli("http://localhost:1/", &w.guide());
-    std::thread::sleep(std::time::Duration::from_millis(20));
+    // Its age is set, not waited for, so the clock decides nothing here.
+    let line: serde_json::Value = serde_json::from_str(&out).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(line["page"].as_str().unwrap())
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
+        .unwrap();
     let command = format!(
         "printf '%s\\n' '{}'; greenbelay preview register --bad",
         out.trim()
