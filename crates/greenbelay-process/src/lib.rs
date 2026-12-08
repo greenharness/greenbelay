@@ -35,7 +35,7 @@ pub mod programme;
 pub mod provenance;
 pub mod push_browser_check;
 pub mod push_preview;
-pub mod repo_read;
+mod repo_read;
 pub mod review_brief;
 pub mod review_outcomes;
 pub mod shipped;

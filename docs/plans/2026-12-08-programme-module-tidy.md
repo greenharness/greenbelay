@@ -33,7 +33,7 @@ A map read used to import its helpers back from the module that imports it and c
 
 ## Goal
 
-Three non-blocking findings from the 6.26.0 programme-pass reviews (PR #403), fixed with no change to what the gate decides: the `programme` and `preview` modules stop importing each other; the wait on the map-read child is bounded by the shared deadline; an expired deadline is covered by a test.
+Three non-blocking findings from the 6.26.0 programme-pass reviews (PR #403), fixed with one deliberate change to what the gate decides (a map-read child that exits after the shared deadline is now a miss, as a read timeout already is): the `programme` and `preview` modules stop importing each other; the wait on the map-read child is bounded by the shared deadline; an expired deadline is covered by a test.
 
 ## Non-goals
 
@@ -50,13 +50,15 @@ Three non-blocking findings from the 6.26.0 programme-pass reviews (PR #403), fi
 
 ## Phases
 
-- [ ] Phase 1 — `crates/greenbelay-process/src/repo_read.rs`, `crates/greenbelay-process/src/preview.rs`, `crates/greenbelay-process/src/programme.rs`, `crates/greenbelay-process/src/lib.rs`, `CHANGELOG.md`
+- [x] Phase 1 — `crates/greenbelay-process/src/repo_read.rs`, `crates/greenbelay-process/src/preview.rs`, `crates/greenbelay-process/src/programme.rs`, `crates/greenbelay-process/src/lib.rs`, `CHANGELOG.md`
 
 ## Verification
 
 - `cargo test -p greenbelay-process` and `cargo test --test preview` pass unchanged (behaviour is the same), plus the new deadline test.
 - `cargo clippy --workspace -- -D warnings` and `cargo fmt --check` clean.
+  Observed: `cargo test -p greenbelay-process programme` 16 passed (the four new tests among them); `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` exit 0; the commit gate (`cargo test --workspace --locked` among 28 checks) passed on the first commit and again on the fix.
 - `grep "crate::preview" crates/greenbelay-process/src/programme.rs` and `grep "crate::programme\|crate::preview" crates/greenbelay-process/src/repo_read.rs` find nothing.
+  Observed: both greps print nothing.
 
 ## Code review
 

@@ -511,6 +511,7 @@ mod tests {
             .expect("spawn")
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_child_still_running_at_the_deadline_is_a_miss() {
         let mut child = Reaped(spawn("sleep", &["5"]));
@@ -520,23 +521,37 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(2));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_child_that_already_exited_is_a_hit_even_past_the_deadline() {
         let mut child = Reaped(spawn("true", &[]));
-        std::thread::sleep(Duration::from_millis(200));
+        let patience = Instant::now() + Duration::from_secs(10);
+        while child.0.try_wait().expect("try_wait").is_none() {
+            assert!(Instant::now() < patience, "true did not exit");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let past = Instant::now()
             .checked_sub(Duration::from_secs(1))
             .unwrap_or_else(Instant::now);
         assert!(wait_by(&mut child.0, past).is_some_and(|s| s.success()));
     }
 
-    fn temp_repo() -> std::path::PathBuf {
+    /// A throwaway repository, removed on drop even when an assertion fails.
+    struct TempRepo(std::path::PathBuf);
+
+    impl Drop for TempRepo {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0); // test cleanup; the OS reclaims the temp dir
+        }
+    }
+
+    fn temp_repo() -> TempRepo {
         let dir = std::env::temp_dir().join(format!(
             "greenbelay-map-git-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
         ));
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir); // absent on a first run
         std::fs::create_dir_all(&dir).unwrap();
         for args in [
             &["init", "-q"][..],
@@ -556,7 +571,20 @@ mod tests {
                 "x",
             ][..],
         ] {
-            let ok = std::process::Command::new("git")
+            let mut command = std::process::Command::new("git");
+            // Under a git hook these aim git at the hooked repository.
+            for variable in [
+                "GIT_DIR",
+                "GIT_WORK_TREE",
+                "GIT_INDEX_FILE",
+                "GIT_COMMON_DIR",
+                "GIT_OBJECT_DIRECTORY",
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                "GIT_NAMESPACE",
+            ] {
+                command.env_remove(variable);
+            }
+            let ok = command
                 .arg("-C")
                 .arg(&dir)
                 .args(args)
@@ -565,20 +593,20 @@ mod tests {
                 .success();
             assert!(ok, "git required for the map_git test: {args:?}");
         }
-        dir
+        TempRepo(dir)
     }
 
     #[test]
     fn map_git_reads_with_time_left_and_misses_once_the_deadline_is_past() {
-        let dir = temp_repo();
+        let repo = temp_repo();
+        let dir = &repo.0;
         let live = Instant::now() + Duration::from_secs(10);
-        let read = map_git(&dir, &["rev-parse", "HEAD"], live);
+        let read = map_git(dir, &["rev-parse", "HEAD"], live);
         assert!(read.is_some_and(|s| s.trim().len() == 40 || s.trim().len() == 64));
         let past = Instant::now()
             .checked_sub(Duration::from_secs(1))
             .unwrap_or_else(Instant::now);
-        assert_eq!(map_git(&dir, &["rev-parse", "HEAD"], past), None);
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(map_git(dir, &["rev-parse", "HEAD"], past), None);
     }
 
     const DATED: &str = "+++\nstatus = \"approved\"\napproved = \"2026-12-01\"\n+++\n# Map\n";
