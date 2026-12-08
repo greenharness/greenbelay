@@ -35,7 +35,7 @@ rust-version = "1.88.0"
 # Exact pins: a syntax oracle whose grammar moves under it on `cargo update`
 # would turn a green run red without a change on either side.
 brush-parser = { version = "=0.4.0", default-features = false }
-serde_json = "=1.0.151"
+serde_json = "=1.0.157"
 
 # The stub that stands in for curl, wget and gh while generated scripts run.
 # Integration tests find it through CARGO_BIN_EXE_oracle-stub.
