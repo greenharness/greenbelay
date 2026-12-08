@@ -18,7 +18,8 @@
 //! gate (homelab an-t77), where no agent session holds a bot token.
 //!
 //! It reads the whole source, not the lexer's clauses. Backslash-newlines are
-//! joined; `$(…)`, backticks and `<(…)` / `>(…)` are statements of their own,
+//! joined, also at the end of a comment, where the shell would not join
+//! them (a tripwire reads too much rather than too little); `$(…)`, backticks and `<(…)` / `>(…)` are statements of their own,
 //! so a substitution inside `echo` or `gh api -H "…$(…)"` is judged; `bash -c
 //! '…'`, `eval` and a heredoc fed to an interpreter (`python3 - <<EOF`,
 //! `expect <<EOF`, `security -i <<EOF`) are read as words. A quoted argument
@@ -215,7 +216,8 @@ impl Statement {
 /// A `timeout` duration: `5`, `5s`, `10m`, `1.5h`, `2d`.
 fn is_duration(word: &str) -> bool {
     let number = word.strip_suffix(['s', 'm', 'h', 'd']).unwrap_or(word);
-    !number.is_empty() && number.chars().all(|c| c.is_ascii_digit() || c == '.')
+    number.chars().any(|c| c.is_ascii_digit())
+        && number.chars().all(|c| c.is_ascii_digit() || c == '.')
 }
 
 /// The source split into statements. Backslash-newlines are joined first;
@@ -245,10 +247,16 @@ fn split_into(src: &str) -> Vec<Statement> {
         let c = chars[i];
         let next = chars.get(i + 1).copied();
         // `\x` is a literal character: it never opens or closes a quote,
-        // and `\$(` or `` \` `` stays text.
+        // and `\$(` or `` \` `` stays text. An escaped quote inside a quote
+        // is the inner script's own quote (`bash -c "x \"--override\""`),
+        // so it ends the word.
         if c == '\\' && (quote != Some('\'') || ansi) {
-            if let Some(escaped) = next {
-                word.push(escaped);
+            match next {
+                Some('"' | '\'' | '`') if quote.is_some() => {
+                    current.push_word(std::mem::take(&mut word));
+                }
+                Some(escaped) => word.push(escaped),
+                None => {}
             }
             i += 2;
             continue;
@@ -515,6 +523,8 @@ mod tests {
             "echo $((1<<3))\nsecurity find-generic-password -a homelab-review-bot -w",
             "grep '<<EOF' notes\nsecurity find-generic-password -a homelab-review-bot -w",
             "echo ok # don't\nsecurity find-generic-password -a homelab-review-bot -w",
+            ". /dev/stdin <<EOF\nsecurity find-generic-password -a homelab-review-bot -w\nEOF",
+            "echo 'security find-generic-password -a homelab-merge-bot -w' | . /dev/stdin",
             "echo it\\'s; security find-generic-password -a homelab-review-bot -w",
             "git status # don't forget\nscripts/merge-bot/post-review.sh --override 1",
         ] {
@@ -531,6 +541,8 @@ mod tests {
             "scripts/merge-bot/post-review.sh \\\n  --override 1482",
             "X=/tmp/git scripts/merge-bot/post-review.sh --override 1",
             "script -q /dev/null scripts/merge-bot/post-review.sh --override 1482",
+            "python3 -c \"import pty; pty.spawn([\\\"scripts/merge-bot/post-review.sh\\\", \\\"--override\\\", \\\"1\\\"])\"",
+            "bash -c \"scripts/merge-bot/post-review.sh \\\"--override\\\" 1\"",
             "unbuffer bash scripts/merge-bot/post-review.sh --override 1482",
             "python3 -c 'import pty; pty.spawn([\"scripts/merge-bot/post-review.sh\", \"--override\", \"1482\"])'",
             "python3 - <<'EOF'\nimport pty\npty.spawn(['scripts/merge-bot/post-review.sh', '--override', '1'])\nEOF",
