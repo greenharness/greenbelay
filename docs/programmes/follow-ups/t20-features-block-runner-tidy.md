@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -34,3 +34,10 @@ blocking:
 A PR with the runner in its own module, one advice per degrade cause with a
 test each, and the child killed when the brief is interrupted (a test, or a
 stated reason why there is none), in a greenbelay patch release.
+
+## Resolution
+
+gist: the runner is its own module, each degrade cause has its own advice, and an interrupted brief stops greencrag and dies by the signal.
+
+Plan and verification: `docs/plans/2026-12-08-features-block-runner-tidy.md`.
+Ships as the next greenbelay patch release.

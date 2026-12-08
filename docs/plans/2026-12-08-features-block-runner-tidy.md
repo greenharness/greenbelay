@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t20-features-block-runner-tidy
 repos: [greenbelay]
 adrs: [ADR-0093]
@@ -176,13 +176,40 @@ interrupt line.
   interrupted brief leaves a greencrag running or exits normally; after the
   release, repeat the manual check on the installed binary.
 
+Observed before the push:
+
+- `cargo test -p greenbelay-process --lib -- features_block bounded_run`: 33
+  passed, the per-cause advice and four slot tests among them.
+- `cargo test --test review_brief`: 64 passed. Its seven interrupt cases:
+  SIGINT, SIGTERM, SIGHUP, drain grandchild, idle line, ignored SIGHUP, full
+  stderr.
+- Mutations: with the handler not installed, five of the then six interrupt
+  cases failed; with the `poll` guard removed, the full-stderr case failed.
+- Manual, stderr on a pseudo-terminal, fake greencrag: SIGINT gave shell status
+  130, SIGTERM 143; both printed the `greencrag stopped` line, left no live
+  fake and wrote 0 bytes to stdout.
+- Clippy with `-D warnings`, `cargo fmt --check` and the commit gate (28
+  checks) passed. Windows clippy got no host slot; CI's test matrix covers it.
+
+## Implementation review
+
+- implementation-review: approve-with-changes twice; round 1 fixed. deliberate: no `holds-until:` prefix on the Slot's stated spawn window (opus, 186k, 201 s).
+- backend, architect, unix, tui: approve on delta; round 1 fixed, `pin_check` wrapper deliberate (follow-up). sonnet, 428k, 355 s.
+- lang:rust: approve-with-changes; round 1 fixed. deliberate: `Program` stays `pub` beside `Degrade` (sonnet, 123k, 134 s).
+
 ## Decision log
 
 - 2026-12-08: the handler lives in the greenbelay process, because the child
   is in its own group and only the parent knows its id.
+- 2026-12-08: code review split the `Exit` advice (silent or signalled: run it
+  by hand; else fix what it reported) and shell-quotes the program in it.
+- 2026-12-08: SIGQUIT stays outside the three signals; a Ctrl-\\ still leaves
+  greencrag running.
 
 ## Outcome
 
-Pending implementation.
+`bounded_run` holds the runner and the interrupt handler, each degrade cause
+has its own advice, and an interrupted brief stops greencrag and dies by the
+signal. Ships as the next patch release.
 
 <!-- panel: repos=greenbelay adds=lang:rust reviewers=architect,backend,lang:rust,po,tui,unix body-sha=15b17d3d3472 -->
