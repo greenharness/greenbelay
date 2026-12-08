@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t22-programme-module-tidy
 repos: [greenbelay]
 adrs: []
@@ -43,7 +43,7 @@ Three non-blocking findings from the 6.26.0 programme-pass reviews (PR #403), fi
 ## Design
 
 - A new module `crates/greenbelay-process/src/repo_read.rs` holds `git`, `checkout_names` and `first_plan`, moved verbatim (still `pub(crate)`), with their doc comments. `preview.rs` and `programme.rs` both import them from it, so the dependency runs one way: `preview` uses `programme`, and both use `repo_read`.
-- `preview.rs` keeps a non-test `use crate::repo_read::{checkout_names, first_plan, git}` (its tests reach them through `use super::*`); `lib.rs` gains `pub mod repo_read;`. `repo_read` is a leaf: it imports neither `preview` nor `programme`.
+- `preview.rs` keeps a non-test `use crate::repo_read::{checkout_names, first_plan, git}` (its tests reach them through `use super::*`); `lib.rs` gains a private `mod repo_read;`. `repo_read` is a leaf: it imports neither `preview` nor `programme`.
 - The bounded wait is a helper `wait_by(child, deadline) -> Option<ExitStatus>` called by `map_git` after the read: `try_wait` first (so an exited child is never a miss), then the deadline check, then a sleep of min(5 ms, time left); `Err` or no exit by the deadline is a miss, and `Reaped` kills and reaps as on every other exit. A child that closed stdout but exits late now gives a miss, as a read timeout already does.
 - `map_git` returns `None` before spawning when `Instant::now() >= deadline`.
 - Tests: `wait_by` with a real `sleep 5` child and a ~50 ms deadline returns `None` well under 5 s; an already-exited child returns `Some` even past the deadline. `map_git` on a temp repository (`git init`, one commit) with a past deadline (`Instant::now().checked_sub(1 s).unwrap_or_else(Instant::now)`) returns `None`, and with a live deadline `rev-parse HEAD` returns `Some`.
@@ -59,6 +59,12 @@ Three non-blocking findings from the 6.26.0 programme-pass reviews (PR #403), fi
   Observed: `cargo test -p greenbelay-process programme` 16 passed (the four new tests among them); `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` exit 0; the commit gate (`cargo test --workspace --locked` among 28 checks) passed on the first commit and again on the fix.
 - `grep "crate::preview" crates/greenbelay-process/src/programme.rs` and `grep "crate::programme\|crate::preview" crates/greenbelay-process/src/repo_read.rs` find nothing.
   Observed: both greps print nothing.
+
+## Implementation review
+
+- Round 1: implementation-review approve-with-changes (blocking `let _` reasons, high git env scrub in the test helper); backend approve-with-changes; lang:rust approve-with-changes; unix approve. All fixed.
+- Delta: implementation-review, backend, lang:rust approve; unix kept its round-1 pass. Plan line on `mod repo_read` corrected.
+- deliberate: the `map_git` past-deadline test also passes without the early return; the `wait_by` tests are the ones that fail without the bounded wait.
 
 ## Code review
 
