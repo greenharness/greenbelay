@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t27-ci-test-skip-signature
 repos: [greenbelay]
 adrs: [decisions:ADR-0087]
@@ -66,12 +66,12 @@ a signature earned by the commit twin never ran them either.
   jobs `rust` and `msrv`, and match the hooked ones with the variables unset.
 
 ## Phases
-- [ ] Phase 1: make both commands enable every feature, with the two
+- [x] Phase 1: make both commands enable every feature, with the two
   comments that explain them: `.github/workflows/ci.yaml`, `greengate.conf`.
   The edited manifest is accepted with `greengate trust` in the worktree;
   trust is keyed on content and shared by the worktrees, so the live
   checkout needs no second grant after it fast-forwards.
-- [ ] Phase 2: close the ticket:
+- [x] Phase 2: close the ticket:
   `docs/programmes/follow-ups/t27-ci-test-skip-signature.md`.
 
 ## Decision log
@@ -79,15 +79,20 @@ a signature earned by the commit twin never ran them either.
   difference as harmless, because 5 tests differ.
 
 ## Verification
-- `greengate tree-parity` in the worktree → no output.
+- `greengate tree-parity` in the worktree → no output. Observed: exit 0,
+  nothing printed (before the change: the warning on `ci.yaml:261`).
 - `cargo test --workspace -- --list`, with and without `--all-features` →
   observed before the change: 2674 and 2679 tests, the 5 extra all
   `injected::`, none lost.
-- `greengate run --stamp cargo-test` on the committed tree → passes, running
-  the new command, 5 `injected` tests included.
+- `greengate run --stamp cargo-test` on the committed tree → observed:
+  stamped `pre-commit-cargo-test`, `pre-push-cargo-test` covered by it, the 5
+  `injected::` tests each `ok`.
 - `cargo check --target x86_64-pc-windows-gnu --workspace --all-features
-  --tests` → compiles.
-- Before merge, the PR's ubuntu leg log shows the test step ran (not skipped)
-  with the 5 `injected::` tests `ok`, and the windows leg is green.
+  --tests` → observed: finished, exit 0.
+
+## Implementation review
+- implementation-review: approve-with-changes; 3 plan-record findings fixed here, CI check moved to the PR (44k, 31 s).
+- backend: approve, no findings (62k, 42 s).
+- platform: approve, no findings (61k, 78 s).
 
 <!-- panel: repos=greenbelay reviewers=backend,platform body-sha=458fb37df153 -->
