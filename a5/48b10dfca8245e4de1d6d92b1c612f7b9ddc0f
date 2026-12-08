@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit f63ec7953363f2af1b038d327c76e733a9d774c6
+tree a548b10dfca8245e4de1d6d92b1c612f7b9ddc0f
+canon 6e0b8a1173d93f549da5de7e7d31f87bec1082f6
+patch 1928505fa385d5a1e8ba8998b48b36586c099d1a
+plan docs/plans/2026-12-08-map-git-test-tidy.md 22dce3d0936ac8dedcd660fc547fcd1023f2354939604b6d2038a6927caf34b5
+review reviewed 87932ddcec10bc5e5662f0918b2198ae7aeae1bf7bd2eb8c3659f1a46037f53a
+code-review backend reviewed 87932ddcec10bc5e5662f0918b2198ae7aeae1bf7bd2eb8c3659f1a46037f53a
+code-review lang:rust carried 037b14e387efa03b0db93aa88b50d427654d90c5aac18d13f01836d846063cbf
+code-review unix carried 037b14e387efa03b0db93aa88b50d427654d90c5aac18d13f01836d846063cbf
+preview not-required
+producer greenbelay 6.26.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAyO0zmgoeWRPPhhfIfLwSsPHaND19j+G/V/xshCKTuy
+q88+0R/OMnkAX27riQq62ydLYWbgONKxEc9tFtPMcOBQ==
+-----END SSH SIGNATURE-----
