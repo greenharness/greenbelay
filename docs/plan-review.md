@@ -300,8 +300,11 @@ accepted|rejected|decision, "section"?, "area"?}`. They are attached to the
 rows this call writes for the highest round it writes, matched by role.
 
 A row has: `schema` (`greenbelay-review-outcome-v1`), `recorded_at` (unix
-seconds), `role`, `agent_id`, `model`, `tokens`, `seconds`, `round` (1-based,
-in the order distinct bodies first appear), `body_sha`, `first_round_sha`,
+seconds), `role`, `agent_id`, `model`, `tokens`, `seconds`, `round` (the
+reviewed body's 1-based position among its plan id's bodies, the ledger's
+first; for a plan with no id, among the transcript's bodies in the order they
+first appear; it can pass 2, as for a seat re-run after round 2),
+`body_sha`, `first_round_sha`,
 `plan_path`, `plan` (`areas`, the repositories' areas whatever seated the
 panel; `seat_source`, `paths` or `areas`, null when the repositories could
 not be read, and read as `areas` on a row written before 3.22.0;
@@ -349,9 +352,15 @@ plan path) and returns. `plan-review stats` lists such a plan as
 plan recorded after the skip); running `greenbelay plan-review record
 <plan.md>` by hand catches up.
 
-Its status line (`wrote N rows (round R, plan <sha12>)`, `already recorded
-round R of <sha12>; nothing written`, or `no rows written …` when every
-reviewer lacked an agent id) goes to stderr; stdout stays empty.
+Its status line (`wrote N rows (<label>, plan <sha12>)`, `already recorded
+<label> of <sha12>; nothing written`, or `no rows written …` when every
+reviewer lacked an agent id) goes to stderr; stdout stays empty. A `<label>`
+is `round 1`, `round 2`, or from the third body on `body N after round 2`:
+there is no round 3, though the row's `round` says 3. A call that writes rows
+of more than one label lists each with its row count, in body order:
+`wrote N rows (<label>: n; <label>: n; last plan <sha12>)`, where the sha is
+the highest body written for the plan of the last written row. The counts are
+summed across every plan the call wrote.
 `--transcript=<path>` works too, and `--` ends the options.
 
 Exit codes: 0 when the ledger is up to date; 1 when no transcript names the

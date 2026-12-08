@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+patch: `plan-review record` no longer calls a plan body past the second a round: its stderr messages say `body N after round 2`, and a call that writes rows of several labels lists each with its row count. The `body of round N not saved` note now reads `plan text of <label> not saved`. The ledger rows are unchanged (follow-ups t29).
+
 ## v6.27.1
 
 patch: `preview register` binding no longer accepts a page rendered before the call when its mtime fell in the first millisecond of a second: that was read as a whole-second filesystem and compared in seconds only. Seconds are now compared only when the mtime has no sub-second part at all (follow-ups t26).

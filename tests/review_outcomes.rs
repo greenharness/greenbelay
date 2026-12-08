@@ -416,7 +416,9 @@ fn a_changed_plan_body_is_not_saved() {
     w.set_body(&format!("{BODY}\nAnd more words.\n"));
     let o = w.record_with(&t, "[]");
     assert_eq!(o.status.code(), Some(0));
-    assert!(err(&o).contains("body of round 1 not saved: the plan changed since it was reviewed"));
+    assert!(
+        err(&o).contains("plan text of round 1 not saved: the plan changed since it was reviewed")
+    );
     assert_eq!(
         std::fs::read_dir(w.store().join("bodies")).unwrap().count(),
         0
@@ -470,11 +472,11 @@ fn rounds_follow_the_order_bodies_first_appear() {
     ]"#;
     let o = w.record(f);
     assert_eq!(o.status.code(), Some(0), "{}", err(&o));
-    assert!(
-        err(&o).contains("wrote 3 rows (round 2, plan "),
-        "{}",
-        err(&o)
+    let said = format!(
+        "wrote 3 rows (round 1: 2; round 2: 1; last plan {})",
+        sha12(&w, "a3")
     );
+    assert!(err(&o).lines().any(|l| l == said), "{}", err(&o));
     let rows = w.rows();
     let row = |id: &str| rows.iter().find(|r| r["agent_id"] == id).unwrap().clone();
     assert_eq!(row("a1")["round"], 1);
@@ -899,6 +901,7 @@ fn a_held_ledger_lock_makes_the_hook_journal_one_skip_within_the_budget() {
 }
 
 const PLAN_ID: &str = "p-01M7FVXGP6XFZ6EEK02527AQE2";
+const OTHER_PLAN_ID: &str = "p-01M9BB91F8DX5FYDQ61NDNB8E3";
 
 fn ids_dir(w: &World) -> PathBuf {
     w.root.join("claude/greenbelay/plan-review/ids")
@@ -1037,4 +1040,187 @@ fn an_unreadable_subagents_directory_is_named_and_skipped() {
         assert_eq!(said.matches("skipped").count(), 1, "{said}");
         assert!(said.contains("subagents"), "{said}");
     }
+}
+
+/// The first 12 hex digits of the body `agent_id` reviewed.
+fn sha12(w: &World, agent_id: &str) -> String {
+    let rows = w.rows();
+    let row = rows.iter().find(|r| r["agent_id"] == agent_id).unwrap();
+    row["body_sha"].as_str().unwrap()[..12].to_string()
+}
+
+fn rounds(w: &World) -> Vec<u64> {
+    w.rows()
+        .iter()
+        .map(|r| r["round"].as_u64().unwrap())
+        .collect()
+}
+
+/// Stderr without the note that the fixture's `repos=docs` seats no panel.
+fn talk(o: &std::process::Output) -> String {
+    err(o)
+        .split_inclusive('\n')
+        .filter(|l| !l.starts_with("greenbelay: the panel's seats cannot be recorded: "))
+        .collect()
+}
+
+fn not_saved(label: &str) -> String {
+    format!("plan text of {label} not saved: the plan changed since it was reviewed\n")
+}
+
+/// Bodies A and B reviewed by two seats each, then body C by backend alone.
+fn three_bodies(name: &str) -> World {
+    let mut w = World::new(name);
+    w.foreground("backend", Some("a1"));
+    w.foreground("architect", Some("a2"));
+    w.set_body(&format!("{BODY}\nB.\n"));
+    w.foreground("backend", Some("b1"));
+    w.foreground("architect", Some("b2"));
+    w.set_body(&format!("{BODY}\nC.\n"));
+    w.foreground("backend", Some("c1"));
+    w
+}
+
+/// The first 12 hex digits of the body the plan file holds now.
+fn file_sha12(w: &World) -> String {
+    let o = w.bin().arg("plan-sha").arg(&w.plan).output().unwrap();
+    out(&o)[..12].to_string()
+}
+
+#[test]
+fn a_body_past_the_second_is_never_called_a_round() {
+    let mut w = three_bodies("labels");
+    let body_c = file_sha12(&w);
+    let first = w.record("[]");
+    assert_eq!(first.status.code(), Some(0), "{}", err(&first));
+    assert_eq!(
+        talk(&first),
+        format!(
+            "{}{}wrote 5 rows (round 1: 2; round 2: 2; body 3 after round 2: 1; last plan {})\n",
+            not_saved("round 1"),
+            not_saved("round 2"),
+            body_c
+        )
+    );
+
+    w.set_body(&format!("{BODY}\nD.\n"));
+    w.foreground("backend", Some("d1"));
+    w.set_body(&format!("{BODY}\nChanged after the review.\n"));
+    let second = w.record("[]");
+    assert_eq!(second.status.code(), Some(0), "{}", err(&second));
+    assert_eq!(
+        talk(&second),
+        format!(
+            "{}wrote 1 rows (body 4 after round 2, plan {})\n",
+            not_saved("body 4 after round 2"),
+            sha12(&w, "d1")
+        )
+    );
+    assert_eq!(
+        talk(&w.record("[]")),
+        format!(
+            "already recorded body 4 after round 2 of {}; nothing written\n",
+            sha12(&w, "d1")
+        )
+    );
+    for o in [&first, &second] {
+        assert!(!err(o).contains("round 3"), "{}", err(o));
+    }
+    assert_eq!(rounds(&w), [1, 1, 2, 2, 3, 4]);
+}
+
+#[test]
+fn a_catch_up_call_counts_only_the_rows_it_appends() {
+    let mut w = three_bodies("labels-catch-up");
+    let all = w.lines.clone();
+    w.lines = all[..2].to_vec();
+    assert_eq!(w.record("[]").status.code(), Some(0));
+    w.lines = all;
+    let o = w.record("[]");
+    let said = format!(
+        "wrote 4 rows (round 1: 1; round 2: 2; body 3 after round 2: 1; last plan {})",
+        sha12(&w, "c1")
+    );
+    assert!(err(&o).lines().any(|l| l == said), "{}", err(&o));
+}
+
+#[test]
+fn no_rows_written_names_a_body_past_the_second() {
+    let mut w = World::new("labels-no-rows");
+    w.foreground("backend", Some("a1"));
+    w.set_body(&format!("{BODY}\nB.\n"));
+    w.foreground("backend", Some("b1"));
+    assert_eq!(w.record("[]").status.code(), Some(0));
+    w.set_body(&format!("{BODY}\nC.\n"));
+    w.foreground("backend", None);
+    let said = format!(
+        "no rows written for body 3 after round 2 of {}",
+        file_sha12(&w)
+    );
+    let o = w.record("[]");
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+    assert!(err(&o).lines().any(|l| l == said), "{}", err(&o));
+}
+
+/// Writes the plan with the front-matter id `id` and a body ending in `text`.
+fn set_body_with_id(w: &World, id: &str, text: &str) {
+    let plan = format!("---\nplan-id: {id}\n---\n{BODY}\n{text}\n<!-- panel: repos=docs -->\n");
+    std::fs::write(&w.plan, plan).unwrap();
+}
+
+#[test]
+fn a_plan_id_recorded_once_per_body_gets_the_same_labels() {
+    let mut w = World::new("labels-by-id");
+    let labels = [
+        "round 1",
+        "round 2",
+        "body 3 after round 2",
+        "body 4 after round 2",
+    ];
+    for (i, label) in labels.iter().enumerate() {
+        // A new session each time: only the ledger knows the earlier bodies.
+        w.lines.clear();
+        set_body_with_id(&w, PLAN_ID, &format!("Body {i}."));
+        let agent = format!("a{i}");
+        w.foreground("backend", Some(&agent));
+        let o = w.record("[]");
+        assert_eq!(
+            talk(&o),
+            format!("wrote 1 rows ({label}, plan {})\n", sha12(&w, &agent))
+        );
+    }
+    assert_eq!(rounds(&w), [1, 2, 3, 4]);
+}
+
+#[test]
+fn the_last_plan_is_the_highest_body_of_the_last_written_rows_plan() {
+    let mut w = World::new("labels-two-ids");
+    for (i, agent) in ["a1", "b1", "c1"].iter().enumerate() {
+        set_body_with_id(&w, PLAN_ID, &format!("Body {i}."));
+        w.foreground("backend", Some(agent));
+    }
+    set_body_with_id(&w, OTHER_PLAN_ID, "Another plan.");
+    w.foreground("backend", Some("other"));
+    let o = w.record("[]");
+    let said = format!(
+        "wrote 4 rows (round 1: 2; round 2: 1; body 3 after round 2: 1; last plan {})",
+        sha12(&w, "other")
+    );
+    assert!(err(&o).lines().any(|l| l == said), "{}", err(&o));
+}
+
+#[test]
+fn the_last_plan_is_the_highest_body_even_when_an_earlier_one_is_written_last() {
+    let mut w = World::new("labels-highest");
+    w.foreground("backend", Some("a1"));
+    w.set_body(&format!("{BODY}\nB.\n"));
+    w.foreground("backend", Some("b1"));
+    w.set_body(BODY);
+    w.foreground("architect", Some("a2"));
+    let o = w.record("[]");
+    let said = format!(
+        "wrote 3 rows (round 1: 2; round 2: 1; last plan {})",
+        sha12(&w, "b1")
+    );
+    assert!(err(&o).lines().any(|l| l == said), "{}", err(&o));
 }
