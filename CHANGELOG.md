@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+patch: the map read of the preview gate lists the repository-aiming `GIT_*` variables once, and a test now fails when it spawns `git` past its deadline or stops removing them. No behaviour change (follow-ups t23).
+
 ## v6.26.1
 
 patch: the programme pass of the preview gate no longer imports `preview` back (the shared helpers moved to `repo_read`), and the wait on the map-read `git` child is bounded by the shared 10 s deadline: a child that exits after it is now a miss (follow-ups t22).
