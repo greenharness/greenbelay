@@ -2877,7 +2877,8 @@ answer, the block is <<<CANDIDATES unavailable>>> and the brief goes on.
                   is never cut.
 
 Exit 0; 1 when the repository or its base cannot be read; 3 when greentopo is missing or fails (nothing on
-stdout); 2 on a usage error.
+stdout); 2 on a usage error. Interrupted by SIGINT, SIGTERM or SIGHUP, it
+stops greencrag and dies by that signal.
 ");
 
 /// The flags of `rules-sha` and `review-brief`.
@@ -3023,6 +3024,13 @@ fn run_review_brief(args: &[OsString]) -> ExitCode {
         Ok(f) => f,
         Err(code) => return code,
     };
+    greenbelay_process::bounded_run::install_interrupt_handler(
+        concat!(
+            greenbelay_guard::bin!(),
+            ": review-brief: interrupted; greencrag stopped\n"
+        ),
+        concat!(greenbelay_guard::bin!(), ": review-brief: interrupted\n"),
+    );
     let request = review_brief::BriefRequest {
         dir: flags.dir,
         plan: flags.plan,

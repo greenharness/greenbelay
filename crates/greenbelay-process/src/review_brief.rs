@@ -6,8 +6,8 @@
 use greenbelay_guard::names::BIN;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
+use crate::bounded_run::{no_program_on_path, run_spec, RunAnswer, RunSpec};
 use crate::file_types;
 
 use greenbelay_guard::git;
@@ -20,7 +20,6 @@ const RULES_CLOSE: &str = ">>>";
 const FULL_DIFF_LIMIT_BYTES: usize = 60 * 1024;
 /// `greentopo` answers in well under a second; this bounds a hung one.
 const GREENTOPO_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
-const GREENTOPO_POLL: std::time::Duration = std::time::Duration::from_millis(10);
 const PLANS_DIR: &str = "docs/plans";
 const RULES_ARGS: [&str; 7] = [
     "--json",
@@ -123,13 +122,6 @@ impl From<GreentopoFailed> for BriefError {
     }
 }
 
-/// What a `greentopo` call answered: how it exited and what it printed.
-pub(crate) struct GreentopoAnswer {
-    pub(crate) status: std::process::ExitStatus,
-    pub(crate) stdout: Vec<u8>,
-    pub(crate) stderr: String,
-}
-
 /// The `greentopo` program to run: `GREENBELAY_GREENTOPO` names another one
 /// (tests, or a `greentopo` outside PATH), else `greentopo` from PATH.
 fn greentopo_program() -> std::ffi::OsString {
@@ -154,35 +146,9 @@ fn greenspotter_program() -> std::ffi::OsString {
         .unwrap_or_else(|| std::ffi::OsString::from("greenspotter"))
 }
 
-/// True only when no PATH entry holds anything named `name` (with the
-/// platform's executable suffixes). A non-executable file, a dangling symlink
-/// or a lookup that fails for another reason is a candidate, not absence: the
-/// spawn then says what is wrong.
-pub(crate) fn no_program_on_path(name: &str) -> bool {
-    let mut names = vec![std::ffi::OsString::from(name)];
-    if cfg!(windows) {
-        let suffixes = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
-        names.extend(
-            suffixes
-                .split(';')
-                .filter(|suffix| !suffix.is_empty())
-                .map(|suffix| std::ffi::OsString::from(format!("{name}{suffix}"))),
-        );
-    }
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path).all(|dir| {
-        names.iter().all(|name| {
-            matches!(
-                std::fs::symlink_metadata(dir.join(name)),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound
-            )
-        })
-    })
-}
-
 /// Runs `greentopo` with a deadline: a hung `greentopo` is killed and reported, so the
 /// push check that calls it never waits on it for long.
-fn run_greentopo(dir: &Path, args: &[&str]) -> Result<GreentopoAnswer, GreentopoFailed> {
+fn run_greentopo(dir: &Path, args: &[&str]) -> Result<RunAnswer, GreentopoFailed> {
     if std::env::var_os(greenbelay_guard::env_var!("GREENTOPO"))
         .is_none_or(|program| program.is_empty())
         && no_program_on_path("greentopo")
@@ -199,7 +165,7 @@ fn run_bounded(
     name: &str,
     dir: &Path,
     args: &[&str],
-) -> Result<GreentopoAnswer, GreentopoFailed> {
+) -> Result<RunAnswer, GreentopoFailed> {
     run_bounded_for(program, name, dir, args, &[], GREENTOPO_DEADLINE)
 }
 
@@ -211,7 +177,7 @@ pub(crate) fn run_bounded_for(
     args: &[&str],
     envs: &[(&str, &str)],
     limit: std::time::Duration,
-) -> Result<GreentopoAnswer, GreentopoFailed> {
+) -> Result<RunAnswer, GreentopoFailed> {
     let spec = RunSpec {
         program,
         name,
@@ -225,192 +191,6 @@ pub(crate) fn run_bounded_for(
     };
     run_spec(&spec, std::time::Instant::now() + limit, limit)
         .map_err(|why| GreentopoFailed::Failed(why.to_string()))
-}
-
-/// What one bounded child run needs.
-pub(crate) struct RunSpec<'a> {
-    pub(crate) program: &'a std::ffi::OsStr,
-    /// How an error spells the command.
-    pub(crate) name: &'a str,
-    pub(crate) dir: &'a Path,
-    pub(crate) args: &'a [&'a str],
-    pub(crate) envs: &'a [(&'a str, &'a str)],
-    /// Bytes for the child's stdin (written from their own thread, then
-    /// closed); `None` is /dev/null.
-    pub(crate) stdin: Option<&'a [u8]>,
-    /// The child leads its own process group and the deadline kills the group.
-    pub(crate) own_group: bool,
-    /// Bytes kept of stdout and of stderr; the rest is read and dropped so the
-    /// child never blocks on a full pipe.
-    pub(crate) stdout_cap: usize,
-    pub(crate) stderr_cap: usize,
-}
-
-/// Why a bounded run gave no answer. The command line never carries stdin bytes.
-#[derive(Debug)]
-pub(crate) enum RunError {
-    /// The program could not be started.
-    Spawn { line: String, error: std::io::Error },
-    /// The deadline passed; the child (and its group) was killed.
-    Timeout {
-        line: String,
-        secs: u64,
-        kill: String,
-    },
-    /// Reading, writing or waiting failed.
-    Io { line: String, what: String },
-}
-
-impl std::fmt::Display for RunError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            RunError::Spawn { line, error } => write!(f, "`{line}` could not run: {error}"),
-            RunError::Timeout { line, secs, kill } => {
-                write!(f, "`{line}` timed out after {secs} s (kill: {kill})")
-            }
-            RunError::Io { line, what } => write!(f, "`{line}` {what}"),
-        }
-    }
-}
-
-/// A pipe drained on its own thread: the first `cap` bytes are kept.
-fn drain<R: std::io::Read + Send + 'static>(
-    mut pipe: R,
-    cap: usize,
-) -> std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>> {
-    let (sender, receiver) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut kept = Vec::new();
-        let mut chunk = [0u8; 8192];
-        let drained = loop {
-            match pipe.read(&mut chunk) {
-                Ok(0) => break Ok(kept),
-                Ok(count) => {
-                    let room = cap.saturating_sub(kept.len());
-                    kept.extend_from_slice(&chunk[..count.min(room)]);
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(e) => break Err(e),
-            }
-        };
-        let _ = sender.send(drained); // the receiver is gone once the deadline passed
-    });
-    receiver
-}
-
-/// Runs `spec` until `deadline`; `limit` only words the timeout error.
-pub(crate) fn run_spec(
-    spec: &RunSpec<'_>,
-    deadline: std::time::Instant,
-    limit: std::time::Duration,
-) -> Result<GreentopoAnswer, RunError> {
-    use std::io::Write;
-    use std::sync::mpsc::RecvTimeoutError;
-    let line = format!("{} {}", spec.name, spec.args.join(" "));
-    let io = |what: String| RunError::Io {
-        line: line.clone(),
-        what,
-    };
-    let mut cmd = Command::new(spec.program);
-    cmd.args(spec.args)
-        .envs(spec.envs.iter().copied())
-        .current_dir(spec.dir)
-        .stdin(if spec.stdin.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(unix)]
-    if spec.own_group {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    let mut child = cmd.spawn().map_err(|error| RunError::Spawn {
-        line: line.clone(),
-        error,
-    })?;
-    let kill = |child: &mut std::process::Child| {
-        if spec.own_group {
-            greenbelay_guard::git::kill_process_group(child.id());
-        }
-        child.kill().and_then(|()| child.wait())
-    };
-    let (Some(out_pipe), Some(err_pipe)) = (child.stdout.take(), child.stderr.take()) else {
-        let _ = kill(&mut child); // best effort: the run already failed
-        return Err(io("has no stdout or stderr".into()));
-    };
-    let out_rx = drain(out_pipe, spec.stdout_cap);
-    let err_rx = drain(err_pipe, spec.stderr_cap);
-    // stdin from its own thread, alongside the drains: a child that stops
-    // reading, or writes a lot before it reads, cannot stall this one.
-    let in_rx = match (spec.stdin, child.stdin.take()) {
-        (Some(bytes), Some(mut pipe)) => {
-            let bytes = bytes.to_vec();
-            let (sender, receiver) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let written = pipe.write_all(&bytes).and_then(|()| pipe.flush());
-                drop(pipe);
-                let _ = sender.send(written); // the receiver is gone once the deadline passed
-            });
-            Some(receiver)
-        }
-        _ => None,
-    };
-    let kill_on_timeout = |child: &mut std::process::Child| RunError::Timeout {
-        line: line.clone(),
-        secs: limit.as_secs(),
-        kill: format!("{:?}", kill(child)),
-    };
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(GREENTOPO_POLL);
-            }
-            Ok(None) => return Err(kill_on_timeout(&mut child)),
-            Err(e) => {
-                let _ = kill(&mut child); // best effort: the run already failed
-                return Err(io(format!("could not be waited on: {e}")));
-            }
-        }
-    };
-    // The child is gone; a grandchild may still hold a pipe. Wait for the
-    // readers only until the deadline, then kill the group.
-    let wait = |rx: &std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>| match rx
-        .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
-    {
-        Ok(done) => Ok(done),
-        Err(RecvTimeoutError::Timeout) => Err(()),
-        Err(RecvTimeoutError::Disconnected) => Ok(Err(std::io::Error::other("reader panicked"))),
-    };
-    let stdout = match wait(&out_rx) {
-        Ok(done) => done.map_err(|e| io(format!("output could not be read: {e}")))?,
-        Err(()) => return Err(kill_on_timeout(&mut child)),
-    };
-    let stderr = match wait(&err_rx) {
-        // What the child said goes into an error message only; an unreadable stderr says nothing.
-        Ok(done) => done
-            .map(|said| String::from_utf8_lossy(&said).trim().to_string())
-            .unwrap_or_default(),
-        Err(()) => return Err(kill_on_timeout(&mut child)),
-    };
-    if let Some(rx) = &in_rx {
-        match rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
-            // The child exited without reading all of it: its exit status is the answer.
-            Ok(Err(e)) if e.kind() != std::io::ErrorKind::BrokenPipe => {
-                return Err(io(format!("stdin could not be written: {e}")));
-            }
-            Ok(_) | Err(RecvTimeoutError::Disconnected) => {}
-            Err(RecvTimeoutError::Timeout) => return Err(kill_on_timeout(&mut child)),
-        }
-    }
-    Ok(GreentopoAnswer {
-        status,
-        stdout,
-        stderr,
-    })
 }
 
 fn greentopo(dir: &Path, args: &[&str]) -> Result<Vec<u8>, GreentopoFailed> {

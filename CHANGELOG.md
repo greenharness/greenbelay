@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+patch: a degraded features block in `review-brief` now gives advice for its own cause, not the install advice for all of them. An interrupted brief (SIGINT, SIGTERM or SIGHUP) now stops its greencrag child, says so on stderr and dies by that signal; before, greencrag ran on until its deadline (follow-ups t20).
+
 patch: `plan-review record` no longer calls a plan body past the second a round: its stderr messages say `body N after round 2`, and a call that writes rows of several labels lists each with its row count. The `body of round N not saved` note now reads `plan text of <label> not saved`. The ledger rows are unchanged (follow-ups t29).
 
 ## v6.27.1

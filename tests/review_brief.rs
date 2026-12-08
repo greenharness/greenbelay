@@ -2011,7 +2011,7 @@ fn features_without_a_features_directory_the_brief_is_unchanged_and_greencrag_is
 
 /// The brief still builds, says `unverifiable` once, and notes it on stderr.
 #[cfg(unix)]
-fn assert_degraded(out: &Output, text: &str, cause: &str) {
+fn assert_degraded(out: &Output, text: &str, cause: &str, advice: &str) {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert!(text.contains("# Features for the changed paths"), "{text}");
     assert_eq!(
@@ -2031,7 +2031,7 @@ fn assert_degraded(out: &Output, text: &str, cause: &str) {
         .collect();
     assert_eq!(notices.len(), 1, "{err}");
     assert!(notices[0].contains(cause), "{err}");
-    assert!(notices[0].contains("GREENBELAY_GREENCRAG=<path>"), "{err}");
+    assert!(notices[0].contains(advice), "{err}");
 }
 
 #[cfg(unix)]
@@ -2041,7 +2041,12 @@ fn features_an_absent_greencrag_is_unverifiable_with_a_notice() {
     fake_greentopo(&bin, BRIEF_GREENTOPO);
     let repo = features_repo("features-absent-repo");
     let (out, text) = crag_brief(&bin, &repo, None);
-    assert_degraded(&out, &text, "greencrag is not installed");
+    assert_degraded(
+        &out,
+        &text,
+        "greencrag is not installed",
+        "Put greencrag on PATH or set GREENBELAY_GREENCRAG=<path>",
+    );
 }
 
 #[cfg(unix)]
@@ -2059,6 +2064,7 @@ fn features_an_unrunnable_override_is_unverifiable_and_names_the_path() {
         &out,
         &text,
         "greencrag could not be run (`/nonexistent/greencrag`)",
+        "Set GREENBELAY_GREENCRAG to a runnable greencrag",
     );
 }
 
@@ -2070,7 +2076,12 @@ fn features_a_failing_greencrag_is_unverifiable_even_with_valid_json() {
     let crag = fake_greencrag(&bin, &for_json(&ids(1), &[]), 1);
     let repo = features_repo("features-failing-repo");
     let (out, text) = crag_brief(&bin, &repo, Some(&crag));
-    assert_degraded(&out, &text, "greencrag exited 1");
+    assert_degraded(
+        &out,
+        &text,
+        "greencrag exited 1",
+        "Fix what greencrag reported",
+    );
     assert!(!text.contains("## feat-00"), "{text}");
 }
 
@@ -2083,13 +2094,19 @@ fn features_a_wrong_schema_or_non_json_greencrag_is_unverifiable() {
     let wrong = for_json(&ids(1), &[]).replace("greencrag.for/1", "greencrag.for/9");
     let crag = fake_greencrag(&bin, &wrong, 0);
     let (out, text) = crag_brief(&bin, &repo, Some(&crag));
-    assert_degraded(&out, &text, "greencrag printed schema `greencrag.for/9`");
+    assert_degraded(
+        &out,
+        &text,
+        "greencrag printed schema `greencrag.for/9`",
+        "Upgrade whichever of greencrag and greenbelay is behind",
+    );
     let crag = fake_greencrag(&bin, "not json", 0);
     let (out, text) = crag_brief(&bin, &repo, Some(&crag));
     assert_degraded(
         &out,
         &text,
         "greencrag printed output that is not the expected JSON",
+        "Check that GREENBELAY_GREENCRAG names greencrag",
     );
 }
 
@@ -2210,4 +2227,256 @@ fn features_a_features_block_needs_no_greentopo_corpus() {
     let (out, text) = crag_brief(&bin, &repo, Some(&crag));
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert!(text.contains("## feat-00"), "{text}");
+}
+
+/// The signals a `review-brief` is interrupted with.
+#[cfg(unix)]
+mod interrupted {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    use std::process::{Child, ExitStatus, Stdio};
+    use std::time::{Duration, Instant};
+
+    const SIGHUP: i32 = 1;
+    const SIGINT: i32 = 2;
+    const SIGKILL: i32 = 9;
+    const SIGTERM: i32 = 15;
+    const SIG_DFL: usize = 0;
+    const SIG_IGN: usize = 1;
+    const WAIT: Duration = Duration::from_secs(5);
+
+    extern "C" {
+        fn kill(pid: i32, signum: i32) -> i32;
+        fn signal(signum: i32, handler: usize) -> usize;
+    }
+
+    fn send(pid: i32, signum: i32) {
+        // SAFETY: `kill` takes two integers and touches no memory.
+        unsafe {
+            kill(pid, signum);
+        }
+    }
+
+    /// The brief under test, with the processes its fake greencrag recorded:
+    /// both are killed if the test fails part-way.
+    struct Brief {
+        child: Child,
+        recorded: Vec<i32>,
+    }
+
+    impl Drop for Brief {
+        fn drop(&mut self) {
+            // Already gone on the passing path: nothing to report.
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            for pid in &self.recorded {
+                send(*pid, SIGKILL);
+            }
+        }
+    }
+
+    /// A `for` that records a pid in `bin/pid` (written whole, by rename) and
+    /// then does `then`.
+    fn recording_greencrag(bin: &std::path::Path, record: &str, then: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = bin.join("greencrag");
+        let script = format!(
+            "#!/bin/sh\nd=$(dirname \"$0\")\n{record}\nprintf '%s' \"$pid\" > \"$d/pid.tmp\"\nmv \"$d/pid.tmp\" \"$d/pid\"\n{then}\n"
+        );
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    /// `review-brief` in a features repository, with `signum` left at
+    /// `disposition` whatever this test process inherited.
+    fn start(
+        name: &str,
+        record: &str,
+        then: &str,
+        signum: i32,
+        disposition: usize,
+        stderr: Stdio,
+    ) -> (Brief, PathBuf) {
+        let bin = scratch(name);
+        fake_greentopo(&bin, BRIEF_GREENTOPO);
+        let crag = recording_greencrag(&bin, record, then);
+        let repo = features_repo(&format!("{name}-repo"));
+        let mut cmd = greenbelay_command();
+        cmd.args(["review-brief", "--base", "HEAD~1", "-C"])
+            .arg(&repo)
+            .env("GREENBELAY_GREENCRAG", &crag)
+            .env("GREENBELAY_GREENSPOTTER", bin.join("greenspotter"))
+            .env(
+                "PATH",
+                std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(
+                    &std::env::var_os("PATH").unwrap_or_default(),
+                )))
+                .unwrap(),
+            )
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(stderr);
+        // SAFETY: `signal` is async-signal-safe, the only call made between
+        // fork and exec.
+        unsafe {
+            cmd.pre_exec(move || {
+                signal(signum, disposition);
+                Ok(())
+            });
+        }
+        let child = cmd.spawn().expect("greenbelay starts");
+        let brief = Brief {
+            child,
+            recorded: Vec::new(),
+        };
+        (brief, bin.join("pid"))
+    }
+
+    fn recorded_pid(brief: &mut Brief, file: &std::path::Path) -> i32 {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            if let Some(pid) = std::fs::read_to_string(file)
+                .ok()
+                .and_then(|text| text.trim().parse().ok())
+            {
+                brief.recorded.push(pid);
+                return pid;
+            }
+            assert!(Instant::now() < deadline, "the fake greencrag never ran");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn ended(brief: &mut Brief) -> ExitStatus {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            if let Some(status) = brief.child.try_wait().unwrap() {
+                return status;
+            }
+            assert!(Instant::now() < deadline, "review-brief did not end");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Gone, or a zombie nobody has reaped yet.
+    fn assert_gone(pid: i32) {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let state = Command::new("ps")
+                .args(["-o", "stat=", "-p", &pid.to_string()])
+                .output()
+                .expect("ps runs");
+            let state = String::from_utf8_lossy(&state.stdout).trim().to_string();
+            if state.is_empty() || state.starts_with('Z') {
+                return;
+            }
+            assert!(Instant::now() < deadline, "pid {pid} still runs ({state})");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn output_of(brief: &mut Brief) -> (String, String) {
+        let (mut out, mut err) = (String::new(), String::new());
+        if let Some(pipe) = brief.child.stdout.as_mut() {
+            pipe.read_to_string(&mut out).unwrap();
+        }
+        if let Some(pipe) = brief.child.stderr.as_mut() {
+            pipe.read_to_string(&mut err).unwrap();
+        }
+        (out, err)
+    }
+
+    fn assert_interrupt_stops_greencrag(name: &str, record: &str, then: &str, signum: i32) {
+        let (mut brief, file) = start(name, record, then, signum, SIG_DFL, Stdio::piped());
+        let fake = recorded_pid(&mut brief, &file);
+        send(i32::try_from(brief.child.id()).unwrap(), signum);
+        let status = ended(&mut brief);
+        assert_eq!(status.signal(), Some(signum), "{status:?}");
+        assert_gone(fake);
+        let (out, err) = output_of(&mut brief);
+        assert_eq!(out, "", "a partial brief");
+        assert!(
+            err.contains("greenbelay: review-brief: interrupted; greencrag stopped\n"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn sigint_stops_greencrag_and_the_brief_dies_by_it() {
+        assert_interrupt_stops_greencrag("int", "pid=$$", "exec sleep 30", SIGINT);
+    }
+
+    #[test]
+    fn sigterm_stops_greencrag_and_the_brief_dies_by_it() {
+        assert_interrupt_stops_greencrag("term", "pid=$$", "exec sleep 30", SIGTERM);
+    }
+
+    #[test]
+    fn sighup_stops_greencrag_and_the_brief_dies_by_it() {
+        assert_interrupt_stops_greencrag("hup", "pid=$$", "exec sleep 30", SIGHUP);
+    }
+
+    /// greencrag has exited; its child still holds the pipe the brief drains.
+    #[test]
+    fn an_interrupt_during_the_drain_kills_the_grandchild() {
+        assert_interrupt_stops_greencrag("drain", "sleep 30 &\npid=$!", "exit 0", SIGINT);
+    }
+
+    #[test]
+    fn an_ignored_sighup_lets_the_brief_finish() {
+        let (mut brief, file) = start(
+            "nohup",
+            "pid=$$",
+            "sleep 1\nexit 3",
+            SIGHUP,
+            SIG_IGN,
+            Stdio::piped(),
+        );
+        recorded_pid(&mut brief, &file);
+        send(i32::try_from(brief.child.id()).unwrap(), SIGHUP);
+        let status = ended(&mut brief);
+        assert_eq!(status.code(), Some(0), "{status:?}");
+        let (out, _) = output_of(&mut brief);
+        assert!(out.contains("# Features for the changed paths"), "{out}");
+    }
+
+    /// A stderr nobody drains must not keep the process alive.
+    #[test]
+    fn a_full_stderr_does_not_stop_the_death_by_signal() {
+        let (mut ours, theirs) = UnixStream::pair().unwrap();
+        let mut filler = theirs.try_clone().unwrap();
+        filler.set_nonblocking(true).unwrap();
+        for chunk in [4096, 1] {
+            let bytes = vec![b'x'; chunk];
+            loop {
+                match filler.write(&bytes) {
+                    Ok(_) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(e) => panic!("cannot fill the pipe: {e}"),
+                }
+            }
+        }
+        filler.set_nonblocking(false).unwrap();
+        let (mut brief, file) = start(
+            "full-stderr",
+            "pid=$$",
+            "exec sleep 30",
+            SIGTERM,
+            SIG_DFL,
+            Stdio::from(std::os::fd::OwnedFd::from(theirs)),
+        );
+        let fake = recorded_pid(&mut brief, &file);
+        send(i32::try_from(brief.child.id()).unwrap(), SIGTERM);
+        let status = ended(&mut brief);
+        assert_eq!(status.signal(), Some(SIGTERM), "{status:?}");
+        assert_gone(fake);
+        ours.set_nonblocking(true).unwrap();
+        let mut said = Vec::new();
+        // The writer is gone, so this ends at end of file.
+        let _ = ours.read_to_end(&mut said);
+        assert!(said.iter().all(|byte| *byte == b'x'), "a line got in");
+    }
 }

@@ -9,6 +9,7 @@ pub mod attestations;
 pub mod block_fingerprint;
 pub mod block_registry;
 pub mod board;
+pub mod bounded_run;
 pub mod candidates_block;
 pub mod clear_boundary;
 pub mod clear_boundary_export;

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use greenbelay_guard::names::BIN;
 use serde::Deserialize;
 
-use crate::review_brief::{no_program_on_path, run_spec, RunError, RunSpec};
+use crate::bounded_run::{no_program_on_path, run_spec, RunError, RunSpec};
 
 /// The schema token of `greencrag for --json`.
 pub const FOR_SCHEMA: &str = "greencrag.for/1";
@@ -155,11 +155,49 @@ impl Degrade {
         }
     }
 
-    /// The step that fixes it.
-    fn next_step(&self) -> String {
-        format!(
-            "Put greencrag on PATH or set GREENBELAY_GREENCRAG=<path>, then rerun `{BIN} review-brief`."
-        )
+    /// The step that fixes it. `program` is what was run: `greencrag` from
+    /// PATH, or the `GREENBELAY_GREENCRAG` override.
+    fn next_step(&self, program: &str) -> String {
+        let overridden = program != PROGRAM;
+        let program = one_line(program, NOTICE_CAUSE_BYTES);
+        let quoted = if program.contains(' ') {
+            format!("'{program}'")
+        } else {
+            program.clone()
+        };
+        // greencrag's `for` needs a path.
+        let by_hand = format!("{quoted} for --json -- README.md");
+        let rerun = format!("then rerun `{BIN} review-brief`.");
+        match self {
+            Degrade::NotInstalled => {
+                format!("Put greencrag on PATH or set GREENBELAY_GREENCRAG=<path>, {rerun}")
+            }
+            Degrade::Unrunnable { .. } if overridden => format!(
+                "Set GREENBELAY_GREENCRAG to a runnable greencrag (it is `{program}`), or unset it to use the one on PATH, {rerun}"
+            ),
+            Degrade::Unrunnable { .. } => format!(
+                "Fix the greencrag on PATH or set GREENBELAY_GREENCRAG to a runnable one, {rerun}"
+            ),
+            Degrade::Exit { .. } => format!(
+                "Fix what greencrag reported (if it printed nothing or died by a signal, run `{by_hand}` by hand), {rerun}"
+            ),
+            Degrade::Timeout { secs } => format!(
+                "Run `time {by_hand}` to see where it stalls (no answer within {secs} s), {rerun}"
+            ),
+            Degrade::Deadline => format!("Rerun `{BIN} review-brief`."),
+            Degrade::Io(_) => format!(
+                "Rerun `{BIN} review-brief`; if the pipes fail again, run `{by_hand}` by hand."
+            ),
+            Degrade::BadJson(_) if overridden => format!(
+                "Check that GREENBELAY_GREENCRAG names greencrag and not another program (it is `{program}`), {rerun}"
+            ),
+            Degrade::BadJson(_) => format!(
+                "Check that the greencrag on PATH is greencrag and not another program, {rerun}"
+            ),
+            Degrade::UnknownSchema { .. } => {
+                format!("Upgrade whichever of greencrag and {BIN} is behind, {rerun}")
+            }
+        }
     }
 }
 
@@ -522,7 +560,7 @@ fn render_degraded(why: &Degrade) -> String {
 pub fn features(repo: &Path, paths: &[Vec<u8>]) -> FeaturesBlock {
     match program() {
         Ok(program) => features_with(&program, repo, paths, DEADLINE),
-        Err(why) => degraded(why),
+        Err(why) => degraded(why, PROGRAM),
     }
 }
 
@@ -551,17 +589,17 @@ pub(crate) fn features_with(
             notice: None,
             state: MapState::Ok,
         },
-        Err(why) => degraded(why),
+        Err(why) => degraded(why, &program.to_string_lossy()),
     }
 }
 
-fn degraded(why: Degrade) -> FeaturesBlock {
+fn degraded(why: Degrade, program: &str) -> FeaturesBlock {
     FeaturesBlock {
         text: render_degraded(&why),
         notice: Some(format!(
             "the features block is unverifiable: {}. {}",
             why.cause(),
-            why.next_step()
+            why.next_step(program)
         )),
         state: MapState::Unverifiable(why),
     }
@@ -697,7 +735,7 @@ mod tests {
 
     #[test]
     fn a_degraded_block_is_the_lead_and_one_line_with_a_notice() {
-        let block = degraded(Degrade::NotInstalled);
+        let block = degraded(Degrade::NotInstalled, PROGRAM);
         assert!(block.text.contains(LEAD));
         assert_eq!(
             block
@@ -785,6 +823,149 @@ mod tests {
         );
         assert_eq!(block.state, MapState::Ok);
         assert!(block.notice.is_none());
+    }
+
+    fn every_cause() -> [Degrade; 8] {
+        [
+            Degrade::NotInstalled,
+            Degrade::Unrunnable {
+                program: "greencrag".into(),
+                why: "denied".into(),
+            },
+            Degrade::Exit {
+                code: Some(1),
+                stderr: "boom".into(),
+            },
+            Degrade::Timeout { secs: 7 },
+            Degrade::Deadline,
+            Degrade::Io("broke".into()),
+            Degrade::BadJson("nope".into()),
+            Degrade::UnknownSchema {
+                found: "x/9".into(),
+                expected: FOR_SCHEMA,
+            },
+        ]
+    }
+
+    fn rerun() -> String {
+        format!("then rerun `{BIN} review-brief`.")
+    }
+
+    #[test]
+    fn not_installed_advises_installing_it() {
+        assert_eq!(
+            Degrade::NotInstalled.next_step(PROGRAM),
+            format!(
+                "Put greencrag on PATH or set GREENBELAY_GREENCRAG=<path>, {}",
+                rerun()
+            )
+        );
+    }
+
+    #[test]
+    fn unrunnable_names_the_override_only_when_one_is_set() {
+        let why = every_cause()[1].next_step(PROGRAM);
+        assert_eq!(
+            why,
+            format!(
+                "Fix the greencrag on PATH or set GREENBELAY_GREENCRAG to a runnable one, {}",
+                rerun()
+            )
+        );
+        assert_eq!(
+            every_cause()[1].next_step("/x/crag"),
+            format!(
+                "Set GREENBELAY_GREENCRAG to a runnable greencrag (it is `/x/crag`), or unset it to use the one on PATH, {}",
+                rerun()
+            )
+        );
+    }
+
+    #[test]
+    fn a_failing_exit_advises_the_same_with_and_without_stderr() {
+        let expected = format!(
+            "Fix what greencrag reported (if it printed nothing or died by a signal, run `greencrag for --json -- README.md` by hand), {}",
+            rerun()
+        );
+        assert_eq!(every_cause()[2].next_step(PROGRAM), expected);
+        let silent = Degrade::Exit {
+            code: None,
+            stderr: String::new(),
+        };
+        assert_eq!(silent.next_step(PROGRAM), expected);
+    }
+
+    #[test]
+    fn a_timeout_names_its_seconds_and_the_program_that_was_run() {
+        assert_eq!(
+            Degrade::Timeout { secs: 7 }.next_step("/a b/crag"),
+            format!(
+                "Run `time '/a b/crag' for --json -- README.md` to see where it stalls (no answer within 7 s), {}",
+                rerun()
+            )
+        );
+    }
+
+    #[test]
+    fn a_gone_deadline_advises_a_rerun() {
+        assert_eq!(
+            Degrade::Deadline.next_step(PROGRAM),
+            format!("Rerun `{BIN} review-brief`.")
+        );
+    }
+
+    #[test]
+    fn failed_pipes_advise_a_rerun_then_a_run_by_hand() {
+        assert_eq!(
+            Degrade::Io("broke".into()).next_step(PROGRAM),
+            format!(
+                "Rerun `{BIN} review-brief`; if the pipes fail again, run `greencrag for --json -- README.md` by hand."
+            )
+        );
+    }
+
+    #[test]
+    fn bad_json_advises_checking_which_program_answered() {
+        assert_eq!(
+            every_cause()[6].next_step(PROGRAM),
+            format!(
+                "Check that the greencrag on PATH is greencrag and not another program, {}",
+                rerun()
+            )
+        );
+        assert_eq!(
+            every_cause()[6].next_step("/x/crag"),
+            format!(
+                "Check that GREENBELAY_GREENCRAG names greencrag and not another program (it is `/x/crag`), {}",
+                rerun()
+            )
+        );
+    }
+
+    #[test]
+    fn an_unknown_schema_advises_an_upgrade() {
+        assert_eq!(
+            every_cause()[7].next_step(PROGRAM),
+            format!(
+                "Upgrade whichever of greencrag and {BIN} is behind, {}",
+                rerun()
+            )
+        );
+    }
+
+    #[test]
+    fn the_eight_advices_differ_and_only_one_spells_the_path_assignment() {
+        let advices: Vec<String> = every_cause().iter().map(|c| c.next_step(PROGRAM)).collect();
+        let distinct: std::collections::BTreeSet<&String> = advices.iter().collect();
+        assert_eq!(distinct.len(), 8, "{advices:#?}");
+        let literal: Vec<bool> = advices
+            .iter()
+            .map(|a| a.contains("GREENBELAY_GREENCRAG=<path>"))
+            .collect();
+        assert_eq!(
+            literal,
+            [true, false, false, false, false, false, false, false]
+        );
     }
 
     #[test]
