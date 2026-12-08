@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+patch: the programme pass of the preview gate no longer imports `preview` back (the shared helpers moved to `repo_read`), and the wait on the map-read `git` child is bounded by the shared 10 s deadline: a child that exits after it is now a miss (follow-ups t22).
+
 ## v6.26.0
 
 minor: the push-preview gate passes, without a question, a UI push whose branch's first landed plan names `ticket: <map-repo>:<slug>/<id>` for an open ticket (listing the pushed repository in `repos`) of a programme map that is approved, standing or legacy on the map repository's default branch (ADR-0098). The pass is journalled `programme <key> status=<s> map=<sha12>` and covers picked-mockup screens too. A named ticket that does not cover the push holds it with `cause:` and `fix:` lines on stderr. The map is read with `git show` at the default branch as last fetched, never fetched.
