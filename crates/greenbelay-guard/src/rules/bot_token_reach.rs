@@ -18,11 +18,13 @@
 //! gate (homelab an-t77), where no agent session holds a bot token.
 //!
 //! It reads the whole source, not the lexer's clauses. Backslash-newlines are
-//! joined, also at the end of a comment, where the shell would not join
-//! them (a tripwire reads too much rather than too little); `$(…)`, backticks and `<(…)` / `>(…)` are statements of their own,
-//! so a substitution inside `echo` or `gh api -H "…$(…)"` is judged; `bash -c
-//! '…'`, `eval` and a heredoc fed to an interpreter (`python3 - <<EOF`,
-//! `expect <<EOF`, `security -i <<EOF`) are read as words. A quoted argument
+//! joined, also at the end of a comment, where the shell would not join them:
+//! a line after a comment that ends in `\` is read as part of the comment and
+//! not judged (a known gap). `$(…)`, backticks and `<(…)` / `>(…)` are
+//! statements of their own, so a substitution inside `echo` or
+//! `gh api -H "…$(…)"` is judged; `bash -c '…'`, `eval` and a heredoc fed
+//! to an interpreter (`python3 - <<EOF`, `expect <<EOF`, `security -i
+//! <<EOF`) are read as words. A quoted argument
 //! stays in its statement, so a commit message or a PR body that names these
 //! strings, a heredoc fed to anything but an interpreter, and a command that
 //! only reads or prints (`grep -- --override post-review.sh`) are text,
