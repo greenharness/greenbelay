@@ -37,6 +37,17 @@ Reached when no ticket here is open.
 
 ## Handoff
 
+2026-12-08: a drive closed t22 (#407, greenbelay 6.26.1) and filed its
+follow-ups as t23 (ready) and t24 (due 2026-12-14, with t21). t20 is
+**held** at plan review: its final plan body (sha `f892d8b8`) was approved
+by backend only, and the other five seats (architect, po, tui, unix, rust)
+reviewed the round-1 body; re-binding them would be a third round. The plan
+is uncommitted in `greenbelay-wt-t20-features-block-runner-tidy` on branch
+`prog/follow-ups/t20-features-block-runner-tidy` (plan-id
+`p-01M99PENQY7KJPMND9VYJVPQN8`). The person decides: accept the final body
+on backend's approval, or run a fresh panel on it. Its plan-review ledger
+also wrote the round-2 rows as "round 3"; check that before trusting it.
+
 2026-12-06: a drive closed t03, t04, t06, t09, t11 to t19 (#383 to #397);
 t19 was filed by a ticket session during the drive. One ticket stays open:
 t10 (name the known writers in home-fingerprint-drift) is held, not ready,
