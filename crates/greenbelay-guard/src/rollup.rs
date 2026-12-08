@@ -450,6 +450,7 @@ const RULE_TOOLS: &[(&str, Tool)] = &[
     ("suppressions-override", Tool::Bash),
     ("plan-names-no-paths", Tool::Named("ExitPlanMode")),
     ("secret-read", Tool::Bash),
+    ("bot-token-reach", Tool::Bash),
     ("push-published", Tool::None),
     ("home-fingerprint-drift", Tool::None),
     ("push-landed", Tool::None),

@@ -3667,11 +3667,14 @@ pub enum Reading {
     Partial,
 }
 
-/// How much of the command a rule's finding stands on. The override rule
-/// reads the raw text of a clause the lexer left opaque (`bash -c '…'`), so
-/// its finding is not a partial reading and may refuse.
+/// How much of the command a rule's finding stands on. `suppressions-override`
+/// and `bot-token-reach` read the raw text of a clause the lexer left opaque
+/// (`bash -c '…'`, a heredoc), so their findings are not partial readings and
+/// may refuse.
 fn reading_for(rule: &Rule, parsed: &Parsed) -> Reading {
-    if rule.id == rules::suppressions_override::RULE.id {
+    if rule.id == rules::suppressions_override::RULE.id
+        || rule.id == rules::bot_token_reach::RULE.id
+    {
         return Reading::Whole;
     }
     reading_of(parsed)

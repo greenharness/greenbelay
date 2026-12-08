@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+minor: new rule `bot-token-reach`, at `deny`: a Bash command that reads a homelab merge-bot token from the Keychain, or runs `post-review.sh --override` direct or under a pty wrapper, is refused. It reads the whole source, heredocs fed to an interpreter included; commands that only read or print are text. A tripwire, not a control (homelab an-t71).
+
 ## v6.26.2
 
 patch: the map read of the preview gate lists the repository-aiming `GIT_*` variables once, and a test now fails when it spawns `git` past its deadline or stops removing them. No behaviour change (follow-ups t23).

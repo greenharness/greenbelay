@@ -66,6 +66,7 @@ pub const RULES: &[Rule] = &[
     crate::rules::suppressions_override::RULE,
     crate::rules::plan_names_no_paths::RULE,
     crate::rules::secret_read::RULE,
+    crate::rules::bot_token_reach::RULE,
 ];
 
 /// The inventory a `harness.load` beacon carries: every part that can produce
@@ -200,13 +201,13 @@ mod tests {
         }
     }
 
-    /// The table holds every rule, in its place: 59 rules, which are the 46
+    /// The table holds every rule, in its place: 61 rules, which are the 46
     /// left after the workspace split and the observe-rule retirements, plus
     /// `relais-run-forks`, `screenshot-in-main-session`, `work-overlap`,
     /// `ask-unopened-page`, `suppressions-override`, `plan-names-no-paths`,
     /// `chain-with-and`, `block-reinstate`, `land-detached`, `secret-read`,
-    /// `push-browser-check`, `agent-preferred-model` and
-    /// `pkill-option-after-pattern`, with `push-preview`
+    /// `push-browser-check`, `agent-preferred-model`,
+    /// `pkill-option-after-pattern` and `bot-token-reach`, with `push-preview`
     /// between `push-preflight` and `plan-review-panel`,
     /// `implementation-review` after `plan-phases-open`,
     /// and `push-browser-check` after that. A rule a crate stopped listing
@@ -214,7 +215,7 @@ mod tests {
     #[test]
     fn the_table_holds_every_rule_in_its_place() {
         let ids: Vec<&str> = RULES.iter().map(|r| r.id).collect();
-        assert_eq!(ids.len(), 60, "{ids:?}");
+        assert_eq!(ids.len(), 61, "{ids:?}");
         let at = |id: &str| {
             ids.iter()
                 .position(|x| *x == id)
