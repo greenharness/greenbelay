@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v6.27.1
+
 patch: `preview register` binding no longer accepts a page rendered before the call when its mtime fell in the first millisecond of a second: that was read as a whole-second filesystem and compared in seconds only. Seconds are now compared only when the mtime has no sub-second part at all (follow-ups t26).
 
 ## v6.27.0
