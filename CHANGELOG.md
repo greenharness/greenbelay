@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v6.27.0
+
 minor: new rule `bot-token-reach`, at `deny`: a Bash command that reads a homelab merge-bot token from the Keychain, or runs `post-review.sh --override` direct or under a pty wrapper, is refused. It reads the whole source, heredocs fed to an interpreter included; commands that only read or print are text. A tripwire, not a control (homelab an-t71).
 
 ## v6.26.2
