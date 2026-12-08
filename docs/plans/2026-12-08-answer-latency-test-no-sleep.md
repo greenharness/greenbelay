@@ -57,31 +57,33 @@ back during the test; scheduling delays enlarge the observed bracket
 instead of crossing a fixed deadline. No sleep remains.
 
 ## Phases
-- [ ] Phase 1: rewrite that one test as above in `tests/preview.rs`, and
+- [x] Phase 1: rewrite that one test as above in `tests/preview.rs`, and
   close the ticket in
   `docs/programmes/follow-ups/t28-answer-latency-test-timing.md` with its
   Resolution and `gist:` line.
 
 ## Decision log
+- 2026-12-08 — the carried lows: the values were printed by a temporary
+  `eprintln!`; the 600 s backdate check was not run (it passes by
+  construction), a real 10 s stall before PostToolUse was run instead.
 - 2026-12-08 — backdate the record rather than add a clock override to the
   hook, because a test needs no production switch.
 
 ## Verification
-- Phase 1: `cargo test --test preview the_answer_latency_is_measured_not_read_from_duration_ms`
-  → 1 test run; the journal line reads `by option,<secs>s,dur=4200ms`,
-  with seconds inside the derived PostToolUse bracket (record asked_ms,
-  before_ms, after_ms, both derived bounds and the journalled value)
-  → (to record)
-- Phase 1: search that test function for `sleep` → no match → (to record)
-- Phase 1: `cargo test --test preview` → no failure in the rest of the file →
-  (to record)
-- Phase 1: make `latency()` take its seconds from `duration_ms` → the test
-  fails on the range (4) → (to record); revert.
-- Phase 1: temporarily backdate the ask by an additional 600 s, retaining
-  the actual rewritten timestamp for the derived bounds → the journalled
-  seconds satisfy the adjusted bracket without any real wait →
-  (to record); revert.
-- Phase 1: make `on_pre_ask` write `now_ms() - 60_000` → the test fails on the
-  ask-time bracket → (to record); revert.
+Observed 2026-12-08.
+- The named test with a temporary `eprintln!` and `-- --nocapture` →
+  seconds inside the bracket → pass; asked=1796742077235,
+  before=1796745677238, after=1796745677273, expected 3600..=3600, journal
+  `3600s,dur=4200ms`.
+- Search the test function for `sleep` → no match → no match.
+- `cargo test --test preview` → no failure → 93 passed, 0 failed.
+- `latency()` takes its seconds from `duration_ms` → fails on the range →
+  failed, `4s,dur=4200ms`; reverted.
+- `on_pre_ask` writes `now_ms() - 60_000` → fails on the ask-time bracket →
+  failed at that assertion; reverted.
+- 10 s stall before PostToolUse → passes → passed; reverted.
+
+## Outcome
+The one test was rewritten; no production change.
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix,codex body-sha=1146d37bc9cb -->

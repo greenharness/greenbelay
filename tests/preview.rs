@@ -1102,15 +1102,37 @@ fn the_answer_latency_is_measured_not_read_from_duration_ms() {
     w.commit("app/a.tsx", "export const a = 1\n");
     let id = w.register("s", "p1");
     let q = format!("[preview {id}] Ship {}?", w.label());
+    let epoch_ms = || {
+        let now = std::time::SystemTime::now();
+        now.duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+    };
+    let before_pre = epoch_ms();
     w.ask("PreToolUse", ("s", "p1"), "q1", &q, None, false);
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let after_pre = epoch_ms();
+    // Move the recorded ask time an hour back instead of waiting: the answer
+    // is then an hour old however slow the host is.
+    let record = w.root.join("claude/greenbelay/previews/asks/q1");
+    let text = std::fs::read_to_string(&record).expect("the ask record");
+    let mut fields: Vec<&str> = text.trim_end().split('\t').collect();
+    assert_eq!(fields.len(), 5, "{text}");
+    let recorded: u64 = fields[4].parse().expect("the ask time in ms");
+    assert!((before_pre..=after_pre).contains(&recorded), "{text}");
+    let asked = recorded - 3_600_000;
+    let asked_field = asked.to_string();
+    fields[4] = &asked_field;
+    std::fs::write(&record, format!("{}\n", fields.join("\t"))).unwrap();
+    let before_post = epoch_ms();
     w.ask("PostToolUse", ("s", "p1"), "q1", &q, Some("Approve"), false);
-    // The payload says 4200 ms; the person took just over a second.
+    let after_post = epoch_ms();
+    // The payload says 4200 ms; the record says the ask is an hour old.
     let journal = w.journal();
     let at = journal.find("by option,").expect("an approval line") + "by option,".len();
     let (secs, rest) = journal[at..].split_once("s,").expect("<secs>s,");
     let secs: u64 = secs.parse().expect("whole seconds");
-    assert!((1..=3).contains(&secs), "{journal}");
+    let expected = (before_post - asked) / 1000..=(after_post - asked) / 1000;
+    assert!(expected.contains(&secs), "{expected:?}: {journal}");
     assert!(rest.starts_with("dur=4200ms"), "{journal}");
 }
 
