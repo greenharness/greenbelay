@@ -1069,7 +1069,8 @@ fn not_saved(label: &str) -> String {
 }
 
 /// Bodies A and B reviewed by two seats each, then body C by backend alone.
-fn three_bodies(w: &mut World) {
+fn three_bodies(name: &str) -> World {
+    let mut w = World::new(name);
     w.foreground("backend", Some("a1"));
     w.foreground("architect", Some("a2"));
     w.set_body(&format!("{BODY}\nB.\n"));
@@ -1077,12 +1078,19 @@ fn three_bodies(w: &mut World) {
     w.foreground("architect", Some("b2"));
     w.set_body(&format!("{BODY}\nC.\n"));
     w.foreground("backend", Some("c1"));
+    w
+}
+
+/// The first 12 hex digits of the body the plan file holds now.
+fn file_sha12(w: &World) -> String {
+    let o = w.bin().arg("plan-sha").arg(&w.plan).output().unwrap();
+    out(&o)[..12].to_string()
 }
 
 #[test]
 fn a_body_past_the_second_is_never_called_a_round() {
-    let mut w = World::new("labels");
-    three_bodies(&mut w);
+    let mut w = three_bodies("labels");
+    let body_c = file_sha12(&w);
     let first = w.record("[]");
     assert_eq!(first.status.code(), Some(0), "{}", err(&first));
     assert_eq!(
@@ -1091,7 +1099,7 @@ fn a_body_past_the_second_is_never_called_a_round() {
             "{}{}wrote 5 rows (round 1: 2; round 2: 2; body 3 after round 2: 1; last plan {})\n",
             not_saved("round 1"),
             not_saved("round 2"),
-            sha12(&w, "c1")
+            body_c
         )
     );
 
@@ -1123,8 +1131,7 @@ fn a_body_past_the_second_is_never_called_a_round() {
 
 #[test]
 fn a_catch_up_call_counts_only_the_rows_it_appends() {
-    let mut w = World::new("labels-catch-up");
-    three_bodies(&mut w);
+    let mut w = three_bodies("labels-catch-up");
     let all = w.lines.clone();
     w.lines = all[..2].to_vec();
     assert_eq!(w.record("[]").status.code(), Some(0));
@@ -1146,10 +1153,9 @@ fn no_rows_written_names_a_body_past_the_second() {
     assert_eq!(w.record("[]").status.code(), Some(0));
     w.set_body(&format!("{BODY}\nC.\n"));
     w.foreground("backend", None);
-    let sha = w.bin().arg("plan-sha").arg(&w.plan).output().unwrap();
     let said = format!(
         "no rows written for body 3 after round 2 of {}",
-        &out(&sha)[..12]
+        file_sha12(&w)
     );
     let o = w.record("[]");
     assert_eq!(o.status.code(), Some(1), "{}", err(&o));

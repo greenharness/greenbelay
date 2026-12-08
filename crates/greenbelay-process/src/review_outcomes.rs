@@ -909,7 +909,7 @@ fn record_locked(
     let mut last_written: Option<(usize, String)> = None;
     let mut written_roles: BTreeSet<&str> = BTreeSet::new();
     let mut count = 0;
-    // Rows appended per round, for `said`.
+    // Rows appended per round, for `said`, summed across plan ids.
     let mut rows_per_round: BTreeMap<usize, usize> = BTreeMap::new();
     // The findings on stdin are this call's merge: they belong to the
     // highest round it writes, which is not always the transcript's top.

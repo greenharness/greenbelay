@@ -359,7 +359,8 @@ is `round 1`, `round 2`, or from the third body on `body N after round 2`:
 there is no round 3, though the row's `round` says 3. A call that writes rows
 of more than one label lists each with its row count, in body order:
 `wrote N rows (<label>: n; <label>: n; last plan <sha12>)`, where the sha is
-the highest body written for the plan of the last written row.
+the highest body written for the plan of the last written row. The counts are
+summed across every plan the call wrote.
 `--transcript=<path>` works too, and `--` ends the options.
 
 Exit codes: 0 when the ledger is up to date; 1 when no transcript names the
