@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t29-plan-review-round-label
 repos: [greenbelay]
 adrs: []
@@ -95,6 +95,13 @@ Observed 2026-12-08.
 - Repository checks (relais run-66222c82d604c-1222d) → pass → accepted.
 - Pilot, installed 6.27.1 → says round 3 → `wrote 9 rows (round 3, plan 1146d37bc9cb)`.
 - Pilot, built binary → no round 3 → `wrote 9 rows (round 1: 4; round 2: 4; body 3 after round 2: 1; last plan 1146d37bc9cb)`; both exit 0.
+- After the review fixes, same tests → pass → 41 passed; commit gate 28 checks passed.
 - Both pilot ledgers → same rows → 9 and 9, identical apart from `recorded_at`; the stub's directories removed.
+
+## Implementation review
+- implementation-review: approve on Delta; blocking output parameter and low cross-plan counts fixed. opus; 47k/57 s, 31k/36 s.
+- code-review-backend: approve-with-changes; counts documented. sonnet; 61k/72 s, 20k/31 s.
+- deliberate: three tests still read the expected sha from the ledger row; they check line and row agree, `plan-sha` assertions cover independence.
+- code-review-language (rust): approve; counts comment added. deliberate: `place()` clones stay, a cold path. sonnet; 54k/52 s.
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix,codex body-sha=1161a8d0ee39 -->
