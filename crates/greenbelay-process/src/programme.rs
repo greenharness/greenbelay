@@ -629,7 +629,11 @@ mod tests {
         assert_eq!(calls.get(), 0, "no spawn past the deadline");
         assert_eq!(run(Instant::now() + Duration::from_secs(10)), None);
         assert_eq!(calls.get(), 1, "one spawn with time left");
-        for name in GIT_REPO_VARS {
+        // The two literals pin the list itself: dropping one from it fails here.
+        for name in GIT_REPO_VARS
+            .into_iter()
+            .chain(["GIT_DIR", "GIT_WORK_TREE"])
+        {
             assert_eq!(
                 environment.get(std::ffi::OsStr::new(name)),
                 Some(&None),
