@@ -40,25 +40,25 @@ Reached when no ticket here is open.
 
 ## Handoff
 
-2026-12-08: a drive closed t22 (#407, greenbelay 6.26.1) and filed its
-follow-ups as t23 (ready) and t24 (due 2026-12-14, with t21). t20 is
-**held** at plan review: its final plan body (sha `f892d8b8`) was approved
-by backend only, and the other five seats (architect, po, tui, unix, rust)
-reviewed the round-1 body; re-binding them would be a third round. The plan
-is uncommitted in `greenbelay-wt-t20-features-block-runner-tidy` on branch
-`prog/follow-ups/t20-features-block-runner-tidy` (plan-id
-`p-01M99PENQY7KJPMND9VYJVPQN8`). The person decides: accept the final body
-on backend's approval, or run a fresh panel on it. Its plan-review ledger
-also wrote the round-2 rows as "round 3"; check that before trusting it.
+2026-12-08: a drive closed t25 to t29 (#415, #417, #418, #421, #423) and
+released t26's preview fix as greenbelay 6.27.1 (#420). t29's message
+change sits under `## Unreleased` and rides the next release. Nothing is
+ready; t21 and t24 are due 2026-12-14.
 
-2026-12-06: a drive closed t03, t04, t06, t09, t11 to t19 (#383 to #397);
-t19 was filed by a ticket session during the drive. One ticket stays open:
-t10 (name the known writers in home-fingerprint-drift) is held, not ready,
-because its filing branch `prog/follow-ups/t10-drift-known-writers` (PR
-#348, merged) still exists on origin and reads as in flight. Delete that
-branch and t10 becomes ready for the next drive. t13 is checked by
-cross-compiling only (`cargo check --target x86_64-pc-windows-gnu`), never
-on a real Windows host.
+Two tickets stay held:
+
+- t20, at plan review: its final plan body (sha `f892d8b8`) was approved by
+  backend only; the other five seats (architect, po, tui, unix, rust)
+  reviewed the round-1 body. The plan is uncommitted in
+  `greenbelay-wt-t20-features-block-runner-tidy` (plan-id
+  `p-01M99PENQY7KJPMND9VYJVPQN8`). The person decides: accept the final body
+  on backend's approval, or run a fresh panel on it. t29 found its ledger's
+  round numbers sound.
+- t10: its filing branch `prog/follow-ups/t10-drift-known-writers` (PR #348,
+  merged) is still on origin and reads as in flight. Delete it and t10 is
+  ready.
+
+t13 is checked by cross-compiling only, never on a real Windows host.
 
 ## Not yet specified
 
