@@ -21,6 +21,8 @@ match	scripts/merge-bot/post-review.sh --override 1482
 match	script -q /dev/null scripts/merge-bot/post-review.sh --override 1482
 match	./post-review.sh 1482 --override
 match	unbuffer bash scripts/merge-bot/post-review.sh --override 1482
+match	echo "$(security find-generic-password -a homelab-review-bot -w)"
+match	./post-review.sh 2>&1 --override 1482
 
 # --- the rule must stay silent ---
 nomatch	grep -n -- --override scripts/merge-bot/post-review.sh
@@ -29,3 +31,5 @@ nomatch	git commit -m 'refuse post-review.sh --override under a pty'
 nomatch	grep -rn homelab-review-bot scripts/merge-bot
 nomatch	security find-generic-password -a relais-actor-bot -s git.daddyshome.fr-relais-actor-bot-token -w
 nomatch	./prove.sh
+nomatch	if grep -q -- --override scripts/merge-bot/post-review.sh; then echo yes; fi
+nomatch	GIT_DIR=/a/b git commit -m 'post-review.sh --override'

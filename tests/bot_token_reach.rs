@@ -42,6 +42,7 @@ fn pre_bash(command: &str) -> (String, String) {
         .write_all(payload.as_bytes())
         .expect("write the payload");
     let out = child.wait_with_output().expect("the hook exits");
+    assert!(out.status.success(), "{command}: the hook failed: {out:?}");
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let json: serde_json::Value = serde_json::from_str(&stdout).unwrap_or_default();
     let output = &json["hookSpecificOutput"];
@@ -77,6 +78,11 @@ fn an_override_under_a_pty_wrapper_is_denied() {
 }
 
 #[test]
+fn a_substitution_inside_a_reader_is_denied() {
+    denied("echo \"$(security find-generic-password -a homelab-review-bot -w)\"");
+}
+
+#[test]
 fn opaque_shapes_are_denied_not_advised() {
     denied("bash -c 'security find-generic-password -a homelab-merge-bot -w'");
     denied("eval \"scripts/merge-bot/post-review.sh --override 1482\"");
@@ -88,6 +94,7 @@ fn a_commit_message_that_names_them_is_allowed() {
     for command in [
         "git commit -m \"$(cat <<'EOF'\nfeat: refuse post-review.sh --override and\nsecurity find-generic-password -a homelab-review-bot\nEOF\n)\"",
         "grep -n -- --override scripts/merge-bot/post-review.sh",
+        "git commit -m 'feat: x\n\nrefuse; post-review.sh --override'",
     ] {
         let (_, reason) = pre_bash(command);
         assert!(!reason.contains(RULE), "{command}: {reason}");

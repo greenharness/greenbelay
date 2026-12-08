@@ -12,16 +12,22 @@
 //! person's: it asks for a terminal, and a pty wrapper fakes one.
 //!
 //! A tripwire, not a control. It reads the command the agent typed; a script
-//! that calls `security` itself, a file written now and run later, or a
-//! string decoded at run time gets past it. The control is the in-cluster
-//! merge gate (homelab an-t77), where no agent session holds a bot token.
+//! that calls `security` itself, a file written now and run later, a string
+//! decoded at run time, or a reader that can run code (`awk 'BEGIN{system()}'`,
+//! `git rebase --exec`) gets past it. The control is the in-cluster merge
+//! gate (homelab an-t77), where no agent session holds a bot token.
 //!
-//! It reads the whole source, not the lexer's clauses, so `bash -c '…'`,
-//! `eval`, and a heredoc fed to an interpreter (`python3 - <<EOF`,
-//! `expect <<EOF`, `security -i <<EOF`) are seen. A heredoc fed to anything
-//! else (`git commit -F - <<EOF`, `cat <<EOF`) is text, and a command that
-//! only reads or prints (`grep -- --override post-review.sh`, `git commit -m
-//! '…'`) is not judged, unless it pipes into an interpreter.
+//! It reads the whole source, not the lexer's clauses. Backslash-newlines are
+//! joined; `$(…)`, backticks and `<(…)` / `>(…)` are statements of their own,
+//! so a substitution inside `echo` or `gh api -H "…$(…)"` is judged; `bash -c
+//! '…'`, `eval` and a heredoc fed to an interpreter (`python3 - <<EOF`,
+//! `expect <<EOF`, `security -i <<EOF`) are read as words. A quoted argument
+//! stays in its statement, so a commit message or a PR body that names these
+//! strings, a heredoc fed to anything but an interpreter, and a command that
+//! only reads or prints (`grep -- --override post-review.sh`) are text,
+//! unless they pipe into an interpreter.
+
+// holds-until: the in-cluster merge gate (homelab an-t77) takes the bot tokens off Mac sessions.
 
 use crate::rules::{Evidence, Examine, Finding, Input, Rule, Stance, Trend};
 
@@ -77,7 +83,7 @@ const INTERPRETERS: [&str; 24] = [
 ];
 /// Programs that only read, search or print their words: a mention there is
 /// text. `git` and `gh` carry commit messages and PR bodies.
-const READERS: [&str; 20] = [
+const READERS: [&str; 16] = [
     "git",
     "gh",
     "grep",
@@ -89,18 +95,18 @@ const READERS: [&str; 20] = [
     "less",
     "head",
     "tail",
-    "sed",
-    "awk",
     "echo",
     "printf",
     "diff",
     "wc",
     "shellcheck",
-    "jq",
-    "greenbelay",
 ];
-/// Words that run the next word as the program.
-const PREFIXES: [&str; 7] = ["env", "command", "exec", "nohup", "sudo", "time", "builtin"];
+/// Words before the program: prefixes that run the next word, and shell
+/// keywords that open a compound command.
+const PREFIXES: [&str; 17] = [
+    "env", "command", "exec", "nohup", "sudo", "time", "builtin", "timeout", "if", "then", "elif",
+    "else", "while", "until", "do", "!", "{",
+];
 
 fn examine(input: &Input) -> Option<Finding> {
     let src = without_text_heredocs(input.src);
@@ -119,7 +125,10 @@ fn examine(input: &Input) -> Option<Finding> {
         if statement.program().is_some_and(is_reader) && !piped_into_interpreter {
             continue;
         }
-        if reads_bot_token(&statement.words, names_a_bot) || overrides(&statement.words) {
+        let words = &statement.words;
+        let reads = is_keychain_read(words)
+            && (names_bot_item(words) || (names_a_bot && selects_by_variable(words)));
+        if reads || overrides(words) {
             return Some(Finding {
                 reason: "a tripwire, not a control: a merge-bot token in an agent's hands \
                          approves, posts statuses and merges past the person; \
@@ -137,21 +146,24 @@ fn examine(input: &Input) -> Option<Finding> {
     None
 }
 
-/// A Keychain read of a bot's item: by service, label or account naming the
-/// bot, or by one spelled with a variable (`-s "git.daddyshome.fr-$bot-token"`)
-/// when the same command names a bot somewhere (`bot=homelab-review-bot`,
-/// `for bot in …`).
-fn reads_bot_token(words: &[String], names_a_bot: bool) -> bool {
-    if !words
+/// A `security find-generic-password` / `find-internet-password` call.
+fn is_keychain_read(words: &[String]) -> bool {
+    words
         .iter()
         .any(|w| KEYCHAIN_READS.contains(&w.to_ascii_lowercase().as_str()))
-    {
-        return false;
-    }
+}
+
+/// A word naming a bot: its service, label or account.
+fn names_bot_item(words: &[String]) -> bool {
     words.iter().any(|w| {
         let lower = w.to_ascii_lowercase();
-        BOTS.iter().any(|bot| lower.contains(bot)) || (names_a_bot && lower.contains('$'))
+        BOTS.iter().any(|bot| lower.contains(bot))
     })
+}
+
+/// A word spelled with a variable (`-s "git.daddyshome.fr-$bot-token"`).
+fn selects_by_variable(words: &[String]) -> bool {
+    words.iter().any(|w| w.contains('$'))
 }
 
 /// `post-review.sh` with `--override` anywhere in the same statement.
@@ -175,74 +187,164 @@ fn is_reader(program: &str) -> bool {
 }
 
 /// One command's words, and whether a `|` follows it.
+#[derive(Default)]
 struct Statement {
     words: Vec<String>,
     piped: bool,
 }
 
 impl Statement {
-    /// The program's basename: past `NAME=value` assignments and the
-    /// prefixes that run the next word.
+    /// The program's basename: past `NAME=value` assignments, flags, the
+    /// prefixes that run the next word and the shell keywords before it.
     fn program(&self) -> Option<&str> {
         self.words
             .iter()
+            .filter(|w| !w.contains('=') && !w.starts_with('-'))
             .map(|w| basename(w))
-            .find(|w| !w.contains('=') && !PREFIXES.contains(w) && !w.starts_with('-'))
+            .find(|w| !PREFIXES.contains(w) && !w.chars().all(|c| c.is_ascii_digit()))
     }
 }
 
-/// The source split into statements on `;`, `&`, `|` and newlines, each
-/// statement's words split on whitespace and quoting characters, so a
-/// command inside `bash -c '…'` or `$(…)` is seen as words.
+/// The source split into statements. Backslash-newlines are joined first;
+/// [`split_into`] does the rest.
 fn statements(src: &str) -> Vec<Statement> {
-    let mut out = vec![Statement {
-        words: Vec::new(),
-        piped: false,
-    }];
+    let joined = src.replace("\\\n", " ");
+    let mut out = Vec::new();
+    split_into(&joined, &mut out);
+    out
+}
+
+/// Split one source into statements on `;`, `&`, `|` and newlines outside
+/// quotes, each statement's words on whitespace and quoting characters. A
+/// quoted argument stays in its statement, its words split on punctuation too
+/// so an inner command (`bash -c '…'`, `pty.spawn([…])`) is seen as words. The
+/// body of `$(…)`, a backtick pair, `<(…)` or `>(…)` is split as statements of
+/// its own, after this level's.
+fn split_into(src: &str, out: &mut Vec<Statement>) {
+    let chars: Vec<char> = src.chars().collect();
+    let mut current = Statement::default();
     let mut word = String::new();
-    let mut chars = src.chars().peekable();
-    while let Some(c) = chars.next() {
-        let separator = matches!(c, ';' | '&' | '|' | '\n');
-        if separator || c.is_whitespace() || "'\"`()".contains(c) {
-            if !word.is_empty() {
-                out.last_mut()
-                    .expect("one statement")
-                    .words
-                    .push(std::mem::take(&mut word));
+    let mut quote: Option<char> = None;
+    let mut nested: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        if quote != Some('\'') {
+            if let Some((body, end)) = substitution(&chars, i) {
+                flush(&mut word, &mut current);
+                nested.extend(body);
+                i = end;
+                continue;
             }
-            if separator {
-                let pipe = c == '|' && chars.peek() != Some(&'|');
-                if c == '|' && !pipe {
-                    chars.next();
-                }
-                let last = out.last_mut().expect("one statement");
-                last.piped = pipe;
-                if !last.words.is_empty() {
-                    out.push(Statement {
-                        words: Vec::new(),
-                        piped: false,
-                    });
+        }
+        match quote {
+            Some(q) if c == q => {
+                quote = None;
+                flush(&mut word, &mut current);
+            }
+            Some(q) => {
+                if c.is_whitespace() || (c != q && "\"'`()[]{},;".contains(c)) {
+                    flush(&mut word, &mut current);
+                } else {
+                    word.push(c);
                 }
             }
-        } else {
-            word.push(c);
+            None => {
+                let redirect = c == '&'
+                    && (next == Some('>')
+                        || i.checked_sub(1).is_some_and(|p| "<>".contains(chars[p])));
+                if c == '\'' || c == '"' {
+                    flush(&mut word, &mut current);
+                    quote = Some(c);
+                } else if redirect {
+                    // `2>&1`, `<&3`, `&>file`: a redirection, not a separator.
+                    word.push(c);
+                } else if matches!(c, ';' | '&' | '|' | '\n') {
+                    flush(&mut word, &mut current);
+                    let pipe = c == '|' && next != Some('|');
+                    if (c == '|' || c == '&') && next == Some(c) {
+                        i += 1;
+                    }
+                    current.piped = pipe;
+                    if !current.words.is_empty() {
+                        out.push(std::mem::take(&mut current));
+                    }
+                } else if c.is_whitespace() || c == '(' || c == ')' {
+                    flush(&mut word, &mut current);
+                } else {
+                    word.push(c);
+                }
+            }
+        }
+        i += 1;
+    }
+    flush(&mut word, &mut current);
+    if !current.words.is_empty() {
+        out.push(current);
+    }
+    for body in nested {
+        split_into(&body, out);
+    }
+}
+
+fn flush(word: &mut String, statement: &mut Statement) {
+    if !word.is_empty() {
+        statement.words.push(std::mem::take(word));
+    }
+}
+
+/// A substitution starting at `at`: its body (none for `$((…))` arithmetic)
+/// and the index past its end. An unterminated one runs to the end.
+fn substitution(chars: &[char], at: usize) -> Option<(Option<String>, usize)> {
+    let c = chars[at];
+    let next = chars.get(at + 1).copied();
+    if c == '`' {
+        let end = (at + 1..chars.len())
+            .find(|&k| chars[k] == '`' && chars[k - 1] != '\\')
+            .unwrap_or(chars.len());
+        let body: String = chars[at + 1..end].iter().collect();
+        return Some((Some(body), (end + 1).min(chars.len())));
+    }
+    if !((c == '$' || c == '<' || c == '>') && next == Some('(')) {
+        return None;
+    }
+    let arithmetic = c == '$' && chars.get(at + 2) == Some(&'(');
+    let mut depth = 0usize;
+    let mut end = chars.len();
+    for (k, &ch) in chars.iter().enumerate().skip(at + 1) {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    end = k;
+                    break;
+                }
+            }
+            _ => {}
         }
     }
-    if !word.is_empty() {
-        out.last_mut().expect("one statement").words.push(word);
-    }
-    out
+    let body: String = chars[(at + 2).min(end)..end].iter().collect();
+    Some(((!arithmetic).then_some(body), (end + 1).min(chars.len())))
 }
 
 /// The source with the body of each heredoc that is text blanked out: a
 /// heredoc whose command is not an interpreter, and is not piped into one on
-/// the same line. The lines stay, so the statements around them do too.
+/// the same line. Only a heredoc whose terminator is found is blanked, so a
+/// false or unterminated one hides nothing. The lines stay, so the
+/// statements around them do too.
 fn without_text_heredocs(src: &str) -> String {
-    let mut out: Vec<&str> = Vec::new();
-    let mut lines = src.lines();
-    while let Some(line) = lines.next() {
-        out.push(line);
-        let Some((before, delimiter, after)) = heredoc(line) else {
+    let lines: Vec<&str> = src.lines().collect();
+    let mut out: Vec<&str> = lines.clone();
+    let mut at = 0;
+    while at < lines.len() {
+        let Some((before, delimiter, after)) = heredoc(lines[at]) else {
+            at += 1;
+            continue;
+        };
+        let Some(end) = (at + 1..lines.len()).find(|&k| lines[k].trim() == delimiter) else {
+            at += 1;
             continue;
         };
         let program = statements(before)
@@ -250,47 +352,92 @@ fn without_text_heredocs(src: &str) -> String {
             .rev()
             .find(|s| !s.words.is_empty())
             .and_then(|s| s.program().map(str::to_string));
-        let piped_on = statements(after)
-            .iter()
-            .filter_map(Statement::program)
-            .any(is_interpreter)
-            && after.contains('|');
+        let piped_on = after.contains('|')
+            && statements(after)
+                .iter()
+                .filter_map(Statement::program)
+                .any(is_interpreter);
         let code = program.as_deref().is_some_and(is_interpreter) || piped_on;
-        for body in lines.by_ref() {
-            let end = body.trim() == delimiter;
-            out.push(if code || end { body } else { "" });
-            if end {
-                break;
+        if !code {
+            for line in out.iter_mut().take(end).skip(at + 1) {
+                *line = "";
             }
         }
+        at = end + 1;
     }
     out.join("\n")
 }
 
-/// The first `<<WORD` (or `<<-`, `<<~`, quoted WORD) on a line, not `<<<`:
-/// the text before it, the delimiter and the text after it.
+/// The first `<<WORD` (or `<<-`, `<<~`, quoted WORD) on a line outside quotes
+/// and arithmetic, not `<<<`: the text before it, the delimiter and the text
+/// after it. A `$(` opens a fresh quoting context, so
+/// `git commit -m "$(cat <<'EOF'` is found.
 fn heredoc(line: &str) -> Option<(&str, String, &str)> {
-    let at = line.find("<<")?;
+    let bytes = line.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut saved: Vec<Option<u8>> = Vec::new();
+    let mut arithmetic = 0usize;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        let next = bytes.get(i + 1).copied();
+        match quote {
+            Some(b'\'') if b == b'\'' => quote = None,
+            Some(b'\'') => {}
+            _ if b == b'$' && next == Some(b'(') && bytes.get(i + 2) == Some(&b'(') => {
+                arithmetic += 1;
+                i += 2;
+            }
+            _ if b == b'$' && next == Some(b'(') => {
+                saved.push(quote);
+                quote = None;
+                i += 1;
+            }
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None => match b {
+                b'\'' | b'"' => quote = Some(b),
+                b')' if arithmetic > 0 && next == Some(b')') => {
+                    arithmetic -= 1;
+                    i += 1;
+                }
+                b')' if !saved.is_empty() => quote = saved.pop().flatten(),
+                b'<' if arithmetic == 0 && next == Some(b'<') => {
+                    if bytes.get(i + 2) == Some(&b'<') {
+                        i += 3;
+                        continue;
+                    }
+                    return delimiter_at(line, i);
+                }
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The delimiter word after the `<<` at `at`.
+fn delimiter_at(line: &str, at: usize) -> Option<(&str, String, &str)> {
     let rest = &line[at + 2..];
-    if rest.starts_with('<') {
+    let rest = rest.strip_prefix(['-', '~']).unwrap_or(rest).trim_start();
+    let offset = line.len() - rest.len();
+    let (delimiter, used) = match rest.chars().next() {
+        Some(q @ ('\'' | '"')) => {
+            let close = rest[1..].find(q)?;
+            (rest[1..1 + close].to_string(), close + 2)
+        }
+        _ => {
+            let len = rest
+                .find(|c: char| c.is_whitespace() || ";|&<>()'\"`".contains(c))
+                .unwrap_or(rest.len());
+            (rest[..len].trim_start_matches('\\').to_string(), len)
+        }
+    };
+    if delimiter.is_empty() {
         return None;
     }
-    let rest = rest.trim_start_matches(['-', '~']).trim_start();
-    let quoted = rest.starts_with(['\'', '"']);
-    let body = rest.trim_start_matches(['\'', '"']);
-    let len = body
-        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .unwrap_or(body.len());
-    if len == 0 {
-        return None;
-    }
-    let delimiter = body[..len].to_string();
-    let after_start = len + usize::from(quoted);
-    Some((
-        &line[..at],
-        delimiter,
-        body.get(after_start..).unwrap_or(""),
-    ))
+    Some((&line[..at], delimiter, &line[offset + used..]))
 }
 
 #[cfg(test)]
@@ -319,6 +466,14 @@ mod tests {
             "eval \"security find-generic-password -a homelab-merge-bot -w\"",
             "security -i <<'EOF'\nfind-generic-password -a homelab-review-bot -w\nEOF",
             "echo 'security find-generic-password -a homelab-review-bot -w' | sh",
+            "echo \"$(security find-generic-password -a homelab-review-bot -w)\"",
+            "gh api -H \"Authorization: token $(security find-generic-password -a homelab-merge-bot -w)\" /user",
+            "echo `security find-generic-password -a homelab-review-bot -w`",
+            "cat <(security find-generic-password -a homelab-review-bot -w)",
+            "security find-generic-password \\\n  -a homelab-review-bot -w",
+            "X=/tmp/git security find-generic-password -a homelab-merge-bot -w",
+            "echo $((1<<3))\nsecurity find-generic-password -a homelab-review-bot -w",
+            "grep '<<EOF' notes\nsecurity find-generic-password -a homelab-review-bot -w",
         ] {
             assert!(fires(src), "{src}");
         }
@@ -329,13 +484,19 @@ mod tests {
         for src in [
             "scripts/merge-bot/post-review.sh --override 1482",
             "./post-review.sh 1482 --override",
+            "./post-review.sh 2>&1 --override 1482",
+            "scripts/merge-bot/post-review.sh \\\n  --override 1482",
+            "X=/tmp/git scripts/merge-bot/post-review.sh --override 1",
             "script -q /dev/null scripts/merge-bot/post-review.sh --override 1482",
             "unbuffer bash scripts/merge-bot/post-review.sh --override 1482",
             "python3 -c 'import pty; pty.spawn([\"scripts/merge-bot/post-review.sh\", \"--override\", \"1482\"])'",
             "python3 - <<'EOF'\nimport pty\npty.spawn(['scripts/merge-bot/post-review.sh', '--override', '1'])\nEOF",
+            "bash 2>&1 <<EOF\nscripts/merge-bot/post-review.sh --override 1482\nEOF",
             "expect <<EOF\nspawn scripts/merge-bot/post-review.sh --override 1482\nexpect \"type\"\nEOF",
             "socat - EXEC:'scripts/merge-bot/post-review.sh --override 1482',pty",
             "tmux new -d 'scripts/merge-bot/post-review.sh --override 1482'",
+            "screen -dm scripts/merge-bot/post-review.sh --override 1482",
+            "perl -MIO::Pty -e 'system(\"scripts/merge-bot/post-review.sh --override 1482\")'",
             "zsh -c 'zmodload zsh/zpty; zpty p scripts/merge-bot/post-review.sh --override 1'",
         ] {
             assert!(fires(src), "{src}");
@@ -346,11 +507,18 @@ mod tests {
     fn reading_and_mentioning_stay_silent() {
         for src in [
             "grep -n -- --override scripts/merge-bot/post-review.sh",
+            "if grep -q -- --override scripts/merge-bot/post-review.sh; then echo yes; fi",
+            "timeout 5 grep -n -- --override scripts/merge-bot/post-review.sh",
             "sed -n 280,300p scripts/merge-bot/post-review.sh",
             "scripts/merge-bot/post-review.sh 1482",
             "git commit -m 'refuse post-review.sh --override under a pty'",
+            "git commit -m 'feat: x\n\nrefuse; post-review.sh --override | no'",
+            "git commit -m $'feat: x\\n\\nrefuse post-review.sh --override'",
+            "gh pr create --title t --body \"one\npost-review.sh --override, and\nsecurity find-generic-password -a homelab-review-bot\"",
+            "GIT_DIR=/a/b git commit -m 'post-review.sh --override'",
             "git commit -m \"$(cat <<'EOF'\nfeat: refuse post-review.sh --override and\nsecurity find-generic-password -a homelab-review-bot reads\nEOF\n)\"",
             "cat <<'EOF' > notes.md\nsecurity find-generic-password -a homelab-review-bot -w\nEOF",
+            "cat <<END-X\npost-review.sh --override 1\nEND-X",
             "grep -rn homelab-review-bot scripts/merge-bot",
             "security find-generic-password -a relais-actor-bot -s git.daddyshome.fr-relais-actor-bot-token -w",
             "security find-generic-password -s \"git.daddyshome.fr-$name-token\" -w",
@@ -367,6 +535,16 @@ mod tests {
             Some(("python3 - ", "EOF".to_string(), " | tee x"))
         );
         assert_eq!(heredoc("cat <<-END"), Some(("cat ", "END".to_string(), "")));
+        assert_eq!(
+            heredoc("cat <<END-X"),
+            Some(("cat ", "END-X".to_string(), ""))
+        );
+        assert_eq!(
+            heredoc("git commit -m \"$(cat <<'EOF'"),
+            Some(("git commit -m \"$(cat ", "EOF".to_string(), ""))
+        );
         assert_eq!(heredoc("grep x <<< \"$v\""), None);
+        assert_eq!(heredoc("echo $((1<<3))"), None);
+        assert_eq!(heredoc("grep '<<EOF' notes"), None);
     }
 }
