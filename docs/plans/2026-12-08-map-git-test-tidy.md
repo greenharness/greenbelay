@@ -57,12 +57,13 @@ No observable change in a release build.
 
 ## Phases
 
-- [ ] Phase 1 — shared constant, spawn parameter, test and release note: `crates/greenbelay-process/src/programme.rs`, `CHANGELOG.md`
+- [x] Phase 1 — shared constant, spawn parameter, test and release note: `crates/greenbelay-process/src/programme.rs`, `CHANGELOG.md`
 - [ ] Phase 2 — greenbelay 6.26.2 patch release after the merge: `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, `greenharness.toml`
 
 ## Verification
 
 - Phase 1: `cargo test -p greenbelay-process programme` passes; with the early return removed, the new test fails; restored, it passes; with the `env_remove` loop removed, it fails; restored, it passes. `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` exit 0. `grep -c GIT_NAMESPACE crates/greenbelay-process/src/programme.rs` prints 1.
+  Observed: 17 `programme` tests pass; without the early return the new test fails (`no spawn past the deadline`); without the loop it fails (`GIT_DIR`); restored, 17 pass. clippy and fmt exit 0; the grep prints 1; the commit gate passed (28 checks).
 - Phase 2: the `tag-release` checks (the published release for v6.26.2 exists).
 
 <!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=6b7e747d84e3 -->
