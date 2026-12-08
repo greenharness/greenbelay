@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v6.26.2
+
 patch: the map read of the preview gate lists the repository-aiming `GIT_*` variables once, and a test now fails when it spawns `git` past its deadline or stops removing them. No behaviour change (follow-ups t23).
 
 ## v6.26.1

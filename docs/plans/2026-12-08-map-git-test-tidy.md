@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t23-map-git-test-tidy
 repos: [greenbelay]
 adrs: []
@@ -58,7 +58,7 @@ No observable change in a release build.
 ## Phases
 
 - [x] Phase 1 — shared constant, spawn parameter, test and release note: `crates/greenbelay-process/src/programme.rs`, `CHANGELOG.md`
-- [ ] Phase 2 — greenbelay 6.26.2 patch release after the merge: `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, `greenharness.toml`
+- [x] Phase 2 — greenbelay 6.26.2 patch release after the merge: `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, `greenharness.toml`
 
 ## Verification
 
@@ -71,6 +71,6 @@ No observable change in a release build.
 - Delta: implementation-review and backend approve. 35k, 19 s.
 - deliberate: lang:rust's optional nit, the remaining `std::process::` full paths, is left as it is.
 
-Next: Phase 2, the 6.26.2 release, after the merge.
+Phase 2: prepared as 6.26.2 after #410 merged; the release evidence is on the tag.
 
 <!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=6b7e747d84e3 -->
