@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t26-preview-register-test-flake
 repos: [greenbelay]
 adrs: []
@@ -77,5 +77,10 @@ all (`subsec_nanos() == 0`). Otherwise milliseconds, as today.
 - The unchanged test (20 ms sleep) against the fixed comparison, before the
   test is edited, 6,000 times, 8 in parallel → 0 failures (5 before).
   Observed: 6,000 runs, 0 failures, load average 17 to 33.
+
+## Implementation review
+- implementation-review: approve, then approve on the delta; candidates both fine (opus; 65k, 45 s).
+- backend: approve-with-changes (name the heuristic's limit, fixed), delta approve (sonnet; 68k, 86 s).
+- lang:rust: approve, no finding (sonnet; 46k, 53 s).
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,unix,tui body-sha=a355c2284d01 -->
