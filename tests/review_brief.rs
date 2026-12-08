@@ -2080,7 +2080,7 @@ fn features_a_failing_greencrag_is_unverifiable_even_with_valid_json() {
         &out,
         &text,
         "greencrag exited 1",
-        "Fix what greencrag reported",
+        "from the repository root to see why it failed",
     );
     assert!(!text.contains("## feat-00"), "{text}");
 }
@@ -2268,11 +2268,31 @@ mod interrupted {
 
     impl Drop for Brief {
         fn drop(&mut self) {
-            // Already gone on the passing path: nothing to report.
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+            let _ = self.child.kill(); // already gone on the passing path
+            let _ = self.child.wait(); // reaped by `ended` on the passing path
             for pid in &self.recorded {
+                // The fake's group when it leads one, and the process itself.
+                send(-pid, SIGKILL);
                 send(*pid, SIGKILL);
+            }
+        }
+    }
+
+    impl Brief {
+        /// Waits for the pid a fake wrote to `file`, and keeps it for the
+        /// drop guard to kill.
+        fn adopt_recorded_pid(&mut self, file: &std::path::Path) -> i32 {
+            let deadline = Instant::now() + WAIT;
+            loop {
+                if let Some(pid) = std::fs::read_to_string(file)
+                    .ok()
+                    .and_then(|text| text.trim().parse().ok())
+                {
+                    self.recorded.push(pid);
+                    return pid;
+                }
+                assert!(Instant::now() < deadline, "no pid in {}", file.display());
+                std::thread::sleep(Duration::from_millis(10));
             }
         }
     }
@@ -2335,21 +2355,6 @@ mod interrupted {
         (brief, bin.join("pid"))
     }
 
-    fn recorded_pid(brief: &mut Brief, file: &std::path::Path) -> i32 {
-        let deadline = Instant::now() + WAIT;
-        loop {
-            if let Some(pid) = std::fs::read_to_string(file)
-                .ok()
-                .and_then(|text| text.trim().parse().ok())
-            {
-                brief.recorded.push(pid);
-                return pid;
-            }
-            assert!(Instant::now() < deadline, "the fake greencrag never ran");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-
     fn ended(brief: &mut Brief) -> ExitStatus {
         let deadline = Instant::now() + WAIT;
         loop {
@@ -2361,15 +2366,20 @@ mod interrupted {
         }
     }
 
+    /// What `ps` says of `pid`: empty once it is reaped.
+    fn state_of(pid: i32) -> String {
+        let state = Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .expect("ps runs");
+        String::from_utf8_lossy(&state.stdout).trim().to_string()
+    }
+
     /// Gone, or a zombie nobody has reaped yet.
     fn assert_gone(pid: i32) {
         let deadline = Instant::now() + WAIT;
         loop {
-            let state = Command::new("ps")
-                .args(["-o", "stat=", "-p", &pid.to_string()])
-                .output()
-                .expect("ps runs");
-            let state = String::from_utf8_lossy(&state.stdout).trim().to_string();
+            let state = state_of(pid);
             if state.is_empty() || state.starts_with('Z') {
                 return;
             }
@@ -2391,7 +2401,7 @@ mod interrupted {
 
     fn assert_interrupt_stops_greencrag(name: &str, record: &str, then: &str, signum: i32) {
         let (mut brief, file) = start(name, record, then, signum, SIG_DFL, Stdio::piped());
-        let fake = recorded_pid(&mut brief, &file);
+        let fake = brief.adopt_recorded_pid(&file);
         send(i32::try_from(brief.child.id()).unwrap(), signum);
         let status = ended(&mut brief);
         assert_eq!(status.signal(), Some(signum), "{status:?}");
@@ -2422,7 +2432,62 @@ mod interrupted {
     /// greencrag has exited; its child still holds the pipe the brief drains.
     #[test]
     fn an_interrupt_during_the_drain_kills_the_grandchild() {
-        assert_interrupt_stops_greencrag("drain", "sleep 30 &\npid=$!", "exit 0", SIGINT);
+        let (mut brief, file) = start(
+            "drain",
+            "echo $$ > \"$d/shell\"\nsleep 30 &\npid=$!",
+            "exit 0",
+            SIGINT,
+            SIG_DFL,
+            Stdio::piped(),
+        );
+        let grandchild = brief.adopt_recorded_pid(&file);
+        let shell: i32 = std::fs::read_to_string(file.with_file_name("shell"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        // Reaped: the brief has seen greencrag exit and is draining.
+        let deadline = Instant::now() + WAIT;
+        while !state_of(shell).is_empty() {
+            assert!(Instant::now() < deadline, "greencrag was never reaped");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        send(i32::try_from(brief.child.id()).unwrap(), SIGINT);
+        let status = ended(&mut brief);
+        assert_eq!(status.signal(), Some(SIGINT), "{status:?}");
+        assert_gone(grandchild);
+    }
+
+    /// No group is live while greentopo runs: the line claims nothing stopped.
+    #[test]
+    fn an_interrupt_with_no_greencrag_says_only_that_it_was_interrupted() {
+        let bin = scratch("idle");
+        fake_greentopo(
+            &bin,
+            "#!/bin/sh\nd=$(dirname \"$0\")\necho $$ > \"$d/pid.tmp\"\nmv \"$d/pid.tmp\" \"$d/pid\"\nexec sleep 30\n",
+        );
+        let repo = features_repo("idle-repo");
+        let child = greenbelay_command()
+            .args(["review-brief", "--base", "HEAD~1", "-C"])
+            .arg(&repo)
+            .env("GREENBELAY_GREENTOPO", bin.join("greentopo"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("greenbelay starts");
+        let mut brief = Brief {
+            child,
+            recorded: Vec::new(),
+        };
+        let greentopo = brief.adopt_recorded_pid(&bin.join("pid"));
+        send(i32::try_from(brief.child.id()).unwrap(), SIGTERM);
+        let status = ended(&mut brief);
+        assert_eq!(status.signal(), Some(SIGTERM), "{status:?}");
+        // greentopo holds no copy of the brief's pipes, so they end here.
+        send(greentopo, SIGKILL);
+        let (_, err) = output_of(&mut brief);
+        assert_eq!(err, "greenbelay: review-brief: interrupted\n");
     }
 
     #[test]
@@ -2435,7 +2500,7 @@ mod interrupted {
             SIG_IGN,
             Stdio::piped(),
         );
-        recorded_pid(&mut brief, &file);
+        brief.adopt_recorded_pid(&file);
         send(i32::try_from(brief.child.id()).unwrap(), SIGHUP);
         let status = ended(&mut brief);
         assert_eq!(status.code(), Some(0), "{status:?}");
@@ -2447,6 +2512,8 @@ mod interrupted {
     #[test]
     fn a_full_stderr_does_not_stop_the_death_by_signal() {
         let (mut ours, theirs) = UnixStream::pair().unwrap();
+        // Set now: macOS refuses it once the peer has closed.
+        ours.set_read_timeout(Some(WAIT)).unwrap();
         let mut filler = theirs.try_clone().unwrap();
         filler.set_nonblocking(true).unwrap();
         for chunk in [4096, 1] {
@@ -2460,6 +2527,7 @@ mod interrupted {
             }
         }
         filler.set_nonblocking(false).unwrap();
+        drop(filler);
         let (mut brief, file) = start(
             "full-stderr",
             "pid=$$",
@@ -2468,15 +2536,14 @@ mod interrupted {
             SIG_DFL,
             Stdio::from(std::os::fd::OwnedFd::from(theirs)),
         );
-        let fake = recorded_pid(&mut brief, &file);
+        let fake = brief.adopt_recorded_pid(&file);
         send(i32::try_from(brief.child.id()).unwrap(), SIGTERM);
         let status = ended(&mut brief);
         assert_eq!(status.signal(), Some(SIGTERM), "{status:?}");
         assert_gone(fake);
-        ours.set_nonblocking(true).unwrap();
         let mut said = Vec::new();
-        // The writer is gone, so this ends at end of file.
-        let _ = ours.read_to_end(&mut said);
+        // Every writer is gone, so this ends at end of file.
+        ours.read_to_end(&mut said).expect("the stream ends");
         assert!(said.iter().all(|byte| *byte == b'x'), "a line got in");
     }
 }

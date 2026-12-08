@@ -7,10 +7,12 @@
 //! ([`install_interrupt_handler`]), kills that group before an interrupt ends
 //! the process.
 
+#[cfg(unix)]
+use std::num::NonZeroU32;
 use std::path::Path;
 use std::process::{Command, Stdio};
 #[cfg(unix)]
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::SeqCst};
 
 /// How often a live child is asked whether it is done.
 const POLL: std::time::Duration = std::time::Duration::from_millis(10);
@@ -34,6 +36,8 @@ pub(crate) struct RunSpec<'a> {
     /// closed); `None` is /dev/null.
     pub(crate) stdin: Option<&'a [u8]>,
     /// The child leads its own process group and the deadline kills the group.
+    /// An interrupt handler kills it too and words it as the command's one
+    /// such child, and only one group is remembered: such runs never overlap.
     pub(crate) own_group: bool,
     /// Bytes kept of stdout and of stderr; the rest is read and dropped so the
     /// child never blocks on a full pipe.
@@ -73,19 +77,33 @@ pub use interrupt::install_interrupt_handler;
 /// What an interrupt and a run tell each other. Three atomics, all `SeqCst`:
 /// the signal handler stores the signal before it reads the spawning flag, and
 /// a run stores the group and drops the flag before it reads the signal, so at
-/// least one of the two sees the other and the group is never missed.
+/// least one of the two sees the other. One window is left: a handler on
+/// another thread that read the flag before a spawn began can end the process
+/// before that spawn reads the signal.
 #[cfg(unix)]
 struct Slot {
-    group: AtomicI32,
+    // holds-until: one `own_group` run at a time; a slot per run once two can
+    // overlap. 0 is no group: a pid is never 0.
+    group: AtomicU32,
     spawning: AtomicBool,
     pending: AtomicI32,
+}
+
+/// What the signal handler is to do.
+#[cfg(unix)]
+#[derive(Debug, PartialEq, Eq)]
+enum OnSignal {
+    /// A spawn is under way: the spawner acts.
+    LeftToSpawner,
+    /// End the process, after killing the live group if there is one.
+    Die(Option<NonZeroU32>),
 }
 
 #[cfg(unix)]
 impl Slot {
     const fn new() -> Self {
         Slot {
-            group: AtomicI32::new(0),
+            group: AtomicU32::new(0),
             spawning: AtomicBool::new(false),
             pending: AtomicI32::new(0),
         }
@@ -97,8 +115,8 @@ impl Slot {
 
     /// The child leads `group`. Returns the signal that arrived while it was
     /// being spawned: the caller dies by it.
-    fn spawned(&self, group: i32) -> Option<i32> {
-        self.group.store(group, SeqCst);
+    fn spawned(&self, group: Option<NonZeroU32>) -> Option<i32> {
+        self.group.store(group.map_or(0, NonZeroU32::get), SeqCst);
         self.spawn_ended()
     }
 
@@ -108,26 +126,25 @@ impl Slot {
         Some(self.pending.load(SeqCst)).filter(|signum| *signum != 0)
     }
 
-    /// From the handler: `None` while a spawn is under way (the spawner acts),
-    /// else the live group, 0 for none.
-    fn on_signal(&self, signum: i32) -> Option<i32> {
+    /// From the signal handler.
+    fn on_signal(&self, signum: i32) -> OnSignal {
         self.pending.store(signum, SeqCst);
         if self.spawning.load(SeqCst) {
-            return None;
+            return OnSignal::LeftToSpawner;
         }
-        Some(self.group.load(SeqCst))
+        OnSignal::Die(NonZeroU32::new(self.group.load(SeqCst)))
     }
 
-    fn clear(&self, group: i32) {
-        // Another value means the slot already moved on: nothing to clear.
-        let _ = self.group.compare_exchange(group, 0, SeqCst, SeqCst);
+    fn clear(&self, group: NonZeroU32) {
+        let _ = self.group.compare_exchange(group.get(), 0, SeqCst, SeqCst); // another value: the slot moved on
     }
 }
 
 #[cfg(unix)]
 mod interrupt {
-    use super::Slot;
+    use super::{OnSignal, Slot};
     use std::ffi::{c_int, c_short, c_void};
+    use std::num::NonZeroU32;
     use std::sync::OnceLock;
 
     /// Runs are sequential, so one slot holds the one live group.
@@ -171,8 +188,7 @@ mod interrupt {
     /// process by that signal. A signal inherited as ignored stays ignored
     /// (`nohup`, a background job).
     pub fn install_interrupt_handler(stopped: &'static str, idle: &'static str) {
-        // A second install keeps the first lines: the handler is the same.
-        let _ = LINES.set((stopped, idle));
+        let _ = LINES.set((stopped, idle)); // a second install keeps the first lines
         let handler = on_interrupt as extern "C" fn(c_int) as *const () as usize;
         for signum in [SIGINT, SIGTERM, SIGHUP] {
             // SAFETY: `signal` takes two integers; `on_interrupt` is an
@@ -187,18 +203,18 @@ mod interrupt {
     }
 
     extern "C" fn on_interrupt(signum: c_int) {
-        if let Some(group) = SLOT.on_signal(signum) {
-            die_by(signum, group);
+        match SLOT.on_signal(signum) {
+            OnSignal::LeftToSpawner => {}
+            OnSignal::Die(group) => die_by(signum, group),
         }
     }
 
-    /// Kills `group` (0: none), says so, and ends the process by `signum`.
+    /// Kills the live group, says so, and ends the process by `signum`.
     /// Async-signal-safe: no allocation, no lock. Inside the handler the
     /// signal is blocked, so it is delivered as the handler returns.
-    fn die_by(signum: c_int, group: i32) {
-        let live = u32::try_from(group).ok().filter(|group| *group != 0);
+    fn die_by(signum: c_int, live: Option<NonZeroU32>) {
         if let Some(group) = live {
-            greenbelay_guard::git::kill_process_group(group);
+            greenbelay_guard::git::kill_process_group(group.get());
         }
         let line = LINES.get().map(|(stopped, idle)| match live {
             Some(_) => *stopped,
@@ -234,24 +250,29 @@ mod interrupt {
 
     pub(super) fn spawn_failed() {
         if let Some(signum) = SLOT.spawn_ended() {
-            die_by(signum, 0);
+            die_by(signum, None);
         }
     }
 
     /// Records the live group until the guard drops.
     pub(super) fn spawned(child: u32) -> LiveGroup {
-        let group = i32::try_from(child).unwrap_or(0);
+        let group = NonZeroU32::new(child);
         if let Some(signum) = SLOT.spawned(group) {
             die_by(signum, group);
         }
         LiveGroup(group)
     }
 
-    pub(super) struct LiveGroup(i32);
+    pub(super) struct LiveGroup(Option<NonZeroU32>);
 
     impl Drop for LiveGroup {
         fn drop(&mut self) {
-            SLOT.clear(self.0);
+            // holds-until: greencrag's group id is reused between the group
+            // emptying and this clear, and an interrupt lands there; a
+            // pidfd-like handle on the group would end it.
+            if let Some(group) = self.0 {
+                SLOT.clear(group);
+            }
         }
     }
 }
@@ -449,24 +470,28 @@ pub(crate) fn no_program_on_path(name: &str) -> bool {
 mod tests {
     use super::*;
 
+    fn group(id: u32) -> NonZeroU32 {
+        NonZeroU32::new(id).unwrap()
+    }
+
     #[test]
     fn a_signal_with_no_child_has_no_group_to_kill() {
-        assert_eq!(Slot::new().on_signal(2), Some(0));
+        assert_eq!(Slot::new().on_signal(2), OnSignal::Die(None));
     }
 
     #[test]
     fn a_signal_during_a_spawn_is_left_to_the_spawner() {
         let slot = Slot::new();
         slot.before_spawn();
-        assert_eq!(slot.on_signal(2), None);
-        assert_eq!(slot.spawned(77), Some(2));
+        assert_eq!(slot.on_signal(2), OnSignal::LeftToSpawner);
+        assert_eq!(slot.spawned(Some(group(77))), Some(2));
     }
 
     #[test]
     fn a_signal_during_a_spawn_that_fails_is_still_acted_on() {
         let slot = Slot::new();
         slot.before_spawn();
-        assert_eq!(slot.on_signal(15), None);
+        assert_eq!(slot.on_signal(15), OnSignal::LeftToSpawner);
         assert_eq!(slot.spawn_ended(), Some(15));
     }
 
@@ -474,10 +499,10 @@ mod tests {
     fn a_live_group_is_named_until_it_is_cleared() {
         let slot = Slot::new();
         slot.before_spawn();
-        assert_eq!(slot.spawned(77), None);
-        slot.clear(5);
-        assert_eq!(slot.on_signal(1), Some(77));
-        slot.clear(77);
-        assert_eq!(slot.on_signal(1), Some(0));
+        assert_eq!(slot.spawned(Some(group(77))), None);
+        slot.clear(group(5));
+        assert_eq!(slot.on_signal(1), OnSignal::Die(Some(group(77))));
+        slot.clear(group(77));
+        assert_eq!(slot.on_signal(1), OnSignal::Die(None));
     }
 }
