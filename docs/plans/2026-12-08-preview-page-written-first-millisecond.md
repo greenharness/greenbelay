@@ -50,7 +50,7 @@ After: seconds are compared only when the mtime has no sub-second part at
 all (`subsec_nanos() == 0`). Otherwise milliseconds, as today.
 
 ## Phases
-- [ ] Phase 1: in `crates/greenbelay-process/src/preview.rs`, move the
+- [x] Phase 1: in `crates/greenbelay-process/src/preview.rs`, move the
   comparison into a pure `written_before(written: Duration, started_ms: u64)`,
   keyed on `subsec_nanos()` (an unreadable or pre-epoch mtime is still refused
   at the call site; the comment on the old rule is rewritten), with unit tests for a first-millisecond mtime (12.000181 s is before a
@@ -70,9 +70,12 @@ all (`subsec_nanos() == 0`). Otherwise milliseconds, as today.
 ## Verification
 - Unit test for a first-millisecond mtime, run against the old comparison →
   fails; against the new one → passes.
+  Observed: failed at `assert!(written_before(page, 12_020))`; passes after.
 - The integration test with the mtime check disabled (`written_before` returns
   false) → fails at the `NOT bound` assertion; restored → passes.
+  Observed: failed at `tests/preview.rs:719`; restored, `--test preview` passes.
 - The unchanged test (20 ms sleep) against the fixed comparison, before the
   test is edited, 6,000 times, 8 in parallel → 0 failures (5 before).
+  Observed: 6,000 runs, 0 failures, load average 17 to 33.
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,unix,tui body-sha=a355c2284d01 -->

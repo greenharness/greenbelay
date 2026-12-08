@@ -1363,6 +1363,19 @@ fn printed_json(stdout: &str) -> Option<Registered> {
     Registered::from_json(line)
 }
 
+/// Whether a file's mtime `written`, since the epoch, is before the call
+/// that started at `started_ms`. An mtime with no sub-second part at all is
+/// taken as a filesystem that keeps whole seconds, and compared in seconds;
+/// any other in milliseconds, so a page from earlier that second is before.
+/// The test is on the nanoseconds: a fine mtime in the first millisecond of
+/// a second has zero milliseconds too.
+fn written_before(written: std::time::Duration, started_ms: u64) -> bool {
+    match written.subsec_nanos() {
+        0 => written.as_secs() < started_ms / 1000,
+        _ => (written.as_millis() as u64) < started_ms,
+    }
+}
+
 /// Whether the printed registration is this call's own, and not a line an
 /// earlier clause printed: its id starts with the commit's sha7, and its
 /// page exists, names the full commit, and was written after the call began.
@@ -1380,18 +1393,11 @@ fn printed_by_this_call(printed: &Registered, started_ms: u64) -> Result<(), &'s
     if !html.contains(&printed.commit) {
         return Err("the page it names is not of that commit");
     }
-    let written_ms = std::fs::metadata(page)
+    let written = std::fs::metadata(page)
         .and_then(|m| m.modified())
         .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_millis() as u64);
-    // A filesystem that keeps whole-second mtimes is compared in seconds;
-    // a finer one in milliseconds, so a page from earlier that second fails.
-    let before = |w: u64| match w % 1000 {
-        0 => w / 1000 < started_ms / 1000,
-        _ => w < started_ms,
-    };
-    if written_ms.is_none_or(before) {
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    if written.is_none_or(|w| written_before(w, started_ms)) {
         return Err("the page it names was not written by this call");
     }
     Ok(())
@@ -2057,6 +2063,27 @@ pub fn sweep() {
 mod tests {
     use super::*;
     use crate::plan_text::package_is_ui;
+
+    #[test]
+    fn a_page_from_the_first_millisecond_of_a_second_is_before_a_later_call() {
+        let page = std::time::Duration::new(12, 181_943);
+        assert!(written_before(page, 12_020));
+        assert!(!written_before(page, 12_000), "the same millisecond");
+    }
+
+    #[test]
+    fn a_whole_second_mtime_is_compared_in_seconds() {
+        let page = std::time::Duration::from_secs(12);
+        assert!(!written_before(page, 12_020));
+        assert!(written_before(page, 13_000));
+    }
+
+    #[test]
+    fn a_fine_mtime_is_compared_in_milliseconds() {
+        let page = std::time::Duration::from_millis(12_500);
+        assert!(written_before(page, 12_501));
+        assert!(!written_before(page, 12_499));
+    }
 
     #[test]
     fn the_evidence_journal_detail_is_unchanged_by_the_generalisation() {
