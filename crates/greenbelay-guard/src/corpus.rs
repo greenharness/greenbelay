@@ -351,6 +351,10 @@ const EMBEDDED: &[(&str, &str)] = &[
         "secret-read",
         include_str!("../tests/corpus/secret-read.cases"),
     ),
+    (
+        "bot-token-reach",
+        include_str!("../tests/corpus/bot-token-reach.cases"),
+    ),
 ];
 
 /// The compiled-in corpus for a rule, if the table has one.

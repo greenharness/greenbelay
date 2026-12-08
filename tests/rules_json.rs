@@ -120,6 +120,7 @@ fn the_rules_that_refuse_by_default() {
         [
             "ask-unopened-page",
             "block-reinstate",
+            "bot-token-reach",
             "pipe-to-tail",
             "pkill-option-after-pattern",
             "plan-phases-open",
@@ -202,6 +203,7 @@ fn exactly_the_named_ids_are_irreversible() {
     let mut want = vec![
         "amend-pushed",
         "bare-stash-pop",
+        "bot-token-reach",
         "branch-force-delete",
         "forge-merge-by-hand",
         "gh-pr-merge-auto",
