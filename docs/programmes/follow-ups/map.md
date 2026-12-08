@@ -31,6 +31,9 @@ Reached when no ticket here is open.
 - [t08](t08-changelog-keep-both-review-test.md): the CHANGELOG
   notes-moved key holds for a keep-both rebase and misses on a rule-file
   change or a heading put back; four tests (one a control), no production change.
+- [t22](t22-programme-module-tidy.md): `repo_read` holds the three shared
+  helpers (no `preview`/`programme` cycle); the map-read wait is bounded by
+  the shared deadline (a late exit is now a miss); deadline tests added.
 
 ## Handoff
 
