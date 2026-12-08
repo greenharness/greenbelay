@@ -1369,6 +1369,9 @@ fn printed_json(stdout: &str) -> Option<Registered> {
 /// any other in milliseconds, so a page from earlier that second is before.
 /// The test is on the nanoseconds: a fine mtime in the first millisecond of
 /// a second has zero milliseconds too.
+// holds-until: a filesystem keeps mtimes in whole seconds, or in steps well
+// under the time a register call takes. One that keeps 2 s steps can refuse a
+// fresh page, and needs its granularity handled here.
 fn written_before(written: std::time::Duration, started_ms: u64) -> bool {
     match written.subsec_nanos() {
         0 => written.as_secs() < started_ms / 1000,
