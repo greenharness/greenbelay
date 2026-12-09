@@ -446,7 +446,8 @@ pub(crate) fn run_spec(
 
 /// Runs a program with stdin from /dev/null, `envs` added to its environment
 /// and `limit` as its deadline, keeping all of stdout and stderr (uncapped).
-/// The child gets no process group of its own, so an interrupt does not kill
+/// The child stays in this process's group: the runner's signal handler does
+/// not end it, but a signal sent to the whole foreground group still reaches
 /// it. `name` is how an error spells the command; the caller words the error
 /// for its own tool.
 pub(crate) fn run_bounded_for(
