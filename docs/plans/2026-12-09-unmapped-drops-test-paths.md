@@ -60,21 +60,29 @@ The features block in `review-brief` stops listing test files as `unmapped:`. AD
 
 ## Phases
 
-- [ ] Phase 1 — exclude test paths: `crates/greenbelay-process/src/features_block.rs`, `CHANGELOG.md`
+- [x] Phase 1 — exclude test paths: `crates/greenbelay-process/src/features_block.rs`, `CHANGELOG.md`
 - [ ] Phase 2 — patch release after the merge, as a `chore/release-<version>` PR then a `v<version>` tag (the `tag-release` skill); the ticket's answer is a released greenbelay: `Cargo.toml`, `Cargo.lock`, `greenharness.toml`, `CHANGELOG.md`
 
 ## Verification
 
 - `cargo test -p greenbelay-process features_block` passes, the new test among them and `unmapped_paths_are_capped_and_the_excluded_prefixes_are_counted_apart` unchanged, and fails with `is_test_path` returning false.
-- A piloted run: `greenbelay review-brief` in a scratch repository with a `features/` map and two changed files, `tests/a.rs` and `src/b.rs`, prints `unmapped: src/b.rs` only (`grep -c '^unmapped: '` is 1), and the closing line reads `unmapped 1; excluded 1`; the exit status is 0, as before the change.
+- A piloted run: `greenbelay review-brief` in a scratch repository with a `features/` map and three changed files, `tests/a.rs`, `src/b.rs` and the plan `docs/plans/p.md`, prints `unmapped: src/b.rs` only (`grep -c '^unmapped: '` is 1), and the closing line reads `unmapped 1; excluded 2`; the exit status is 0, as before the change.
 - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` clean; the commit gate passes.
+  Observed: `cargo test -p greenbelay-process features_block` 32 passed, the three new tests and the unchanged cap test among them. With `is_test_path` forced false, `cargo test … features_block::tests::test_paths` failed both render tests (the filter left the table test out of that run). The scratch run (base commit, then `tests/a.rs`, `src/b.rs` and `docs/plans/p.md` added, `--base origin/main`) printed only `unmapped: src/b.rs`, `unmapped 1; excluded 2` (the second excluded is the plan under `docs/`), exit 0; the installed 6.28.0 printed `tests/a.rs` too, `unmapped 2; excluded 1`. Clippy, fmt and `cargo test --workspace` ran in the commit gate and passed.
 
 ## Code review
 
 - greenbelay: lang:rust (backend, unix and tui left out: one pure path predicate in an existing renderer, no I/O, no CLI surface change)
 
+## Implementation review
+
+- implementation-review (opus) approve-with-changes, 38k, 34 s: Verification observations recorded, Phase 1 ticked, pack refresh noted below; candidate `n` fine. Plan-only fixes.
+- lang:rust (sonnet) approve, 39k, 12 s: two low notes, no change.
+- Delta after the rebase onto t30: lang:rust approve; implementation-review approve-with-changes, the expected scratch-run line corrected to `excluded 2`.
+
 ## Decision log
 
 - 2026-12-09 — test paths go into the `excluded` count rather than vanishing, so the closing line still accounts for every changed path.
+- 2026-12-09 — the branch also carries `chore(adr): refresh the fleet pack` (`.adr/packs/decisions.pack`), the worktree-task Start step's refresh, outside Phase 1's files.
 
 <!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=23ecb3a12078 -->
