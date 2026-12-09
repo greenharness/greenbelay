@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t10-drift-known-writers
 repos: [greenbelay]
 adrs: []
@@ -147,6 +147,14 @@ plugin files, a repository with 20 tracked branches:
 - Cost, 120 paired runs, load 6 to 9: PreToolUse p50 1.2 ms, p95 5.4 ms; PostToolUse p50 1.1 ms, p95 5.7 ms. `fingerprint_cost_on_this_machine`: p95 2.4 ms.
 - `cargo clippy --workspace --all-targets -- -D warnings`: exit 0. `cargo test --workspace --locked`: exit 0; the pre-commit gate, 28 checks passed.
 - Differs from Decision 4: `Nothing to restore.` is said only when no path is listed (carried finding); beside an unreadable path the advice ends `Unreadable files were not compared; check them by hand.` (code review).
+
+## Implementation review
+
+- implementation-review: approve (round 3); fixed: Decision 4 note, observed results, `&mut` out-parameter, wildcard arm. opus, ~126k, 164 s.
+- backend: approve (delta); fixed: a known writer through the hook, the marketplaces root assertion. sonnet, ~96k, 70 s.
+- lang:rust: approve (delta); fixed: header enum, `sort_all_objects`, exhaustive match, exact record lines, name round trip. ~99k, 94 s.
+- unix: approve (delta); fixed: docs on when the remedy prints. sonnet, ~102k, 99 s.
+- tui: approve (delta); fixed: a next step beside unreadable files; deliberate: lowercase writer name, as relais. ~88k, 75 s.
 
 ## Code review
 
