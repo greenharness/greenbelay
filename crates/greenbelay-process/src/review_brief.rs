@@ -492,7 +492,11 @@ pub fn build(request: &BriefRequest) -> Result<Brief, BriefError> {
     // read reaches it (t10: a block at line 1751 went unread). It needs
     // greencrag, not greentopo, and a repository with no `features/` sees no
     // change at all.
-    push_features(&mut brief, &mut notices, &repo, &changed);
+    if let Some((block, notice)) = features_section(&repo, &changed) {
+        brief.push_str(separator_before(&brief));
+        brief.push_str(&block);
+        notices.extend(notice);
+    }
 
     let (plan_label, plan_text) = plan_of(&repo, request.plan.as_deref(), &merge_base)?;
     brief.push_str(&format!("## Plan\n\n{plan_label}\n\n"));
@@ -655,24 +659,31 @@ pub fn build(request: &BriefRequest) -> Result<Brief, BriefError> {
     })
 }
 
-/// Appends the `# Features for the changed paths` block, and its notice,
-/// when the repository keeps a feature map; else nothing. The block opens
-/// with a heading, so it goes after a brief's header lines, never between
-/// them: the push check reads the header up to its first heading.
-fn push_features(brief: &mut String, notices: &mut Vec<String>, repo: &Path, changed: &[Vec<u8>]) {
+/// The `# Features for the changed paths` block, ending in a blank line,
+/// and its notice, when the repository keeps a feature map;
+/// else `None`. The block opens with a heading, so it goes after a brief's
+/// header lines, never between them: the push check reads the header up to
+/// its first heading.
+fn features_section(repo: &Path, changed: &[Vec<u8>]) -> Option<(String, Option<String>)> {
     if !crate::features_block::applies(repo) {
-        return;
+        return None;
     }
     let features = crate::features_block::features(repo, changed);
-    if !brief.ends_with("\n\n") {
-        brief.push('\n');
+    let mut block = features.text;
+    if !block.ends_with('\n') {
+        block.push('\n');
     }
-    brief.push_str(&features.text);
-    if !brief.ends_with('\n') {
-        brief.push('\n');
+    block.push('\n');
+    Some((block, features.notice))
+}
+
+/// What puts a blank line between `text` and a block that follows it.
+fn separator_before(text: &str) -> &'static str {
+    if text.ends_with("\n\n") {
+        ""
+    } else {
+        "\n"
     }
-    brief.push('\n');
-    notices.extend(features.notice);
 }
 
 /// How long the pin check gives `git diff` to fingerprint the branch.
@@ -1027,13 +1038,26 @@ fn interdiff_brief(delta: &Delta) -> Result<Brief, BriefError> {
     }
     // A delta round classes drift too, and drift is classed per pull
     // request: the block reads the whole branch, not only what changed since.
+    // A git error here leaves the block out with a notice, as a greencrag
+    // failure degrades it: the delta itself is still worth reading.
     if crate::features_block::applies(repo) {
-        let changed = changed_names(repo, &format!("{merge_base}..HEAD"))?;
-        push_features(&mut brief, &mut notices, repo, &changed);
-        brief.push_str(
-            "The features block classes the whole branch: on this Delta your drift lines still \
-             answer for every finding on it, those the interdiff leaves unchanged included.\n\n",
-        );
+        match changed_names(repo, &format!("{merge_base}..HEAD")) {
+            Ok(changed) => {
+                if let Some((block, notice)) = features_section(repo, &changed) {
+                    brief.push_str(separator_before(&brief));
+                    brief.push_str(&block);
+                    notices.extend(notice);
+                }
+                // Profile seats owe no drift lines (the plan's Non-goals).
+                if profile.is_none() {
+                    brief.push_str(
+                        "The features block classes the whole branch: on this Delta your drift lines still \
+                         answer for every finding on it, those the interdiff leaves unchanged included.\n\n",
+                    );
+                }
+            }
+            Err(e) => notices.push(format!("features block left out: {e}")),
+        }
     }
     let left_out = match profile {
         Some(role) if filtered => {

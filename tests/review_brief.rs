@@ -2690,4 +2690,28 @@ fn an_interdiff_brief_carries_the_block_built_from_the_whole_branch() {
     let asked = std::fs::read(bin.join("stdin")).unwrap();
     let asked: Vec<&[u8]> = asked.split(|b| *b == 0).filter(|p| !p.is_empty()).collect();
     assert_eq!(asked, vec![&b"a.txt"[..], &b"b.txt"[..]], "{asked:?}");
+
+    // A profile seat's delta carries the block, but owes no drift lines.
+    let out = run_crag(
+        &[
+            "review-brief",
+            "-C",
+            repo.to_str().unwrap(),
+            "--base",
+            "main",
+            "--interdiff",
+            &reviewed,
+            "--profile",
+            "backend",
+        ],
+        &bin,
+        Some(&crag),
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("# Features for the changed paths"), "{text}");
+    assert!(
+        !text.contains("The features block classes the whole branch"),
+        "{text}"
+    );
 }

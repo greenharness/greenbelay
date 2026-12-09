@@ -5545,6 +5545,20 @@ fn the_escape_counts_only_reviews_of_the_same_tree() {
 }
 
 #[test]
+fn an_earlier_rework_of_the_same_tree_does_not_count_toward_the_escape() {
+    let w = World::new("drift-rework-then-approve");
+    let repo = mapped_repo(&w, "app");
+    let mut t = Transcript::default();
+    for verdict in ["Verdict: rework", "Verdict: approve"] {
+        t.review(&w, AGENT, &w.block(&repo), verdict, Done::Foreground);
+    }
+    let transcript = w.transcript("t", &t);
+    let said = w.push(&repo, "s1", Some(&transcript));
+    assert!(advised(&said).contains("has no Drift line"), "{said:?}");
+    assert!(!w.pass_file("app", &w.tree(&repo)).exists());
+}
+
+#[test]
 fn a_rework_in_a_mapped_repository_is_held_as_before_and_journals_no_drift() {
     let w = World::new("drift-rework");
     let repo = mapped_repo(&w, "app");
@@ -5592,24 +5606,27 @@ fn a_resumed_delta_with_a_drift_line_passes_its_tree() {
         &[("src/lib.rs", "fn a() { b() }\nfn b() { c() }\nfn c() {}\n")],
     );
     let now = w.tree(&repo);
-    // The last round's notification (line 9) answers with a drift line.
-    let fixture: String = resumed_for(&launched_on, &now)
-        .lines()
+    // The last round's notification answers with a drift line.
+    let resumed = resumed_for(&launched_on, &now);
+    let lines: Vec<&str> = resumed.lines().collect();
+    let last = lines
+        .iter()
+        .rposition(|l| l.contains("<result>Verdict: approve"))
+        .expect("the fixture's last round approves");
+    let fixture: String = lines
+        .iter()
         .enumerate()
         .map(|(i, l)| {
-            if i + 1 == 9 {
-                assert!(l.contains("<result>Verdict: approve"), "fixture shape");
-                format!(
-                    "{}\n",
-                    l.replacen(
-                        "<result>Verdict: approve",
-                        "<result>Drift: 0 findings, 0 root decisions\\nVerdict: approve",
-                        1
-                    )
+            let l = if i == last {
+                l.replacen(
+                    "<result>Verdict: approve",
+                    "<result>Drift: 0 findings, 0 root decisions\\nVerdict: approve",
+                    1,
                 )
             } else {
-                format!("{l}\n")
-            }
+                (*l).to_owned()
+            };
+            format!("{l}\n")
         })
         .collect();
     let t = w.root.join("resumed.jsonl");

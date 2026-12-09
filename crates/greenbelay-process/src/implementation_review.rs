@@ -456,9 +456,11 @@ pub fn drift_of(result: &str) -> Option<DriftLine> {
 }
 
 fn drift_line(line: &str) -> Option<DriftLine> {
-    let marks = |c: char| matches!(c, '*' | '`' | '_' | '-' | '>') || c.is_whitespace();
-    let rest = keyword(line.trim_start_matches(marks), &["drift:"])?;
-    let (findings, rest) = count(rest.trim_start_matches(marks))?;
+    let lead = |c: char| matches!(c, '*' | '`' | '_' | '-' | '>') || c.is_whitespace();
+    // After `Drift:` only emphasis and spaces: a `-` there would read `-1` as 1.
+    let emphasis = |c: char| matches!(c, '*' | '`' | '_') || c.is_whitespace();
+    let rest = keyword(line.trim_start_matches(lead), &["drift:"])?;
+    let (findings, rest) = count(rest.trim_start_matches(emphasis))?;
     let rest = keyword(rest.trim_start(), &["findings", "finding"])?;
     let rest = rest.trim_start().strip_prefix(',')?;
     let (roots, rest) = count(rest.trim_start())?;
@@ -470,7 +472,9 @@ fn drift_line(line: &str) -> Option<DriftLine> {
 fn keyword<'a>(text: &'a str, words: &[&str]) -> Option<&'a str> {
     words.iter().find_map(|word| {
         let head = text.get(..word.len())?;
-        head.eq_ignore_ascii_case(word).then(|| &text[word.len()..])
+        head.eq_ignore_ascii_case(word)
+            .then(|| text.get(word.len()..))
+            .flatten()
     })
 }
 
@@ -478,7 +482,7 @@ fn keyword<'a>(text: &'a str, words: &[&str]) -> Option<&'a str> {
 fn count(text: &str) -> Option<(u32, &str)> {
     let digits = text.bytes().take_while(u8::is_ascii_digit).count();
     let n = text.get(..digits)?.parse().ok()?;
-    Some((n, &text[digits..]))
+    Some((n, text.get(digits..)?))
 }
 
 /// The reviews this session completed, in launch order: what each bound
@@ -2621,6 +2625,22 @@ pub fn judge_push(ctx: &Context, cmd: &Simple, stance: Stance) -> Judged {
     }
 }
 
+/// What the drift check did with a push, as `drift-checked` journals it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DriftOutcome {
+    Passed,
+    Held,
+}
+
+impl DriftOutcome {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Passed => "passed",
+            Self::Held => "held",
+        }
+    }
+}
+
 /// Whether the pushed commit keeps a feature map: then its brief carried the
 /// features block, and its review owes a drift line. A git error owes
 /// nothing, so it never holds a push.
@@ -2644,6 +2664,8 @@ fn feature_map_in(repo: &Path, pushed: &str) -> bool {
 /// once per tree. When an earlier approving review of the same tree lacked
 /// it too, the push passes with `drift=missing outcome=passed`, so a
 /// reviewer on an older agent file costs one round, never a held push.
+/// The hook runs once per push attempt, so a tree held twice journals
+/// `outcome=held` twice: the recount reads one line per attempt.
 fn check_drift(
     repo: &Path,
     name: &str,
@@ -2655,16 +2677,24 @@ fn check_drift(
     if !feature_map_in(repo, pushed) {
         return None;
     }
-    let drift_note = |drift: &str, outcome: &str| {
+    let drift_note = |drift: Option<DriftLine>, outcome: DriftOutcome| {
+        let drift = drift.map_or_else(
+            || "missing".to_owned(),
+            |line| format!("{}/{}", line.findings, line.roots),
+        );
         note(
             "drift-checked",
             "-",
             name,
-            &format!("tree={} drift={drift} outcome={outcome}", short(tree)),
+            &format!(
+                "tree={} drift={drift} outcome={}",
+                short(tree),
+                outcome.as_str()
+            ),
         );
     };
-    if let Some(line) = latest.drift {
-        drift_note(&format!("{}/{}", line.findings, line.roots), "passed");
+    if latest.drift.is_some() {
+        drift_note(latest.drift, DriftOutcome::Passed);
         return None;
     }
     let approving_misses = mine
@@ -2679,14 +2709,14 @@ fn check_drift(
         })
         .count();
     if approving_misses >= 2 {
-        drift_note("missing", "passed");
+        drift_note(None, DriftOutcome::Passed);
         return None;
     }
-    drift_note("missing", "held");
+    drift_note(None, DriftOutcome::Held);
     Some(Judged::Say {
         reason: format!(
             "the implementation review of {name} tree {} has no Drift line, which a repository with a feature map owes.\n\
-             Run the review again (a Delta is enough). Its result must carry a line such as `Drift: 0 findings, 0 root decisions`, \
+             Run the review again (a Delta is enough: its drift lines class the whole branch). Its result must carry a line such as `Drift: 0 findings, 0 root decisions`, \
              with the review's own counts in place of the zeros, then one `drift |` line per finding.\n\
              If the reviewer's agent file predates this check, install the current implementation-review.md from the skills repository first.",
             short(tree)
@@ -3225,6 +3255,8 @@ mod tests {
             None
         );
         assert_eq!(drift_of("Drift: 1 findings"), None);
+        assert_eq!(drift_of("Drift: -1 findings, 0 root decisions"), None);
+        assert_eq!(drift_of("Drift: >2 findings, 0 root decisions"), None);
         assert_eq!(drift_of("drift | model-right | plan | f | r"), None);
         assert_eq!(drift_of("Verdict: approve"), None);
         assert_eq!(
