@@ -40,23 +40,14 @@ Reached when no ticket here is open.
 
 ## Handoff
 
-2026-12-08: a drive closed t25 to t29 (#415, #417, #418, #421, #423) and
-released t26's preview fix as greenbelay 6.27.1 (#420). t29's message
-change sits under `## Unreleased` and rides the next release. Nothing is
-ready; t21 and t24 are due 2026-12-14.
+2026-12-09: a drive closed t25 to t29, t20 (after a fresh review panel the
+person asked for) and t10 (#415 to #427). Released as greenbelay 6.27.1,
+6.27.2 and 6.28.0 (t10). t30 is ready; t21 and t24 are due 2026-12-14, t31
+on 2026-12-16. Nothing is held.
 
-Two tickets stay held:
-
-- t20, at plan review: its final plan body (sha `f892d8b8`) was approved by
-  backend only; the other five seats (architect, po, tui, unix, rust)
-  reviewed the round-1 body. The plan is uncommitted in
-  `greenbelay-wt-t20-features-block-runner-tidy` (plan-id
-  `p-01M99PENQY7KJPMND9VYJVPQN8`). The person decides: accept the final body
-  on backend's approval, or run a fresh panel on it. t29 found its ledger's
-  round numbers sound.
-- t10: its filing branch `prog/follow-ups/t10-drift-known-writers` (PR #348,
-  merged) is still on origin and reads as in flight. Delete it and t10 is
-  ready.
+Two ticket sessions (t20, t10) ended while their relais run was still going;
+each was relaunched with a ticket `## Handoff` telling it to implement in the
+session. Filed in relais's inbox.
 
 t13 is checked by cross-compiling only, never on a real Windows host.
 
