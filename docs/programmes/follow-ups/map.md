@@ -37,17 +37,16 @@ Reached when no ticket here is open.
 - [t22](t22-programme-module-tidy.md): `repo_read` holds the three shared
   helpers (no `preview`/`programme` cycle); the map-read wait is bounded by
   the shared deadline (a late exit is now a miss); deadline tests added.
+- [t30](t30-bounded-run-review-leftovers.md): `run_bounded_for` moved into
+  `bounded_run` and returns `RunError`; the holds-until applies to the Slot
+  spawn window, and `features_block::Program` is `pub(crate)` (#431).
 
 ## Handoff
 
-2026-12-09: a drive closed t25 to t29, t20 (after a fresh review panel the
-person asked for) and t10 (#415 to #427). Released as greenbelay 6.27.1,
-6.27.2 and 6.28.0 (t10). t30 is ready; t21 and t24 are due 2026-12-14, t31
-on 2026-12-16. Nothing is held.
-
-Two ticket sessions (t20, t10) ended while their relais run was still going;
-each was relaunched with a ticket `## Handoff` telling it to implement in the
-session. Filed in relais's inbox.
+2026-12-09: a drive closed t30 (#431): `run_bounded_for` moved into
+`bounded_run`, returning `RunError`; holds-until on the Slot spawn window;
+`features_block::Program` is `pub(crate)`. Open tickets are all dated: t21
+and t24 are due 2026-12-14, t31 on 2026-12-16. Nothing is ready or held.
 
 t13 is checked by cross-compiling only, never on a real Windows host.
 
