@@ -148,6 +148,26 @@ fn a_test_run_that_writes_the_repo_config_is_named() {
     assert!(said.contains("at the same time"), "{said}");
 }
 
+/// A known writer's part, through the hook itself: counted, with no remedy.
+#[test]
+fn a_branch_section_written_during_a_test_run_is_counted() {
+    let fixture = Fixture::new("branch");
+    assert_eq!(fixture.event("PreToolUse", "hf1b", "cargo test"), "");
+    let config = fixture.repo.join(".git").join("config");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str("[branch \"x\"]\n\tremote = origin\n");
+    std::fs::write(&config, text).unwrap();
+    let said = context(&fixture.event("PostToolUse", "hf1b", "cargo test"));
+    assert!(
+        said.ends_with(
+            "  1 by known writer: git branch tracking or greengate keys\nNothing to restore."
+        ),
+        "{said}"
+    );
+    assert!(!said.contains("(modified)"), "{said}");
+    assert!(!said.contains("Inspect"), "{said}");
+}
+
 #[test]
 fn a_test_run_that_writes_nothing_is_silent() {
     let fixture = Fixture::new("quiet");

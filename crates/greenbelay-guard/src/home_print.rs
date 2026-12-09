@@ -27,6 +27,16 @@
 //! and an ssh ControlMaster socket comes and goes, so both are left out. A
 //! directory expands to at most [`CAP`] files in byte order; past that it is
 //! marked truncated.
+//!
+//! ## Known writers
+//!
+//! A few files are rewritten by a tool in its normal work. Each such root
+//! ([`Root::Part`]) also records a second hash, of the same bytes with that
+//! writer's own part cut out ([`WriterPart`]). Equal second hashes beside
+//! different full ones say the change stayed inside the writer's part
+//! ([`known_writer`]). relais does the same with its own code. A part that
+//! cannot be cut with certainty gives no second hash, and the change is
+//! unexplained.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -42,7 +52,7 @@ pub const HASH_LIMIT: u64 = 1024 * 1024;
 
 /// The first line of every record, so a record another version wrote is
 /// never read as a snapshot with paths missing.
-const HEADER: &str = "homeprint/1";
+const HEADER: &str = "homeprint/2";
 
 /// One watched place.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,14 +69,304 @@ pub enum Root {
         prefix: String,
         suffix: String,
     },
+    /// A single path a known writer owns a part of.
+    Part { path: PathBuf, part: WriterPart },
+}
+
+/// Which part of a watched file a known writer owns. Declared on the root,
+/// never guessed from a file name: the XDG git config is also named `config`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriterPart {
+    /// The per-install bookkeeping of `installed_plugins.json`.
+    InstalledPlugins,
+    /// The per-marketplace bookkeeping of `known_marketplaces.json`.
+    KnownMarketplaces,
+    /// The `[branch "…"]` sections and greengate's own keys of the
+    /// repository's `.git/config`.
+    RepoConfig,
+}
+
+impl WriterPart {
+    /// Who writes this part, as the advice names them.
+    pub fn writer(self) -> &'static str {
+        match self {
+            WriterPart::InstalledPlugins | WriterPart::KnownMarketplaces => {
+                "claude code plugin refresh"
+            }
+            WriterPart::RepoConfig => "git branch tracking or greengate keys",
+        }
+    }
+
+    /// The part's name in a record.
+    fn name(self) -> &'static str {
+        match self {
+            WriterPart::InstalledPlugins => "installed-plugins",
+            WriterPart::KnownMarketplaces => "known-marketplaces",
+            WriterPart::RepoConfig => "repo-config",
+        }
+    }
+
+    fn from_name(name: &str) -> Option<WriterPart> {
+        [
+            WriterPart::InstalledPlugins,
+            WriterPart::KnownMarketplaces,
+            WriterPart::RepoConfig,
+        ]
+        .into_iter()
+        .find(|part| part.name() == name)
+    }
+
+    /// `bytes` without this writer's part; `None` when they do not read as
+    /// the format the part is cut from.
+    fn cut(self, bytes: &[u8]) -> Option<Vec<u8>> {
+        match self {
+            WriterPart::InstalledPlugins => without_install_bookkeeping(bytes),
+            WriterPart::KnownMarketplaces => without_marketplace_bookkeeping(bytes),
+            WriterPart::RepoConfig => without_writer_config(bytes),
+        }
+    }
+}
+
+/// The fields Claude Code rewrites on a plugin or marketplace entry when a
+/// session refreshes it. Every other field stays in the second hash, so a new
+/// entry or a changed `source` is never explained.
+const PLUGIN_ENTRY_KEYS: [&str; 5] = [
+    "lastUpdated",
+    "installedAt",
+    "gitCommitSha",
+    "version",
+    "installPath",
+];
+
+fn drop_entry_keys(entry: &mut serde_json::Value) {
+    if let Some(fields) = entry.as_object_mut() {
+        fields.retain(|key, _| !PLUGIN_ENTRY_KEYS.contains(&key.as_str()));
+    }
+}
+
+/// `document` as bytes with every object's keys in order, so a rewrite that
+/// only moves keys hashes the same: this workspace builds `serde_json` with
+/// `preserve_order`.
+fn in_key_order(mut document: serde_json::Value) -> Option<Vec<u8>> {
+    document.sort_all_objects();
+    serde_json::to_vec(&document).ok()
+}
+
+/// `installed_plugins.json` without the bookkeeping of each install in
+/// `plugins.<name>[i]`; the top-level `version` stays.
+fn without_install_bookkeeping(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut document: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let root = document.as_object_mut()?;
+    if let Some(plugins) = root
+        .get_mut("plugins")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        plugins
+            .values_mut()
+            .filter_map(serde_json::Value::as_array_mut)
+            .flatten()
+            .for_each(drop_entry_keys);
+    }
+    in_key_order(document)
+}
+
+/// `known_marketplaces.json` without the bookkeeping of each top-level
+/// marketplace entry.
+fn without_marketplace_bookkeeping(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut document: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    document
+        .as_object_mut()?
+        .values_mut()
+        .for_each(drop_entry_keys);
+    in_key_order(document)
+}
+
+/// The `[greengate]` keys greengate writes itself. Its other keys
+/// (`greengate.attest`, a subsection's) decide which gates run, so a change
+/// of one stays unexplained.
+const GREENGATE_KEYS: [&str; 2] = ["trusted", "knownidentity"];
+
+/// What a git config header line opens.
+#[derive(Clone, Copy)]
+enum Section {
+    /// `[branch "name"]` alone on its line.
+    Branch,
+    /// `[greengate]` alone on its line.
+    Greengate,
+    /// Any other closed header.
+    Other,
+}
+
+/// What one line of a git config is to the reducer.
+enum Line {
+    /// Not a header.
+    Body,
+    /// A header that opens a section.
+    Opens(Section),
+    /// A header git may read otherwise than this does: never closed, or a
+    /// `[branch "…"` that is not alone on its line.
+    Refused,
+}
+
+/// What `line` (without its newline) is.
+fn classify(line: &[u8]) -> Line {
+    let Some(rest) = line.trim_ascii_start().strip_prefix(b"[") else {
+        return Line::Body;
+    };
+    let name_end = rest
+        .iter()
+        .position(|byte| matches!(byte, b' ' | b'\t' | b'"' | b']'))
+        .unwrap_or(rest.len());
+    let (name, after) = rest.split_at(name_end);
+    let alone = |tail: &[u8]| {
+        tail.strip_prefix(b"]")
+            .is_some_and(|tail| tail.trim_ascii().is_empty())
+    };
+    if name.eq_ignore_ascii_case(b"branch") {
+        if let Some(quoted) = after.trim_ascii_start().strip_prefix(b"\"") {
+            let spaced = after.first() != Some(&b'"');
+            return if spaced && past_quote(quoted).is_some_and(alone) {
+                Line::Opens(Section::Branch)
+            } else {
+                Line::Refused
+            };
+        }
+    }
+    if !rest.contains(&b']') {
+        return Line::Refused;
+    }
+    Line::Opens(if name.eq_ignore_ascii_case(b"greengate") && alone(after) {
+        Section::Greengate
+    } else {
+        Section::Other
+    })
+}
+
+/// What follows the quote that closes a subsection name; `None` when it is
+/// never closed.
+fn past_quote(text: &[u8]) -> Option<&[u8]> {
+    let mut bytes = text.iter().enumerate();
+    while let Some((at, byte)) = bytes.next() {
+        match byte {
+            b'\\' => {
+                bytes.next()?;
+            }
+            b'"' => return text.get(at + 1..),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The length of the key name `line` starts with.
+fn key_length(line: &[u8]) -> usize {
+    line.iter()
+        .position(|byte| !(byte.is_ascii_alphanumeric() || *byte == b'-'))
+        .unwrap_or(line.len())
+}
+
+/// Whether git would read `line` inside a section as nothing (blank, a
+/// comment) or as one `key = value` with its quotes closed.
+fn plain_line(line: &[u8]) -> bool {
+    let line = line.trim_ascii();
+    match line.first() {
+        None | Some(b'#' | b';') => true,
+        Some(first) if first.is_ascii_alphabetic() => line[key_length(line)..]
+            .trim_ascii_start()
+            .strip_prefix(b"=")
+            .is_some_and(value_closes),
+        Some(_) => false,
+    }
+}
+
+/// Whether a value's quotes close and its escapes are ones git knows.
+fn value_closes(value: &[u8]) -> bool {
+    let mut quoted = false;
+    let mut bytes = value.iter();
+    while let Some(byte) = bytes.next() {
+        match byte {
+            b'\\' => {
+                if !matches!(bytes.next(), Some(b'\\' | b'"' | b'n' | b't' | b'b')) {
+                    return false;
+                }
+            }
+            b'"' => quoted = !quoted,
+            b'#' | b';' if !quoted => return true,
+            _ => {}
+        }
+    }
+    !quoted
+}
+
+fn is_greengate_key(line: &[u8]) -> bool {
+    let line = line.trim_ascii_start();
+    let key = &line[..key_length(line)];
+    GREENGATE_KEYS
+        .iter()
+        .any(|own| key.eq_ignore_ascii_case(own.as_bytes()))
+}
+
+/// A `.git/config` without its `[branch "…"]` sections and greengate's own
+/// keys, and without a bare `[greengate]` header then left with no lines.
+/// `None` when what git would read cannot be told line by line: a line ending
+/// in a backslash, a header [`classify`] refuses, or a cut line git would not
+/// read.
+fn without_writer_config(config: &[u8]) -> Option<Vec<u8>> {
+    let mut kept = Vec::with_capacity(config.len());
+    let mut section = Section::Other;
+    // A `[greengate]` header, held back until a line of it is kept.
+    let mut held: Option<&[u8]> = None;
+    for line in config.split_inclusive(|byte| *byte == b'\n') {
+        let text = line.strip_suffix(b"\n").unwrap_or(line);
+        let text = text.strip_suffix(b"\r").unwrap_or(text);
+        if text.ends_with(b"\\") {
+            return None;
+        }
+        match classify(text) {
+            Line::Body => {}
+            Line::Refused => return None,
+            Line::Opens(opened) => {
+                section = opened;
+                held = None;
+                match opened {
+                    Section::Branch => {}
+                    Section::Greengate => held = Some(line),
+                    Section::Other => kept.extend_from_slice(line),
+                }
+                continue;
+            }
+        }
+        let cut = match section {
+            Section::Branch => true,
+            Section::Greengate => is_greengate_key(text),
+            Section::Other => false,
+        };
+        if cut {
+            if !plain_line(text) {
+                return None;
+            }
+            continue;
+        }
+        if let Some(opening) = held.take() {
+            kept.extend_from_slice(opening);
+        }
+        kept.extend_from_slice(line);
+    }
+    Some(kept)
 }
 
 /// What one path was when the snapshot was taken.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
-    /// A regular file up to [`HASH_LIMIT`]: content hash, size, and mode
-    /// bits (0 off unix).
-    File { sha: String, size: u64, mode: u32 },
+    /// A regular file up to [`HASH_LIMIT`]: content hash, size, mode bits
+    /// (0 off unix), and for a [`Root::Part`] the hash without the writer's
+    /// part, when it could be cut.
+    File {
+        sha: String,
+        size: u64,
+        mode: u32,
+        reduced: Option<String>,
+    },
     /// A regular file over [`HASH_LIMIT`], never read: modification time in
     /// nanoseconds since the epoch, size, and mode bits.
     Large {
@@ -161,13 +461,22 @@ pub fn watched(var: Env<'_>, git_dir: Option<&Path>) -> Vec<Root> {
             suffix: ".json".to_string(),
         });
         let plugins = claude.join("plugins");
-        roots.push(Root::File(plugins.join("installed_plugins.json")));
-        roots.push(Root::File(plugins.join("known_marketplaces.json")));
+        roots.push(Root::Part {
+            path: plugins.join("installed_plugins.json"),
+            part: WriterPart::InstalledPlugins,
+        });
+        roots.push(Root::Part {
+            path: plugins.join("known_marketplaces.json"),
+            part: WriterPart::KnownMarketplaces,
+        });
     } else if let Some(xdg) = set(var, "XDG_CONFIG_HOME") {
         roots.push(Root::File(xdg.join("git").join("config")));
     }
     if let Some(git_dir) = git_dir {
-        roots.push(Root::File(git_dir.join("config")));
+        roots.push(Root::Part {
+            path: git_dir.join("config"),
+            part: WriterPart::RepoConfig,
+        });
     }
     roots
 }
@@ -231,7 +540,12 @@ pub fn snapshot_with(roots: &[Root], read: Reader<'_>) -> Snapshot {
     for root in roots {
         match root {
             Root::File(path) => {
-                if let Some(state) = state_of(path, read) {
+                if let Some(state) = state_of(path, None, read) {
+                    snapshot.paths.insert(path.clone(), state);
+                }
+            }
+            Root::Part { path, part } => {
+                if let Some(state) = state_of(path, Some(*part), read) {
                     snapshot.paths.insert(path.clone(), state);
                 }
             }
@@ -257,7 +571,7 @@ pub fn snapshot_with(roots: &[Root], read: Reader<'_>) -> Snapshot {
                         name.starts_with(prefix.as_str()) && name.ends_with(suffix.as_str())
                     });
                     if fits {
-                        if let Some(state) = state_of(&path, read) {
+                        if let Some(state) = state_of(&path, None, read) {
                             snapshot.paths.insert(path, state);
                         }
                     }
@@ -314,7 +628,7 @@ impl Walker<'_> {
             if self.found.len() == CAP {
                 return false;
             }
-            if let Some(state) = state_of(&path, self.read) {
+            if let Some(state) = state_of(&path, None, self.read) {
                 self.found.insert(path, state);
             }
         }
@@ -324,7 +638,7 @@ impl Walker<'_> {
 
 /// One path's state; `None` when it is absent or is neither a regular file
 /// nor a symlink (a FIFO, a socket, a device, a directory).
-fn state_of(path: &Path, read: Reader<'_>) -> Option<State> {
+fn state_of(path: &Path, part: Option<WriterPart>, read: Reader<'_>) -> Option<State> {
     let meta = match std::fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
@@ -359,6 +673,7 @@ fn state_of(path: &Path, read: Reader<'_>) -> Option<State> {
             sha: hash(&bytes),
             size: bytes.len() as u64,
             mode: mode_of(&meta),
+            reduced: part.and_then(|part| part.cut(&bytes)).map(|cut| hash(&cut)),
         }),
         Err(_) => Some(State::Unreadable),
     }
@@ -395,7 +710,7 @@ pub fn diff(before: &Snapshot, after: &Snapshot) -> Vec<(PathBuf, Change)> {
             (Some(State::Unreadable), Some(_)) | (Some(_), Some(State::Unreadable)) => {
                 Some(Change::Unreadable)
             }
-            (Some(was), Some(now)) if was != now => Some(Change::Modified),
+            (Some(was), Some(now)) if differs(was, now) => Some(Change::Modified),
             (Some(_), Some(_)) | (None, None) => None,
         };
         if let Some(change) = change {
@@ -407,6 +722,59 @@ pub fn diff(before: &Snapshot, after: &Snapshot) -> Vec<(PathBuf, Change)> {
         changes.extend(cut.into_iter().map(|dir| (dir.clone(), Change::Truncated)));
     }
     changes
+}
+
+/// Whether two readable states are of different files. `reduced` is derived
+/// from the bytes `sha` already covers, so it never decides.
+fn differs(was: &State, now: &State) -> bool {
+    match (was, now) {
+        (
+            State::File {
+                sha,
+                size,
+                mode,
+                reduced: _,
+            },
+            State::File {
+                sha: new_sha,
+                size: new_size,
+                mode: new_mode,
+                reduced: _,
+            },
+        ) => (sha, size, mode) != (new_sha, new_size, new_mode),
+        (
+            State::File { .. } | State::Large { .. } | State::Link(_) | State::Unreadable,
+            State::File { .. } | State::Large { .. } | State::Link(_) | State::Unreadable,
+        ) => was != now,
+    }
+}
+
+/// The writer whose own part holds the whole change of `path`: a regular
+/// file on both sides with one mode, other bytes, and the same bytes once its
+/// part is cut. `None` for anything else.
+pub fn known_writer(before: &Snapshot, after: &Snapshot, path: &Path) -> Option<&'static str> {
+    let part = before.roots.iter().find_map(|root| match root {
+        Root::Part { path: of, part } => (of == path).then_some(*part),
+        Root::File(_) | Root::Tree { .. } | Root::Glob { .. } => None,
+    })?;
+    let (
+        State::File {
+            sha,
+            mode,
+            reduced: Some(reduced),
+            ..
+        },
+        State::File {
+            sha: new_sha,
+            mode: new_mode,
+            reduced: Some(new_reduced),
+            ..
+        },
+    ) = (before.paths.get(path)?, after.paths.get(path)?)
+    else {
+        return None;
+    };
+    (sha != new_sha && mode == new_mode && reduced == new_reduced).then(|| part.writer())
 }
 
 /// How a path prints: `~/…` under `home` on unix, absolute otherwise (a
@@ -444,6 +812,9 @@ pub fn encode(snapshot: &Snapshot) -> String {
                 prefix,
                 suffix,
             } => field(dir).map(|dir| format!("root\tglob\t{dir}\t{prefix}\t{suffix}")),
+            Root::Part { path, part } => {
+                field(path).map(|path| format!("root\tpart\t{}\t{path}", part.name()))
+            }
         };
         if let Some(line) = line {
             out.push_str(&line);
@@ -456,7 +827,15 @@ pub fn encode(snapshot: &Snapshot) -> String {
     for (path, state) in &snapshot.paths {
         let Some(path) = field(path) else { continue };
         let state = match state {
-            State::File { sha, size, mode } => format!("file\t{sha}\t{size}\t{mode}"),
+            State::File {
+                sha,
+                size,
+                mode,
+                reduced,
+            } => {
+                let reduced = reduced.as_ref().map(|cut| format!("\t{cut}"));
+                format!("file\t{sha}\t{size}\t{mode}{}", reduced.unwrap_or_default())
+            }
             State::Large {
                 modified_ns,
                 size,
@@ -475,6 +854,16 @@ pub fn encode(snapshot: &Snapshot) -> String {
 /// like with the one kept before it and such a file never shows as added.
 pub fn as_recorded(snapshot: &Snapshot) -> Snapshot {
     decode_body(encode(snapshot).lines().skip(1))
+}
+
+/// One `file` line of a record; `None` when a number does not parse.
+fn file_state(sha: &str, [size, mode]: [&str; 2], reduced: Option<&str>) -> Option<State> {
+    Some(State::File {
+        sha: sha.to_string(),
+        size: size.parse().ok()?,
+        mode: mode.parse().ok()?,
+        reduced: reduced.map(str::to_string),
+    })
 }
 
 /// [`encode`] read back; `None` without this version's [`HEADER`].
@@ -503,19 +892,26 @@ fn decode_body<'a>(lines: impl Iterator<Item = &'a str>) -> Snapshot {
                 prefix: prefix.to_string(),
                 suffix: suffix.to_string(),
             }),
+            // A part this version does not know is still watched whole.
+            ["root", "part", name, path] => {
+                let path = PathBuf::from(path);
+                snapshot.roots.push(match WriterPart::from_name(name) {
+                    Some(part) => Root::Part { path, part },
+                    None => Root::File(path),
+                });
+            }
             ["cut", dir] => snapshot.truncated.push(PathBuf::from(dir)),
             ["path", path, "file", sha, size, mode] => {
-                let (Ok(size), Ok(mode)) = (size.parse(), mode.parse()) else {
-                    continue;
-                };
-                snapshot.paths.insert(
-                    PathBuf::from(path),
-                    State::File {
-                        sha: sha.to_string(),
-                        size,
-                        mode,
-                    },
-                );
+                let state = file_state(sha, [size, mode], None);
+                snapshot
+                    .paths
+                    .extend(state.map(|state| (PathBuf::from(path), state)));
+            }
+            ["path", path, "file", sha, size, mode, cut] => {
+                let state = file_state(sha, [size, mode], Some(cut));
+                snapshot
+                    .paths
+                    .extend(state.map(|state| (PathBuf::from(path), state)));
             }
             ["path", path, "large", modified_ns, size, mode] => {
                 let (Ok(modified_ns), Ok(size), Ok(mode)) =
@@ -856,12 +1252,22 @@ mod tests {
         let roots = watched(&var, Some(Path::new("/r/.git")));
         assert!(roots.contains(&Root::File(PathBuf::from("/u").join(".gitconfig"))));
         assert!(roots.contains(&Root::File(PathBuf::from("/x").join("git").join("config"))));
-        assert!(roots.contains(&Root::File(
-            PathBuf::from("/c")
+        assert!(roots.contains(&Root::Part {
+            path: PathBuf::from("/c")
                 .join("plugins")
-                .join("installed_plugins.json")
-        )));
-        assert!(roots.contains(&Root::File(PathBuf::from("/r/.git").join("config"))));
+                .join("installed_plugins.json"),
+            part: WriterPart::InstalledPlugins,
+        }));
+        assert!(roots.contains(&Root::Part {
+            path: PathBuf::from("/c")
+                .join("plugins")
+                .join("known_marketplaces.json"),
+            part: WriterPart::KnownMarketplaces,
+        }));
+        assert!(roots.contains(&Root::Part {
+            path: PathBuf::from("/r/.git").join("config"),
+            part: WriterPart::RepoConfig,
+        }));
     }
 
     #[test]
@@ -947,6 +1353,10 @@ mod tests {
                     prefix: "settings".to_string(),
                     suffix: ".json".to_string(),
                 },
+                Root::Part {
+                    path: PathBuf::from("/r/.git/config"),
+                    part: WriterPart::RepoConfig,
+                },
             ],
             paths: BTreeMap::from([
                 (
@@ -955,6 +1365,7 @@ mod tests {
                         sha: "ab".to_string(),
                         size: 3,
                         mode: 420,
+                        reduced: None,
                     },
                 ),
                 (PathBuf::from("/h/.ssh/l"), State::Link("cd".to_string())),
@@ -967,18 +1378,29 @@ mod tests {
                     },
                 ),
                 (PathBuf::from("/h/.ssh/u"), State::Unreadable),
+                (
+                    PathBuf::from("/r/.git/config"),
+                    State::File {
+                        sha: "ef".to_string(),
+                        size: 4,
+                        mode: 420,
+                        reduced: Some("01".to_string()),
+                    },
+                ),
             ]),
             truncated: vec![PathBuf::from("/h/.ssh")],
         };
-        let want = "homeprint/1\n\
+        let want = "homeprint/2\n\
                     root\tfile\t/h/.gitconfig\n\
                     root\ttree\t/h/.ssh\tknown_hosts\n\
                     root\tglob\t/h/.claude\tsettings\t.json\n\
+                    root\tpart\trepo-config\t/r/.git/config\n\
                     cut\t/h/.ssh\n\
                     path\t/h/.gitconfig\tfile\tab\t3\t420\n\
                     path\t/h/.ssh/l\tlink\tcd\n\
                     path\t/h/.ssh/m\tlarge\t7\t2000000\t384\n\
-                    path\t/h/.ssh/u\tunreadable\n";
+                    path\t/h/.ssh/u\tunreadable\n\
+                    path\t/r/.git/config\tfile\tef\t4\t420\t01\n";
         assert_eq!(encode(&snapshot), want);
         assert_eq!(decode(want), Some(snapshot));
     }
@@ -986,7 +1408,13 @@ mod tests {
     #[test]
     fn a_record_without_this_header_is_not_read() {
         assert_eq!(decode("root\tfile\t/h/.gitconfig\n"), None);
-        assert_eq!(decode("homeprint/2\nroot\tfile\t/h/.gitconfig\n"), None);
+        assert_eq!(decode("homeprint/1\nroot\tfile\t/h/.gitconfig\n"), None);
+    }
+
+    #[test]
+    fn an_unknown_part_is_still_a_watched_file() {
+        let read = decode("homeprint/2\nroot\tpart\tlater\t/h/x\n").unwrap();
+        assert_eq!(read.roots, vec![Root::File(PathBuf::from("/h/x"))]);
     }
 
     #[test]
@@ -1050,6 +1478,153 @@ mod tests {
         let id = RecordId::try_from("t").unwrap();
         let error = keep(&blocker.join("store"), &id, &Snapshot::default()).unwrap_err();
         assert!(error.to_string().contains("store"), "{error}");
+    }
+
+    /// Every part reads back from its name; the match fails to compile when
+    /// a part is added without a line here.
+    #[test]
+    fn every_part_reads_back_from_its_name() {
+        for part in [
+            WriterPart::InstalledPlugins,
+            WriterPart::KnownMarketplaces,
+            WriterPart::RepoConfig,
+        ] {
+            match part {
+                WriterPart::InstalledPlugins
+                | WriterPart::KnownMarketplaces
+                | WriterPart::RepoConfig => {
+                    assert_eq!(WriterPart::from_name(part.name()), Some(part));
+                }
+            }
+        }
+    }
+
+    /// The writer named for a change from `before` to `after`, through the
+    /// record as the hook goes.
+    fn named(part: WriterPart, before: &str, after: &str) -> Option<&'static str> {
+        let home = Scratch::new("writer");
+        let path = home.join("watched");
+        let roots = [Root::Part {
+            path: path.clone(),
+            part,
+        }];
+        std::fs::write(&path, before).unwrap();
+        let was = decode(&encode(&snapshot(&roots))).unwrap();
+        std::fs::write(&path, after).unwrap();
+        let now = as_recorded(&snapshot(&roots));
+        assert_eq!(diff(&was, &now), vec![(path.clone(), Change::Modified)]);
+        known_writer(&was, &now, &path)
+    }
+
+    const PLUGINS: Option<&str> = Some("claude code plugin refresh");
+    const GIT: Option<&str> = Some("git branch tracking or greengate keys");
+    const INSTALLED: &str = r#"{"version":2,"plugins":{"p":[{"scope":"user","version":"1","installPath":"/a","gitCommitSha":"x","installedAt":"1","lastUpdated":"1"}]}}"#;
+    const MARKETS: &str = r#"{"a":{"source":{"repo":"x/a"},"lastUpdated":"1"}}"#;
+    const CONFIG: &str = "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = u\n";
+
+    #[test]
+    fn a_plugin_refresh_is_named() {
+        let after = r#"{"version":2,"plugins":{"p":[{"lastUpdated":"2","scope":"user","version":"2","installPath":"/b","gitCommitSha":"y","installedAt":"2"}]}}"#;
+        assert_eq!(
+            named(WriterPart::InstalledPlugins, INSTALLED, after),
+            PLUGINS
+        );
+        let moved_keys = r#"{"a":{"lastUpdated":"1","source":{"repo":"x/a"}}}"#;
+        assert_eq!(
+            named(WriterPart::KnownMarketplaces, MARKETS, moved_keys),
+            PLUGINS
+        );
+    }
+
+    #[test]
+    fn anything_else_in_a_plugin_file_is_unexplained() {
+        for after in [
+            INSTALLED.replace(r#""user""#, r#""project""#),
+            INSTALLED.replace(r#""version":2"#, r#""version":3"#),
+            INSTALLED.replace(r#""p":["#, r#""q":[],"p":["#),
+            "{ not json".to_string(),
+        ] {
+            let said = named(WriterPart::InstalledPlugins, INSTALLED, &after);
+            assert_eq!(said, None, "{after}");
+        }
+        for after in [
+            MARKETS.replace("x/a", "x/evil"),
+            MARKETS.replace(r#"{"a":"#, r#"{"b":{},"a":"#),
+            "[]".to_string(),
+        ] {
+            let said = named(WriterPart::KnownMarketplaces, MARKETS, &after);
+            assert_eq!(said, None, "{after}");
+        }
+    }
+
+    #[test]
+    fn branch_tracking_and_greengate_keys_are_named() {
+        for added in [
+            "[branch \"x\"]\n\tremote = origin\n\tmerge = refs/heads/x\n",
+            "[branch \"a]b\\\"c\"]\r\n\t# note\r\n\tdescription = \"d # e\" ; \"\r\n",
+            // The first greengate write opens the section too.
+            "[greengate]\n\ttrusted = abc\n\tknownIdentity = d\n",
+            "[branch \"x\"]\n\tremote = origin\n[greengate]\n\ttrusted = abc\n",
+        ] {
+            let after = format!("{CONFIG}{added}");
+            let said = named(WriterPart::RepoConfig, CONFIG, &after);
+            assert_eq!(said, GIT, "{added}");
+        }
+    }
+
+    #[test]
+    fn anything_else_in_a_git_config_is_unexplained() {
+        for added in [
+            "[core]\n\thooksPath = x\n",
+            "[greengate]\n\tattest = false\n",
+            "[greengate \"sub\"]\n\ttrusted = abc\n",
+            "[greengate] attest = false\n\ttrusted = abc\n",
+            "[greengate]\n\ttrusted\n",
+            "[branch \"x\"] hooksPath = y\n",
+            "[branch \"x\"]\n\tnot a line\n",
+            "[branch \"x\"]\n\tremote = \"open\n",
+            "[branch \"x\"]\n\tremote = a \\\n\tb\n",
+            "[branch \"x\"]\r\n\tremote = a \\\r\n\tb\r\n",
+            "[branch \"x\"\n\tremote = origin\n",
+            "[branch \"x\"]\n[unclosed\n",
+        ] {
+            let after = format!("{CONFIG}{added}");
+            let said = named(WriterPart::RepoConfig, CONFIG, &after);
+            assert_eq!(said, None, "{added}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_mode_change_beside_a_writers_part_is_unexplained() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = Scratch::new("writermode");
+        let path = home.join("config");
+        let roots = [Root::Part {
+            path: path.clone(),
+            part: WriterPart::RepoConfig,
+        }];
+        std::fs::write(&path, CONFIG).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let was = snapshot(&roots);
+        std::fs::write(&path, format!("{CONFIG}[branch \"x\"]\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(known_writer(&was, &snapshot(&roots), &path), None);
+    }
+
+    /// The XDG git config is also a file named `config`, and has no writer.
+    #[test]
+    fn the_xdg_git_config_has_no_writer() {
+        let home = Scratch::new("xdgwriter");
+        let path = home.join(".config").join("git").join("config");
+        std::fs::create_dir_all(home.join(".config").join("git")).unwrap();
+        std::fs::write(&path, CONFIG).unwrap();
+        let roots = home.roots(None);
+        let was = snapshot(&roots);
+        std::fs::write(&path, format!("{CONFIG}[branch \"x\"]\n")).unwrap();
+        let now = snapshot(&roots);
+        assert_eq!(diff(&was, &now), vec![(path.clone(), Change::Modified)]);
+        assert_eq!(known_writer(&was, &now, &path), None);
     }
 
     /// The hook's own cost on this machine's real home, read-only: 100 runs

@@ -52,13 +52,37 @@ changed:
 greenbelay/home-fingerprint-drift: Changed while `cargo test` ran:
   /Users/me/repo/.git/config (modified)
 An edit made at the same time, by you or another session, shows too.
-Inspect each file (`git config --list --show-origin` for git config);
+Inspect each listed file (`git config --list --show-origin` for git config);
 the snapshot keeps hashes, not contents, so compare with your dotfiles
 source or a backup. If this command changed them, restore them and rerun
-it with HOME and XDG_CONFIG_HOME set to a scratch directory.
+it with HOME, XDG_CONFIG_HOME and CLAUDE_CONFIG_DIR set to a scratch
+directory.
 ```
 
-When every entry is `not checked`, the heading reads `Could not check while
+A change that stays inside a **known writer's** own part of a file is not
+listed: it is counted after the listed paths, one line per writer.
+
+| Writer | Its part |
+| --- | --- |
+| `claude code plugin refresh` | `lastUpdated`, `installedAt`, `gitCommitSha`, `version` and `installPath` of each install in `installed_plugins.json` and of each entry in `known_marketplaces.json`, and the order of keys |
+| `git branch tracking or greengate keys` | the `[branch "…"]` sections of the repository's `.git/config`, and the `trusted` and `knownidentity` lines of its `[greengate]` section |
+
+```text
+greenbelay/home-fingerprint-drift: Changed while `cargo test` ran:
+  1 by known writer: git branch tracking or greengate keys
+Nothing to restore.
+```
+
+The sentence about a concurrent edit and the remedy are left out only when a
+change was counted and no listed path really changed; an unreadable file then
+ends the advice with a line to check it by hand. A new plugin, a changed `source`, any other git key, a
+mode change, or a file that does not read as its format is listed. So is a
+`.git/config` with a continued line, an unclosed header, or a cut line git
+would not read. The blind spot: a command that changes only a writer's part
+(a repointed `installPath`, say) is counted even when it wrote it itself.
+`settings*.json` has no known writer.
+
+When nothing changed and every entry is `not checked`, the heading reads `Could not check while
 … ran:` instead. A record left by a command that got no PostToolUse (it was
 interrupted, or refused at a prompt) stays up to a day.
 
@@ -75,11 +99,12 @@ watched). `~` is `HOME`, else
 whole is not watched: caches rewrite it all day.
 
 A fingerprint holds hashes, never contents: sha256, size and (on unix) mode
-bits of each regular file, a symlink by its target (never followed). A file
+bits of each regular file (and, for the three files with a known writer, a
+second sha256 without the writer's part), a symlink by its target (never followed). A file
 over 1 MiB is fingerprinted by its size and modification time, never read. FIFOs,
 sockets and devices are never opened. A directory counts at most 500 files in
 byte order; past that the change list ends with `(not checked: over 500
-files)`, shown only beside a real change. A file readable on one side only
+files)`, shown only beside a listed real change. A file readable on one side only
 prints `(not checked: unreadable)`. A record another greenbelay version wrote
 is not compared. Paths under `HOME` print as `~/…` on unix,
 others as absolute paths.
