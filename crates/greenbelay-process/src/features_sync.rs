@@ -23,9 +23,11 @@
 //! merge-base with the remote's default branch:
 //!
 //! - a change under `features/`: journalled `synced`, silent;
+//! - no feature owns a changed product path: journalled `unowned`, silent;
 //! - otherwise, greencrag's `for` over the product paths (what the features
 //!   block's `is_excluded` leaves) names the owning features: the rule fires,
-//!   and the hook journals it `watched` at `observe`;
+//!   and the hook journals it `watched` at `observe` (a second unsynced
+//!   branch of the same push is journalled `watched` by this rule);
 //! - greencrag cannot answer, or the pushed commit is not the checkout's
 //!   `HEAD` (greencrag reads the working tree's map): journalled
 //!   `unverifiable` with the cause, silent.
@@ -115,35 +117,99 @@ fn confirm(context: &Context, _finding: &Finding) -> Confirmed {
     let Some(name) = review::repo_name(&repo) else {
         return Confirmed::No("the repository has no name");
     };
-    let mut said = Confirmed::No("no-feature-map");
-    for target in targets.iter().filter(|t| t.kind == Kind::Branch) {
+    // Every pushed branch is judged and its own line written, so a push of
+    // several branches counts each; the hook journals the first unsynced
+    // branch (`watched` at observe), and this rule writes the rest.
+    let mut quiet = Quiet::NoMap;
+    let mut said: Option<(String, String)> = None;
+    for target in targets
+        .iter()
+        .filter(|t| t.kind == Kind::Branch && !to_default_branch(&t.dst))
+    {
         match judge(&repo, &name, target) {
-            Judged::Unsynced { reason, excerpt } => {
-                return Confirmed::YesSaying {
-                    floor: None,
-                    ceiling: Some(Stance::Advise),
-                    reason,
-                    excerpt,
-                    remedy: None,
-                }
+            Outcome::Unsynced { reason, excerpt } if said.is_none() => {
+                said = Some((reason, excerpt));
             }
-            Judged::Quiet(why) => said = Confirmed::No(why),
+            Outcome::Unsynced { excerpt, .. } => record(&name, "watched", &excerpt),
+            Outcome::Counted { outcome, excerpt } => {
+                record(&name, outcome.word(), &excerpt);
+                quiet = outcome;
+            }
+            Outcome::Uncounted(why) => quiet = why,
         }
     }
-    said
+    match said {
+        Some((reason, excerpt)) => Confirmed::YesSaying {
+            floor: None,
+            ceiling: Some(Stance::Advise),
+            reason,
+            excerpt,
+            remedy: None,
+        },
+        None => Confirmed::No(quiet.word()),
+    }
 }
 
-/// What one pushed branch showed.
+/// Why a branch is not flagged. The counted ones get a journal line of their
+/// own, so the latest line per branch says where it stands; the others get
+/// none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Quiet {
+    /// No `features/` directory at the pushed commit: not counted.
+    NoMap,
+    /// A path under `features/` changed.
+    Synced,
+    /// No feature owns a changed product path (also what a branch whose owned
+    /// change was reverted becomes, so it stops counting as `watched`).
+    Unowned,
+    /// The map or the changes could not be read.
+    Unverifiable,
+}
+
+impl Quiet {
+    fn word(self) -> &'static str {
+        match self {
+            Quiet::NoMap => "no-feature-map",
+            Quiet::Synced => "synced",
+            Quiet::Unowned => "unowned",
+            Quiet::Unverifiable => "unverifiable",
+        }
+    }
+}
+
+/// What one pushed branch showed: computed by [`judge`], written by
+/// [`confirm`] alone.
 #[derive(Debug, PartialEq, Eq)]
-enum Judged {
+enum Outcome {
     /// Code a feature owns changed and `features/` did not.
     Unsynced { reason: String, excerpt: String },
-    /// Nothing to count, or a line already journalled (`synced`,
-    /// `unverifiable`): the reason the rule stays silent.
-    Quiet(&'static str),
+    /// A line of its own: `synced`, `unowned` or `unverifiable`.
+    Counted { outcome: Quiet, excerpt: String },
+    /// No line: the repository keeps no map.
+    Uncounted(Quiet),
 }
 
-fn judge(repo: &Path, name: &str, target: &Target) -> Judged {
+/// Why the branch's changes could not be listed.
+#[derive(Debug)]
+enum ChangedError {
+    NoBase,
+    MergeBase(String),
+    DiffFailed,
+    DiffSpawn(std::io::Error),
+}
+
+impl std::fmt::Display for ChangedError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ChangedError::NoBase => write!(f, "no default branch of `origin` is known"),
+            ChangedError::MergeBase(base) => write!(f, "`git merge-base {base}` failed"),
+            ChangedError::DiffFailed => write!(f, "`git diff --name-only` failed"),
+            ChangedError::DiffSpawn(e) => write!(f, "`git diff --name-only` could not be run: {e}"),
+        }
+    }
+}
+
+fn judge(repo: &Path, name: &str, target: &Target) -> Outcome {
     let branch = target
         .dst
         .strip_prefix("refs/heads/")
@@ -151,89 +217,86 @@ fn judge(repo: &Path, name: &str, target: &Target) -> Judged {
     let pushed = target.src.as_str();
     let head =
         |tree: Option<&str>| format!("repo={name} branch={branch} tree={}", tree.unwrap_or("-"));
+    let unverifiable = |tree: Option<&str>, cause: &dyn std::fmt::Display| Outcome::Counted {
+        outcome: Quiet::Unverifiable,
+        excerpt: format!("{} cause={cause}", head(tree)),
+    };
     // `ls-tree -d`: a missing path is empty output on exit 0, a broken
     // repository a failure, and a file named `features` is not a map.
     match git::stdout_in(
         repo,
         &["ls-tree", "-d", "--name-only", pushed, "--", FEATURES_DIR],
     ) {
-        None => {
-            unverifiable(
-                name,
-                &head(None),
-                "`git ls-tree` of the pushed commit failed",
-            );
-            return Judged::Quiet("unverifiable");
-        }
-        Some(listed) if listed.trim().is_empty() => return Judged::Quiet("no-feature-map"),
+        None => return unverifiable(None, &"`git ls-tree` of the pushed commit failed"),
+        Some(listed) if listed.trim().is_empty() => return Outcome::Uncounted(Quiet::NoMap),
         Some(_) => {}
     }
+    // The tree id only names the pushed state in the line; when it cannot be
+    // read the line says `tree=-`, and the git calls below journal any cause
+    // that stops the count.
     let tree = crate::content_id::content_id(repo, pushed).ok();
     let tree = tree.as_deref().map(short);
     let changed = match changed_paths(repo, pushed) {
         Ok(changed) => changed,
-        Err(why) => {
-            unverifiable(name, &head(tree), &why);
-            return Judged::Quiet("unverifiable");
-        }
+        Err(why) => return unverifiable(tree, &why),
     };
     let map_prefix = format!("{FEATURES_DIR}/");
-    if changed.iter().any(|path| path.starts_with(&map_prefix)) {
-        record(name, "synced", &head(tree));
-        return Judged::Quiet("synced");
+    if changed
+        .iter()
+        .any(|path| path.starts_with(map_prefix.as_bytes()))
+    {
+        return Outcome::Counted {
+            outcome: Quiet::Synced,
+            excerpt: head(tree),
+        };
     }
     if !pushed_is_head(repo, pushed) {
-        unverifiable(
-            name,
-            &head(tree),
-            "the pushed commit is not the checkout's HEAD, and greencrag reads the working tree's map",
+        return unverifiable(
+            tree,
+            &"the pushed commit is not the checkout's HEAD, and greencrag reads the working tree's map",
         );
-        return Judged::Quiet("unverifiable");
     }
-    let owners = match crate::features_block::owners(repo, &changed, DEADLINE) {
+    let product = crate::features_block::product_paths(&changed);
+    let owners = match crate::features_block::owners(repo, &product, DEADLINE) {
         Ok(owners) => owners,
-        Err(why) => {
-            unverifiable(name, &head(tree), &why.cause());
-            return Judged::Quiet("unverifiable");
-        }
+        Err(why) => return unverifiable(tree, &why.cause()),
     };
-    if owners.is_empty() {
-        return Judged::Quiet("no-owned-code");
+    if owners.ids.is_empty() {
+        return Outcome::Counted {
+            outcome: Quiet::Unowned,
+            excerpt: head(tree),
+        };
     }
-    Judged::Unsynced {
-        reason: reason(&owners),
+    Outcome::Unsynced {
+        reason: reason(owners.owned, &owners.ids),
         excerpt: format!(
             "{} features={} paths={}",
             head(tree),
-            named(&owners),
-            changed.len()
+            named(&owners.ids),
+            owners.owned
         ),
     }
 }
 
-/// The changed paths of the branch: its merge-base with the remote's default
-/// branch to the pushed commit, a rename read as a deletion and an addition.
-fn changed_paths(repo: &Path, pushed: &str) -> Result<Vec<String>, String> {
-    let Some(base) = review::default_base(repo, "origin") else {
-        return Err("no default branch of `origin` is known".to_string());
-    };
-    let Some(merge_base) = git::stdout_in(repo, &["merge-base", &base, pushed]) else {
-        return Err(format!("`git merge-base {base}` failed"));
-    };
+/// The changed paths of the branch, as git printed them: its merge-base with
+/// the remote's default branch to the pushed commit, a rename read as a
+/// deletion and an addition.
+fn changed_paths(repo: &Path, pushed: &str) -> Result<Vec<Vec<u8>>, ChangedError> {
+    let base = review::default_base(repo, "origin").ok_or(ChangedError::NoBase)?;
+    let merge_base = git::stdout_in(repo, &["merge-base", &base, pushed])
+        .ok_or_else(|| ChangedError::MergeBase(base.clone()))?;
     let range = format!("{}..{pushed}", merge_base.trim());
-    let out = match git::bytes_in(
+    let out = git::bytes_in(
         repo,
         &["diff", "--no-renames", "--name-only", "-z", &range],
         None,
-    ) {
-        Ok(Some(out)) => out,
-        Ok(None) => return Err("`git diff --name-only` failed".to_string()),
-        Err(e) => return Err(format!("`git diff --name-only` could not be run: {e}")),
-    };
+    )
+    .map_err(ChangedError::DiffSpawn)?
+    .ok_or(ChangedError::DiffFailed)?;
     Ok(out
         .split(|b| *b == 0)
         .filter(|p| !p.is_empty())
-        .map(|p| String::from_utf8_lossy(p).into_owned())
+        .map(<[u8]>::to_vec)
         .collect())
 }
 
@@ -259,39 +322,43 @@ fn short(id: &str) -> &str {
     id.get(..12).unwrap_or(id)
 }
 
-/// The owners for an excerpt: sorted ids, at most [`MAX_NAMED`], then `+N`.
-fn named(owners: &[String]) -> String {
+/// The first `n` owners joined by `sep`, and how many were left out.
+fn first(owners: &[String], n: usize, sep: &str) -> (String, usize) {
     let shown = owners
         .iter()
-        .take(MAX_NAMED)
-        .cloned()
+        .take(n)
+        .map(String::as_str)
         .collect::<Vec<_>>()
-        .join(",");
-    match owners.len().saturating_sub(MAX_NAMED) {
-        0 => shown,
-        more => format!("{shown},+{more}"),
+        .join(sep);
+    (shown, owners.len().saturating_sub(n))
+}
+
+/// The owners for an excerpt: sorted ids, at most [`MAX_NAMED`], then `+N`.
+fn named(owners: &[String]) -> String {
+    match first(owners, MAX_NAMED, ",") {
+        (shown, 0) => shown,
+        (shown, more) => format!("{shown},+{more}"),
     }
 }
 
 /// What the author reads at `advise`.
-fn reason(owners: &[String]) -> String {
-    let shown = owners
-        .iter()
-        .take(3)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(", ");
-    let more = match owners.len().saturating_sub(3) {
+fn reason(paths: usize, owners: &[String]) -> String {
+    let (shown, more) = first(owners, 3, ", ");
+    let more = match more {
         0 => String::new(),
         n => format!(" (+{n} more)"),
     };
-    let noun = if owners.len() == 1 {
+    let noun = if paths == 1 {
+        "path belongs"
+    } else {
+        "paths belong"
+    };
+    let kind = if owners.len() == 1 {
         "feature"
     } else {
         "features"
     };
-    let verb = if owners.len() == 1 { "owns" } else { "own" };
-    format!("This push changes code the {noun} {shown}{more} {verb}, but no file under features/.")
+    format!("{paths} changed {noun} to {kind} {shown}{more} and no file under features/ changed.")
 }
 
 fn record(name: &str, outcome: &str, excerpt: &str) {
@@ -304,10 +371,6 @@ fn record(name: &str, outcome: &str, excerpt: &str) {
         mode: "-",
         excerpt,
     });
-}
-
-fn unverifiable(name: &str, head: &str, cause: &str) {
-    record(name, "unverifiable", &format!("{head} cause={cause}"));
 }
 
 #[cfg(test)]
@@ -360,12 +423,12 @@ mod tests {
     fn the_advice_names_at_most_three_features() {
         let ids = |n: usize| (0..n).map(|i| format!("f{i}")).collect::<Vec<_>>();
         assert_eq!(
-            reason(&ids(1)),
-            "This push changes code the feature f0 owns, but no file under features/."
+            reason(1, &ids(1)),
+            "1 changed path belongs to feature f0 and no file under features/ changed."
         );
         assert_eq!(
-            reason(&ids(5)),
-            "This push changes code the features f0, f1, f2 (+2 more) own, but no file under features/."
+            reason(4, &ids(5)),
+            "4 changed paths belong to features f0, f1, f2 (+2 more) and no file under features/ changed."
         );
     }
 }

@@ -19,23 +19,27 @@ merge-base with the remote's default branch and writes one journal line:
 |---|---|
 | `watched` | greencrag's `for` says a feature owns a changed product path, and nothing under `features/` changed |
 | `synced` | a path under `features/` changed |
+| `unowned` | nothing under `features/` changed and no feature owns a changed product path (a branch whose owned change was reverted ends here too) |
 | `unverifiable` | greencrag failed or took over 5 s, git could not list the changes, or the pushed commit is not the checkout's `HEAD` (greencrag reads the working tree's map); the line ends `cause=<why>` |
 
-No line is written when the repository has no map, or when no feature owns
-a changed product path. Product paths leave out `docs/`, `changes/`,
+No line is written when the repository has no map. Product paths leave out `docs/`, `changes/`,
 `.adr/` and test code, as the review brief's features block does. Every
 outcome lets the push through.
 
 Each line's excerpt starts `repo=<name> branch=<branch> tree=<id>`; a
 `watched` line adds `features=<ids> paths=<n>` (at most 8 ids, then
-`+N`).
+`+N`; `<n>` counts the changed paths a feature owns). The excerpt keys are
+append-only: the count recipe and the later join with the implementation
+reviews read them, so a key is never renamed or removed. A push of several
+branches writes one line per branch.
 
 ## Stance
 
 The rule ships at `observe`: it prints nothing, and the journal is the
 count. Its ceiling is `advise`
 (`git config --global greenbelay.features-unsynced.stance advise`): the author
-is then told which features own the changed code and to add the
+is then told `<n> changed paths belong to features <a>, <b> (+<m> more)
+and no file under features/ changed.`, and to add the
 `## Features` delta, or to leave it if the change is aligned. `deny` is
 capped at `advise`: only the implementation review holds a pull request
 over drift. There is no stance below `observe`; retiring the rule is a

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-minor: a new rule, `features-unsynced`, counts the pushed branches that change code a feature under `features/` owns and no file under `features/`. It ships at `observe` (ceiling `advise`) and prints nothing: each push of a branch in a repository with a feature map journals `watched`, `synced` or `unverifiable`, and `docs/features-unsynced.md` gives the per-branch count. This is the t06 sync count ADR-0093 decided, which was never built (feature-map t25).
+minor: a new rule, `features-unsynced`, counts the pushed branches that change code a feature under `features/` owns and no file under `features/`. It ships at `observe` (ceiling `advise`) and prints nothing: each push of a branch in a repository with a feature map journals `watched`, `synced`, `unowned` or `unverifiable` per pushed branch, and `docs/features-unsynced.md` gives the per-branch count. This is the t06 sync count ADR-0093 decided, which was never built (feature-map t25).
 
 ## v6.29.0
 

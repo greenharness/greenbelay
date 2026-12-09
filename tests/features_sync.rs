@@ -91,11 +91,12 @@ impl World {
     fn repo(&self, name: &str, base: &[(&str, &str)], files: &[(&str, &str)]) -> PathBuf {
         let dir = self.root.join(name);
         let remote = self.root.join(format!("{name}.git"));
-        Command::new("git")
+        let init = Command::new("git")
             .args(["init", "-q", "--bare", "--template="])
             .arg(&remote)
             .output()
             .expect("git init --bare");
+        assert!(init.status.success(), "git init --bare");
         std::fs::create_dir_all(&dir).unwrap();
         git(&dir, &["init", "-q", "-b", "main", "--template=", "."]);
         git(&dir, &["config", "user.email", "t@t"]);
@@ -159,12 +160,16 @@ impl World {
     }
 
     fn push(&self, dir: &Path) -> Said {
+        self.push_cmd(dir, "git push -u origin feat/x")
+    }
+
+    fn push_cmd(&self, dir: &Path, command: &str) -> Said {
         use std::io::Write;
         let payload = serde_json::json!({
             "hook_event_name": "PreToolUse", "tool_name": "Bash",
             "cwd": dir, "session_id": "s1", "prompt_id": "p1",
             "tool_use_id": "toolu_0001", "permission_mode": "default",
-            "tool_input": {"command": "git push -u origin feat/x"}
+            "tool_input": {"command": command}
         });
         let mut child = self
             .bin()
@@ -299,7 +304,7 @@ fn a_file_named_features_is_not_a_map() {
 }
 
 #[test]
-fn code_no_feature_owns_and_documents_are_not_counted() {
+fn code_no_feature_owns_and_documents_are_counted_unowned() {
     let world = World::new("unowned", STUB_OWNS_SRC);
     let repo = world.mapped(
         "app",
@@ -310,7 +315,75 @@ fn code_no_feature_owns_and_documents_are_not_counted() {
         ],
     );
     assert_eq!(world.push(&repo), Said::Silent);
-    assert!(world.journal().is_empty(), "{:?}", world.journal());
+    let lines = world.journal();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(outcome(&lines[0]), "unowned", "{}", lines[0]);
+}
+
+#[test]
+fn a_reverted_owned_change_stops_counting_as_watched() {
+    let world = World::new("revert", STUB_OWNS_SRC);
+    let repo = world.mapped("app", &[("src/a.rs", "fn a() { 4; }\n")]);
+    assert_eq!(world.push(&repo), Said::Silent);
+    world.commit(&repo, &[("src/a.rs", "fn a() {}\n")]);
+    assert_eq!(world.push(&repo), Said::Silent);
+    let counted = world.count(&[&world.journal_file()]);
+    assert!(counted.ends_with(" feat/x unowned\n"), "{counted:?}");
+}
+
+#[test]
+fn a_pushed_commit_that_is_not_head_is_unverifiable() {
+    let world = World::new("nothead", STUB_OWNS_SRC);
+    let repo = world.mapped("app", &[("src/a.rs", "fn a() { 5; }\n")]);
+    git(&repo, &["branch", "-q", "other"]);
+    world.commit(&repo, &[("src/b.rs", "fn b() {}\n")]);
+    assert_eq!(
+        world.push_cmd(&repo, "git push origin other:refs/heads/other"),
+        Said::Silent
+    );
+    let lines = world.journal();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(outcome(&lines[0]), "unverifiable", "{}", lines[0]);
+    assert!(lines[0].contains(" branch=other "), "{}", lines[0]);
+    assert!(
+        lines[0].contains("is not the checkout's HEAD"),
+        "{}",
+        lines[0]
+    );
+}
+
+#[test]
+fn every_branch_of_a_push_is_counted() {
+    let world = World::new("two", STUB_OWNS_SRC);
+    let repo = world.mapped("app", &[("src/a.rs", "fn a() { 6; }\n")]);
+    assert_eq!(
+        world.push_cmd(&repo, "git push origin feat/x feat/x:refs/heads/feat/y"),
+        Said::Silent
+    );
+    let counted = world.count(&[&world.journal_file()]);
+    assert!(counted.contains(" feat/x watched\n"), "{counted:?}");
+    assert!(counted.contains(" feat/y watched\n"), "{counted:?}");
+}
+
+#[test]
+fn a_greencrag_past_its_deadline_is_unverifiable() {
+    let world = World::new("slow", "#!/bin/sh\nexec sleep 30\n");
+    let repo = world.mapped("app", &[("src/a.rs", "fn a() { 7; }\n")]);
+    let started = std::time::Instant::now();
+    assert_eq!(world.push(&repo), Said::Silent);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "{:?}",
+        started.elapsed()
+    );
+    let lines = world.journal();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(outcome(&lines[0]), "unverifiable", "{}", lines[0]);
+    assert!(
+        lines[0].contains("cause=greencrag timed out after 5 s"),
+        "{}",
+        lines[0]
+    );
 }
 
 #[test]
@@ -336,7 +409,9 @@ fn at_advise_the_author_reads_the_owning_features_and_deny_is_capped() {
     match world.push(&repo) {
         Said::Advise(text) => {
             assert!(
-                text.contains("code the feature work-tick owns, but no file under features/"),
+                text.contains(
+                    "1 changed path belongs to feature work-tick and no file under features/ changed."
+                ),
                 "{text}"
             );
             assert!(text.contains("## Features"), "{text}");
