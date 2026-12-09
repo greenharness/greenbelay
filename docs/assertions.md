@@ -73,8 +73,9 @@ greenbelay/home-fingerprint-drift: Changed while `cargo test` ran:
 Nothing to restore.
 ```
 
-The sentence about a concurrent edit and the remedy follow only when a listed
-path really changed. A new plugin, a changed `source`, any other git key, a
+The sentence about a concurrent edit and the remedy are left out only when a
+change was counted and no listed path really changed; an unreadable file then
+ends the advice with a line to check it by hand. A new plugin, a changed `source`, any other git key, a
 mode change, or a file that does not read as its format is listed. So is a
 `.git/config` with a continued line, an unclosed header, or a cut line git
 would not read. The blind spot: a command that changes only a writer's part

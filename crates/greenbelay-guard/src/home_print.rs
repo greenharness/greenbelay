@@ -144,22 +144,12 @@ fn drop_entry_keys(entry: &mut serde_json::Value) {
     }
 }
 
-/// `value` with every object's keys in order, so a rewrite that only moves
-/// keys hashes the same: this workspace builds `serde_json` with
+/// `document` as bytes with every object's keys in order, so a rewrite that
+/// only moves keys hashes the same: this workspace builds `serde_json` with
 /// `preserve_order`.
-fn sorted(value: serde_json::Value) -> serde_json::Value {
-    use serde_json::Value;
-    match value {
-        Value::Object(fields) => {
-            let ordered: BTreeMap<String, Value> = fields
-                .into_iter()
-                .map(|(key, value)| (key, sorted(value)))
-                .collect();
-            Value::Object(ordered.into_iter().collect())
-        }
-        Value::Array(items) => Value::Array(items.into_iter().map(sorted).collect()),
-        other => other,
-    }
+fn in_key_order(mut document: serde_json::Value) -> Option<Vec<u8>> {
+    document.sort_all_objects();
+    serde_json::to_vec(&document).ok()
 }
 
 /// `installed_plugins.json` without the bookkeeping of each install in
@@ -177,7 +167,7 @@ fn without_install_bookkeeping(bytes: &[u8]) -> Option<Vec<u8>> {
             .flatten()
             .for_each(drop_entry_keys);
     }
-    serde_json::to_vec(&sorted(document)).ok()
+    in_key_order(document)
 }
 
 /// `known_marketplaces.json` without the bookkeeping of each top-level
@@ -188,7 +178,7 @@ fn without_marketplace_bookkeeping(bytes: &[u8]) -> Option<Vec<u8>> {
         .as_object_mut()?
         .values_mut()
         .for_each(drop_entry_keys);
-    serde_json::to_vec(&sorted(document)).ok()
+    in_key_order(document)
 }
 
 /// The `[greengate]` keys greengate writes itself. Its other keys
@@ -207,11 +197,22 @@ enum Section {
     Other,
 }
 
-/// The section `line` (without its newline) opens: `None` for a line that is
-/// no header, `Some(None)` for a header git may read otherwise than this does
-/// (never closed, or a `[branch "…"` that is not alone on its line).
-fn header(line: &[u8]) -> Option<Option<Section>> {
-    let rest = line.trim_ascii_start().strip_prefix(b"[")?;
+/// What one line of a git config is to the reducer.
+enum Line {
+    /// Not a header.
+    Body,
+    /// A header that opens a section.
+    Opens(Section),
+    /// A header git may read otherwise than this does: never closed, or a
+    /// `[branch "…"` that is not alone on its line.
+    Refused,
+}
+
+/// What `line` (without its newline) is.
+fn classify(line: &[u8]) -> Line {
+    let Some(rest) = line.trim_ascii_start().strip_prefix(b"[") else {
+        return Line::Body;
+    };
     let name_end = rest
         .iter()
         .position(|byte| matches!(byte, b' ' | b'\t' | b'"' | b']'))
@@ -224,20 +225,21 @@ fn header(line: &[u8]) -> Option<Option<Section>> {
     if name.eq_ignore_ascii_case(b"branch") {
         if let Some(quoted) = after.trim_ascii_start().strip_prefix(b"\"") {
             let spaced = after.first() != Some(&b'"');
-            let closed = past_quote(quoted).is_some_and(alone);
-            return Some((spaced && closed).then_some(Section::Branch));
+            return if spaced && past_quote(quoted).is_some_and(alone) {
+                Line::Opens(Section::Branch)
+            } else {
+                Line::Refused
+            };
         }
     }
     if !rest.contains(&b']') {
-        return Some(None);
+        return Line::Refused;
     }
-    Some(Some(
-        if name.eq_ignore_ascii_case(b"greengate") && alone(after) {
-            Section::Greengate
-        } else {
-            Section::Other
-        },
-    ))
+    Line::Opens(if name.eq_ignore_ascii_case(b"greengate") && alone(after) {
+        Section::Greengate
+    } else {
+        Section::Other
+    })
 }
 
 /// What follows the quote that closes a subsection name; `None` when it is
@@ -307,7 +309,7 @@ fn is_greengate_key(line: &[u8]) -> bool {
 /// A `.git/config` without its `[branch "…"]` sections and greengate's own
 /// keys, and without a bare `[greengate]` header then left with no lines.
 /// `None` when what git would read cannot be told line by line: a line ending
-/// in a backslash, a header [`header`] refuses, or a cut line git would not
+/// in a backslash, a header [`classify`] refuses, or a cut line git would not
 /// read.
 fn without_writer_config(config: &[u8]) -> Option<Vec<u8>> {
     let mut kept = Vec::with_capacity(config.len());
@@ -320,15 +322,19 @@ fn without_writer_config(config: &[u8]) -> Option<Vec<u8>> {
         if text.ends_with(b"\\") {
             return None;
         }
-        if let Some(opened) = header(text) {
-            section = opened?;
-            held = None;
-            match section {
-                Section::Branch => {}
-                Section::Greengate => held = Some(line),
-                Section::Other => kept.extend_from_slice(line),
+        match classify(text) {
+            Line::Body => {}
+            Line::Refused => return None,
+            Line::Opens(opened) => {
+                section = opened;
+                held = None;
+                match opened {
+                    Section::Branch => {}
+                    Section::Greengate => held = Some(line),
+                    Section::Other => kept.extend_from_slice(line),
+                }
+                continue;
             }
-            continue;
         }
         let cut = match section {
             Section::Branch => true,
@@ -724,16 +730,22 @@ fn differs(was: &State, now: &State) -> bool {
     match (was, now) {
         (
             State::File {
-                sha, size, mode, ..
+                sha,
+                size,
+                mode,
+                reduced: _,
             },
             State::File {
                 sha: new_sha,
                 size: new_size,
                 mode: new_mode,
-                ..
+                reduced: _,
             },
         ) => (sha, size, mode) != (new_sha, new_size, new_mode),
-        _ => was != now,
+        (
+            State::File { .. } | State::Large { .. } | State::Link(_) | State::Unreadable,
+            State::File { .. } | State::Large { .. } | State::Link(_) | State::Unreadable,
+        ) => was != now,
     }
 }
 
@@ -844,6 +856,26 @@ pub fn as_recorded(snapshot: &Snapshot) -> Snapshot {
     decode_body(encode(snapshot).lines().skip(1))
 }
 
+/// One `file` line of a record; left out when a number does not parse.
+fn insert_file(
+    snapshot: &mut Snapshot,
+    path: &str,
+    sha: &str,
+    [size, mode]: [&str; 2],
+    reduced: Option<&str>,
+) {
+    let (Ok(size), Ok(mode)) = (size.parse(), mode.parse()) else {
+        return;
+    };
+    let state = State::File {
+        sha: sha.to_string(),
+        size,
+        mode,
+        reduced: reduced.map(str::to_string),
+    };
+    snapshot.paths.insert(PathBuf::from(path), state);
+}
+
 /// [`encode`] read back; `None` without this version's [`HEADER`].
 pub fn decode(text: &str) -> Option<Snapshot> {
     let mut lines = text.lines();
@@ -879,19 +911,11 @@ fn decode_body<'a>(lines: impl Iterator<Item = &'a str>) -> Snapshot {
                 });
             }
             ["cut", dir] => snapshot.truncated.push(PathBuf::from(dir)),
-            ["path", path, "file", sha, size, mode, ref reduced @ ..] => {
-                let (Ok(size), Ok(mode)) = (size.parse(), mode.parse()) else {
-                    continue;
-                };
-                snapshot.paths.insert(
-                    PathBuf::from(path),
-                    State::File {
-                        sha: sha.to_string(),
-                        size,
-                        mode,
-                        reduced: reduced.first().map(|cut| cut.to_string()),
-                    },
-                );
+            ["path", path, "file", sha, size, mode] => {
+                insert_file(&mut snapshot, path, sha, [size, mode], None);
+            }
+            ["path", path, "file", sha, size, mode, cut] => {
+                insert_file(&mut snapshot, path, sha, [size, mode], Some(cut));
             }
             ["path", path, "large", modified_ns, size, mode] => {
                 let (Ok(modified_ns), Ok(size), Ok(mode)) =
@@ -1239,6 +1263,12 @@ mod tests {
             part: WriterPart::InstalledPlugins,
         }));
         assert!(roots.contains(&Root::Part {
+            path: PathBuf::from("/c")
+                .join("plugins")
+                .join("known_marketplaces.json"),
+            part: WriterPart::KnownMarketplaces,
+        }));
+        assert!(roots.contains(&Root::Part {
             path: PathBuf::from("/r/.git").join("config"),
             part: WriterPart::RepoConfig,
         }));
@@ -1452,6 +1482,25 @@ mod tests {
         let id = RecordId::try_from("t").unwrap();
         let error = keep(&blocker.join("store"), &id, &Snapshot::default()).unwrap_err();
         assert!(error.to_string().contains("store"), "{error}");
+    }
+
+    /// Every part reads back from its name; the match fails to compile when
+    /// a part is added without a line here.
+    #[test]
+    fn every_part_reads_back_from_its_name() {
+        for part in [
+            WriterPart::InstalledPlugins,
+            WriterPart::KnownMarketplaces,
+            WriterPart::RepoConfig,
+        ] {
+            match part {
+                WriterPart::InstalledPlugins
+                | WriterPart::KnownMarketplaces
+                | WriterPart::RepoConfig => {
+                    assert_eq!(WriterPart::from_name(part.name()), Some(part));
+                }
+            }
+        }
     }
 
     /// The writer named for a change from `before` to `after`, through the

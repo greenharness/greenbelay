@@ -294,8 +294,10 @@ fn reason(command: &str, claim: &Claim, drift: &Drift, home: Option<&Path>) -> S
     if drift.needs_remedy() {
         text.push_str("\nAn edit made at the same time, by you or another session, shows too.\n");
     } else if drift.listed.is_empty() {
-        // An unreadable file is unknown, so this is not said beside one.
         text.push_str("\nNothing to restore.");
+    } else {
+        // An unreadable file is unknown: never "nothing to restore" here.
+        text.push_str("\nUnreadable files were not compared; check them by hand.");
     }
     text
 }
@@ -418,7 +420,8 @@ mod tests {
         let lines: Vec<&str> = text.lines().collect();
         assert!(lines[0].contains("Changed while"), "{text}");
         assert!(lines[1].ends_with("(not checked: unreadable)"), "{text}");
-        assert_eq!(lines[2..], [COUNT], "{text}");
+        let by_hand = "Unreadable files were not compared; check them by hand.";
+        assert_eq!(lines[2..], [COUNT, by_hand], "{text}");
     }
 
     #[test]

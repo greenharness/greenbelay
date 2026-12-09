@@ -145,7 +145,8 @@ plugin files, a repository with 20 tracked branches:
 - `git branch --set-upstream-to` between Pre and Post → `1 by known writer: git branch tracking or greengate keys`, `Nothing to restore.`
 - `settings.json` write beside a branch change → `settings.json (modified)` first, the count line, the concurrent-edit sentence, the remedy.
 - Cost, 120 paired runs, load 6 to 9: PreToolUse p50 1.2 ms, p95 5.4 ms; PostToolUse p50 1.1 ms, p95 5.7 ms. `fingerprint_cost_on_this_machine`: p95 2.4 ms.
-- `cargo test --workspace --locked` and `cargo clippy --workspace --all-targets -- -D warnings` pass.
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0. `cargo test --workspace --locked`: exit 0; the pre-commit gate, 28 checks passed.
+- Differs from Decision 4: `Nothing to restore.` is said only when no path is listed (carried finding); beside an unreadable path the advice ends `Unreadable files were not compared; check them by hand.` (code review).
 
 ## Code review
 
