@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t30-bounded-run-review-leftovers
 repos: [greenbelay]
 adrs: []
@@ -59,10 +59,18 @@ No observable change. `pin_check`'s error text is the same `RunError` display it
 
 ## Phases
 
-- [ ] Phase 1 — move, holds-until, visibility: `crates/greenbelay-process/src/bounded_run.rs`, `crates/greenbelay-process/src/review_brief.rs`, `crates/greenbelay-process/src/pin_check.rs`, `crates/greenbelay-process/src/features_block.rs`, `docs/programmes/follow-ups/t30-bounded-run-review-leftovers.md`
+- [x] Phase 1 — move, holds-until, visibility: `crates/greenbelay-process/src/bounded_run.rs`, `crates/greenbelay-process/src/review_brief.rs`, `crates/greenbelay-process/src/pin_check.rs`, `crates/greenbelay-process/src/features_block.rs`, `docs/programmes/follow-ups/t30-bounded-run-review-leftovers.md`
 
 ## Verification
 
 - Phase 1: `cargo test -p greenbelay-process` passes; `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` exit 0; `grep -rn GreentopoFailed crates/greenbelay-process/src/pin_check.rs` prints nothing; `grep -n 'holds-until:' crates/greenbelay-process/src/bounded_run.rs` prints one more line than before, on the `spawning` field; `grep -rn 'fn run_bounded_for' crates/` prints one line, in `bounded_run.rs`; `grep -rn 'features_block::Program' crates/` outside the crate prints nothing, and `cargo build --workspace` succeeds (no other crate or re-export uses them). New `bounded_run` tests call `run_bounded_for` directly: a missing program is `RunError::Spawn`, `sleep 5` with a 200 ms limit is `RunError::Timeout`, and `echo` answers its stdout. A `review_brief` unit test pins that a `RunError::Spawn` from `run_bounded` becomes `GreentopoFailed::Failed` carrying the `RunError` Display text. `pin_check` has no CLI to pilot on its own (it runs inside `review-brief` and `plan-panel` against a real release); its failure text is `RunError`'s `Display` both before (through `GreentopoFailed::Failed(why.to_string())`) and after, which the diff shows.
+  Observed: `cargo test -p greenbelay-process`: 458 lib tests pass, the four new ones among them (spawn, timeout, echo, and the `review_brief` mapping); after the review fixes the eight `bounded_run` and mapping tests pass. `cargo clippy --workspace --all-targets -- -D warnings`, `cargo build --workspace` and `cargo fmt --check` exit 0. `grep -n 'holds-until:'` prints lines 85, 88 and 274 (3, was 2; 88 is on `spawning`). `fn run_bounded_for` is found once, `bounded_run.rs:453`. `GreentopoFailed` is absent from `pin_check.rs`, and no crate outside `greenbelay-process` names `features_block::Program`. Each commit gate passed 26 to 28 checks.
+
+## Implementation review
+
+- implementation-review: approve-with-changes; two Deltas, code findings resolved, plan items closed here. Fixed: roomy test limits, an independent expected text, a corrected doc comment; phase ticked and results recorded here. 24k+42k, 86 s.
+- backend: approve-with-changes, then Delta approve. Fixed: limits, expected text, waiver wording. 42k, 24 s.
+- lang:rust: approve-with-changes, then Delta approve. Fixed: expected text, runner doc; deliberate: `.err().expect` (`RunAnswer` has no `Debug`), the timeout test's real wait (nothing to inject; commented). 51k, 25 s.
+- deliberate: `CHANGELOG.md` holds an Unreleased note that the Phases list does not name. It answers Codex's carried finding (the published crate narrows two items), and listing it would change the reviewed body.
 
 <!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=8e7d8af046e5 -->
