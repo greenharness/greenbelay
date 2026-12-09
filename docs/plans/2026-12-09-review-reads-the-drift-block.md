@@ -143,5 +143,8 @@ After this plan:
 
 - Round 1, tree 014179c261fe: implementation-review (opus) approve-with-changes (1 blocking: `push_features` wrote through `&mut`; 1 medium: unrecorded observations; 3 low); backend approve-with-changes (4 low); lang:rust approve-with-changes (3 low). All fixed in `fix(review): answer the round-1 review`.
 - Delta, tree 52fc16d239d1: implementation-review approve, backend approve, lang:rust approve; no new finding. Kept as they are: lang:rust's two style nits (`if let Some` over `is_some`, `then`/`flatten`) and backend's note that no test forces the interdiff git-error arm (one line).
+- Rebase delta onto t30, tree 761926e9732d: all three approve; only CHANGELOG.md was resolved by hand.
+- Full round after the rebase onto t23 and the fleet-pack refresh (the rule files changed), tree ab5eafc86b9e: implementation-review approve, lang:rust approve, backend approve-with-changes (3 low). Carried, not fixed: the brief keys the block on the working tree and the hook on the pushed commit, and the once-per-tree escape bounds a disagreement to one round; journalling `drift=unreadable` for a malformed line is left to t26's recount if it needs it; the hold message does not announce the escape, so that a reviewer prints the line instead of re-running without it. lang:rust's optional lows (a pure `DriftVerdict`, a named return for `features_section`, `pub(crate)` on `drift_of`) are kept as they are.
+- t23 now counts test paths as `excluded`, so the pilot's unmapped test-path lines would be counted there on a fresh run.
 
 <!-- panel: repos=greenbelay,skills,decisions adds=contract reviewers=backend,lang:rust,tui,unix,architect,po,codex body-sha=bce511a26b7b -->
