@@ -7,7 +7,7 @@ Part of [Skip local tests in relais, greengate, greenbelay](https://github.com/f
 
 ## Code review
 
-- greenbelay: none — markdown only
+- greenbelay: none — config and markdown only
 
 ## Handoff
 

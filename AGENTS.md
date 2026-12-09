@@ -63,3 +63,12 @@ message it asks for, or change what it asks for — `greengate setup`, or
 `greengate.commit.*` directly.
 
 <!-- greengate:end -->
+
+## Tests
+
+Commit and push run no test suite here: `greengate.conf` skips
+`cargo-test` (decisions ADR-0100). Run the tests that cover your change
+while you work, for example `cargo test -p <crate>` or
+`cargo test --workspace --all-features <filter>`. CI runs the full
+`cargo test --workspace --all-features` on every pull request, and a pull
+request merges only once that is green.
