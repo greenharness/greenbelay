@@ -754,8 +754,8 @@ fn differs(was: &State, now: &State) -> bool {
 /// part is cut. `None` for anything else.
 pub fn known_writer(before: &Snapshot, after: &Snapshot, path: &Path) -> Option<&'static str> {
     let part = before.roots.iter().find_map(|root| match root {
-        Root::Part { path: of, part } if of == path => Some(*part),
-        _ => None,
+        Root::Part { path: of, part } => (of == path).then_some(*part),
+        Root::File(_) | Root::Tree { .. } | Root::Glob { .. } => None,
     })?;
     let (
         State::File {
@@ -856,24 +856,14 @@ pub fn as_recorded(snapshot: &Snapshot) -> Snapshot {
     decode_body(encode(snapshot).lines().skip(1))
 }
 
-/// One `file` line of a record; left out when a number does not parse.
-fn insert_file(
-    snapshot: &mut Snapshot,
-    path: &str,
-    sha: &str,
-    [size, mode]: [&str; 2],
-    reduced: Option<&str>,
-) {
-    let (Ok(size), Ok(mode)) = (size.parse(), mode.parse()) else {
-        return;
-    };
-    let state = State::File {
+/// One `file` line of a record; `None` when a number does not parse.
+fn file_state(sha: &str, [size, mode]: [&str; 2], reduced: Option<&str>) -> Option<State> {
+    Some(State::File {
         sha: sha.to_string(),
-        size,
-        mode,
+        size: size.parse().ok()?,
+        mode: mode.parse().ok()?,
         reduced: reduced.map(str::to_string),
-    };
-    snapshot.paths.insert(PathBuf::from(path), state);
+    })
 }
 
 /// [`encode`] read back; `None` without this version's [`HEADER`].
@@ -912,10 +902,16 @@ fn decode_body<'a>(lines: impl Iterator<Item = &'a str>) -> Snapshot {
             }
             ["cut", dir] => snapshot.truncated.push(PathBuf::from(dir)),
             ["path", path, "file", sha, size, mode] => {
-                insert_file(&mut snapshot, path, sha, [size, mode], None);
+                let state = file_state(sha, [size, mode], None);
+                snapshot
+                    .paths
+                    .extend(state.map(|state| (PathBuf::from(path), state)));
             }
             ["path", path, "file", sha, size, mode, cut] => {
-                insert_file(&mut snapshot, path, sha, [size, mode], Some(cut));
+                let state = file_state(sha, [size, mode], Some(cut));
+                snapshot
+                    .paths
+                    .extend(state.map(|state| (PathBuf::from(path), state)));
             }
             ["path", path, "large", modified_ns, size, mode] => {
                 let (Ok(modified_ns), Ok(size), Ok(mode)) =
