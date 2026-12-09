@@ -439,6 +439,52 @@ pub fn verdict_of(result: &str) -> Option<Verdict> {
     }
 }
 
+/// The `Drift: <n> findings, <k> root decisions` line a review prints when
+/// its brief carried the features block (ADR-0099).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DriftLine {
+    pub findings: u32,
+    pub roots: u32,
+}
+
+/// The first drift line of a result, or `None`. The line must start with
+/// `Drift:` once markdown emphasis, a list bullet, a quote marker and spaces
+/// are stripped, and both counts must be digits: a mention mid-sentence, or
+/// the lead's `<n>` template echoed back, is not a drift line.
+pub fn drift_of(result: &str) -> Option<DriftLine> {
+    result.lines().find_map(drift_line)
+}
+
+fn drift_line(line: &str) -> Option<DriftLine> {
+    let lead = |c: char| matches!(c, '*' | '`' | '_' | '-' | '>') || c.is_whitespace();
+    // After `Drift:` only emphasis and spaces: a `-` there would read `-1` as 1.
+    let emphasis = |c: char| matches!(c, '*' | '`' | '_') || c.is_whitespace();
+    let rest = keyword(line.trim_start_matches(lead), &["drift:"])?;
+    let (findings, rest) = count(rest.trim_start_matches(emphasis))?;
+    let rest = keyword(rest.trim_start(), &["findings", "finding"])?;
+    let rest = rest.trim_start().strip_prefix(',')?;
+    let (roots, rest) = count(rest.trim_start())?;
+    keyword(rest.trim_start(), &["root decisions", "root decision"])?;
+    Some(DriftLine { findings, roots })
+}
+
+/// `text` after the first of `words` it starts with, ignoring ASCII case.
+fn keyword<'a>(text: &'a str, words: &[&str]) -> Option<&'a str> {
+    words.iter().find_map(|word| {
+        let head = text.get(..word.len())?;
+        head.eq_ignore_ascii_case(word)
+            .then(|| text.get(word.len()..))
+            .flatten()
+    })
+}
+
+/// The decimal count `text` starts with, and what follows it.
+fn count(text: &str) -> Option<(u32, &str)> {
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    let n = text.get(..digits)?.parse().ok()?;
+    Some((n, text.get(digits..)?))
+}
+
 /// The reviews this session completed, in launch order: what each bound
 /// and what it said. A reviewer resumed with `SendMessage` on a new block is
 /// a review of its own ([`completed_agents_resumable`]).
@@ -451,6 +497,8 @@ pub struct Review {
     pub rules_sha: Option<String>,
     /// The candidates the prompt listed and the result ruled on.
     pub candidates: Reviewed,
+    /// The result's drift line, when it printed one.
+    pub drift: Option<DriftLine>,
 }
 
 /// The reviews of the session's side transcripts (`<session>/subagents/*.jsonl`:
@@ -614,6 +662,7 @@ fn reviews_in(reader: impl std::io::BufRead) -> Vec<Review> {
             let verdict = verdict_of(&c.result);
             let rules_sha = crate::review_brief::parse_rules_sha(&c.prompt);
             let candidates = Reviewed::read(c.agent_id.as_deref(), &c.prompt, &c.result);
+            let drift = drift_of(&c.result);
             parse_blocks(crate::code_review::header(&c.prompt))
                 .into_iter()
                 .map(move |(repo, sha)| Review {
@@ -622,6 +671,7 @@ fn reviews_in(reader: impl std::io::BufRead) -> Vec<Review> {
                     verdict,
                     rules_sha: rules_sha.clone(),
                     candidates: candidates.clone(),
+                    drift,
                 })
         })
         .collect()
@@ -2466,6 +2516,11 @@ pub fn judge_push(ctx: &Context, cmd: &Simple, stance: Stance) -> Judged {
                 ),
             },
             Some(v) => {
+                // Before any pass is filed: a held review must leave nothing
+                // a later push could carry.
+                if let Some(held) = check_drift(&repo, &name, &tree, pushed, latest, &mine) {
+                    return held;
+                }
                 let prompt_rules = PromptRules::of_prompt(latest.rules_sha.as_deref());
                 let candidates = &latest.candidates;
                 remember(
@@ -2568,6 +2623,110 @@ pub fn judge_push(ctx: &Context, cmd: &Simple, stance: Stance) -> Judged {
         ),
         excerpt: format!("tree={} review=missing verdict=-", short(&tree)),
     }
+}
+
+/// What the drift check did with a push, as `drift-checked` journals it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DriftOutcome {
+    Passed,
+    Held,
+}
+
+impl DriftOutcome {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Passed => "passed",
+            Self::Held => "held",
+        }
+    }
+}
+
+/// Whether the pushed commit keeps a feature map: then its brief carried the
+/// features block, and its review owes a drift line. A git error owes
+/// nothing, so it never holds a push.
+fn feature_map_in(repo: &Path, pushed: &str) -> bool {
+    git::stdout_in(
+        repo,
+        &[
+            "ls-tree",
+            "--full-tree",
+            "--name-only",
+            pushed,
+            "--",
+            "features/",
+        ],
+    )
+    .is_some_and(|listing| !listing.trim().is_empty())
+}
+
+/// The drift line an approving review owes in a repository with a feature
+/// map (ADR-0099): journalled as `drift-checked`, and a missing one held
+/// once per tree. When an earlier approving review of the same tree lacked
+/// it too, the push passes with `drift=missing outcome=passed`, so a
+/// reviewer on an older agent file costs one round, never a held push.
+/// The hook runs once per push attempt, so a tree held twice journals
+/// `outcome=held` twice: the recount reads one line per attempt.
+fn check_drift(
+    repo: &Path,
+    name: &str,
+    tree: &str,
+    pushed: &str,
+    latest: &Review,
+    mine: &[&Review],
+) -> Option<Judged> {
+    if !feature_map_in(repo, pushed) {
+        return None;
+    }
+    let drift_note = |drift: Option<DriftLine>, outcome: DriftOutcome| {
+        let drift = drift.map_or_else(
+            || "missing".to_owned(),
+            |line| format!("{}/{}", line.findings, line.roots),
+        );
+        note(
+            "drift-checked",
+            "-",
+            name,
+            &format!(
+                "tree={} drift={drift} outcome={}",
+                short(tree),
+                outcome.as_str()
+            ),
+        );
+    };
+    if latest.drift.is_some() {
+        drift_note(latest.drift, DriftOutcome::Passed);
+        return None;
+    }
+    let approving_misses = mine
+        .iter()
+        .filter(|r| {
+            r.sha == tree
+                && r.drift.is_none()
+                && matches!(
+                    r.verdict,
+                    Some(Verdict::Approve | Verdict::ApproveWithChanges)
+                )
+        })
+        .count();
+    if approving_misses >= 2 {
+        drift_note(None, DriftOutcome::Passed);
+        return None;
+    }
+    drift_note(None, DriftOutcome::Held);
+    Some(Judged::Say {
+        reason: format!(
+            "the implementation review of {name} tree {} has no Drift line, which a repository with a feature map owes.\n\
+             Run the review again (a Delta is enough: its drift lines class the whole branch). Its result must carry a line such as `Drift: 0 findings, 0 root decisions`, \
+             with the review's own counts in place of the zeros, then one `drift |` line per finding.\n\
+             If the reviewer's agent file predates this check, install the current implementation-review.md from the skills repository first.",
+            short(tree)
+        ),
+        excerpt: format!(
+            "tree={} review=drift-missing verdict={}",
+            short(tree),
+            latest.verdict.map(Verdict::as_str).unwrap_or("-")
+        ),
+    })
 }
 
 /// The advise-only comparison of the rules a passing review read with the
@@ -3073,6 +3232,38 @@ pub(crate) fn note(outcome: &str, session: &str, repo: &str, excerpt: &str) {
 mod tests {
     use super::*;
     use crate::content_id::content_id_of;
+
+    #[test]
+    fn a_drift_line_is_read_at_line_start_with_digits_only() {
+        let line = |findings, roots| Some(DriftLine { findings, roots });
+        assert_eq!(
+            drift_of("Verdict: approve\nDrift: 2 findings, 1 root decisions"),
+            line(2, 1)
+        );
+        assert_eq!(
+            drift_of("**Drift:** 0 findings, 0 root decisions"),
+            line(0, 0)
+        );
+        assert_eq!(drift_of("- drift: 1 finding, 1 root decision"), line(1, 1));
+        assert_eq!(
+            drift_of("> `Drift: 3 findings, 2 root decisions`"),
+            line(3, 2)
+        );
+        assert_eq!(drift_of("Drift: <n> findings, <k> root decisions"), None);
+        assert_eq!(
+            drift_of("The review printed no Drift: 1 findings, 1 root decisions line"),
+            None
+        );
+        assert_eq!(drift_of("Drift: 1 findings"), None);
+        assert_eq!(drift_of("Drift: -1 findings, 0 root decisions"), None);
+        assert_eq!(drift_of("Drift: >2 findings, 0 root decisions"), None);
+        assert_eq!(drift_of("drift | model-right | plan | f | r"), None);
+        assert_eq!(drift_of("Verdict: approve"), None);
+        assert_eq!(
+            drift_of("Drift: 99999999999 findings, 1 root decisions"),
+            None
+        );
+    }
 
     /// A real session's launch of an implementation reviewer, resumed twice
     /// with `SendMessage` (2026-10-08), anonymised.

@@ -5424,3 +5424,221 @@ fn fresh_scratch(label: &str) -> std::path::PathBuf {
         }
     }
 }
+
+/// A repository whose branch keeps a feature map: its brief carried the
+/// features block, so its review owes a drift line (ADR-0099).
+fn mapped_repo(w: &World, name: &str) -> PathBuf {
+    let repo = w.repo(name);
+    w.commit(&repo, &[("features/x.md", "x\n")]);
+    repo
+}
+
+fn drift_lines(w: &World) -> Vec<String> {
+    w.journal()
+        .into_iter()
+        .filter(|l| l.contains(" drift-checked "))
+        .collect()
+}
+
+#[test]
+fn an_approve_without_a_drift_line_is_held_once_per_tree_in_a_mapped_repository() {
+    let w = World::new("drift-missing");
+    let repo = mapped_repo(&w, "app");
+    let block = w.block(&repo);
+    let tree = w.tree(&repo);
+    let mut t = Transcript::default();
+    t.review(&w, AGENT, &block, "Verdict: approve", Done::Foreground);
+    let transcript = w.transcript("t", &t);
+
+    let said = w.push(&repo, "s1", Some(&transcript));
+    let text = advised(&said);
+    assert!(text.starts_with(RULE), "{text}");
+    assert!(text.contains("has no Drift line"), "{text}");
+    assert!(
+        text.contains("`Drift: 0 findings, 0 root decisions`"),
+        "the remedy shows a line that parses: {text}"
+    );
+    assert!(
+        w.last_line().contains(&format!(
+            "tree={} review=drift-missing verdict=approve",
+            &tree[..12]
+        )),
+        "{}",
+        w.last_line()
+    );
+    assert_eq!(drift_lines(&w).len(), 1, "{:?}", drift_lines(&w));
+    assert!(drift_lines(&w)[0].contains("drift=missing outcome=held"));
+    assert!(
+        !w.pass_file("app", &tree).exists(),
+        "a held review files no pass"
+    );
+
+    // The same transcript pushed again is held again: nothing was carried.
+    assert!(matches!(
+        w.push(&repo, "s1", Some(&transcript)),
+        Said::Advise(_)
+    ));
+    assert!(!w.pass_file("app", &tree).exists());
+
+    // A second approving review of the same tree without the line passes.
+    t.review(&w, AGENT, &block, "Verdict: approve", Done::Foreground);
+    let transcript = w.transcript("t2", &t);
+    assert_eq!(w.push(&repo, "s1", Some(&transcript)), Said::Silent);
+    assert!(w.pass_file("app", &tree).is_file());
+    assert!(
+        drift_lines(&w).last().unwrap().contains(&format!(
+            "tree={} drift=missing outcome=passed",
+            &tree[..12]
+        )),
+        "{:?}",
+        drift_lines(&w)
+    );
+}
+
+#[test]
+fn a_drift_line_passes_and_is_journalled_with_its_counts() {
+    let w = World::new("drift-line");
+    let repo = mapped_repo(&w, "app");
+    let tree = w.tree(&repo);
+    let mut t = Transcript::default();
+    t.review(
+        &w,
+        AGENT,
+        &w.block(&repo),
+        "Verdict: approve-with-changes\n**Drift:** 2 findings, 1 root decision\ndrift | model-right | plan | f | r",
+        Done::Foreground,
+    );
+    let transcript = w.transcript("t", &t);
+    assert_eq!(w.push(&repo, "s1", Some(&transcript)), Said::Silent);
+    assert!(w.pass_file("app", &tree).is_file());
+    let lines = drift_lines(&w);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains(&format!("tree={} drift=2/1 outcome=passed", &tree[..12])),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn the_escape_counts_only_reviews_of_the_same_tree() {
+    let w = World::new("drift-other-tree");
+    let repo = mapped_repo(&w, "app");
+    let mut t = Transcript::default();
+    t.review(
+        &w,
+        AGENT,
+        &w.block(&repo),
+        "Verdict: approve",
+        Done::Foreground,
+    );
+    w.commit(&repo, &[("src/lib.rs", "fn a() { b(); b() }\nfn b() {}\n")]);
+    t.review(
+        &w,
+        AGENT,
+        &w.block(&repo),
+        "Verdict: approve",
+        Done::Foreground,
+    );
+    let transcript = w.transcript("t", &t);
+    let said = w.push(&repo, "s1", Some(&transcript));
+    assert!(advised(&said).contains("has no Drift line"), "{said:?}");
+}
+
+#[test]
+fn an_earlier_rework_of_the_same_tree_does_not_count_toward_the_escape() {
+    let w = World::new("drift-rework-then-approve");
+    let repo = mapped_repo(&w, "app");
+    let mut t = Transcript::default();
+    for verdict in ["Verdict: rework", "Verdict: approve"] {
+        t.review(&w, AGENT, &w.block(&repo), verdict, Done::Foreground);
+    }
+    let transcript = w.transcript("t", &t);
+    let said = w.push(&repo, "s1", Some(&transcript));
+    assert!(advised(&said).contains("has no Drift line"), "{said:?}");
+    assert!(!w.pass_file("app", &w.tree(&repo)).exists());
+}
+
+#[test]
+fn a_rework_in_a_mapped_repository_is_held_as_before_and_journals_no_drift() {
+    let w = World::new("drift-rework");
+    let repo = mapped_repo(&w, "app");
+    let mut t = Transcript::default();
+    t.review(
+        &w,
+        AGENT,
+        &w.block(&repo),
+        "Verdict: rework",
+        Done::Foreground,
+    );
+    let transcript = w.transcript("t", &t);
+    let said = w.push(&repo, "s1", Some(&transcript));
+    assert!(advised(&said).contains("said rework"), "{said:?}");
+    assert!(drift_lines(&w).is_empty(), "{:?}", drift_lines(&w));
+}
+
+#[test]
+fn an_unmapped_repository_owes_no_drift_line_and_an_untracked_map_is_not_a_map() {
+    let w = World::new("drift-unmapped");
+    let repo = w.repo("app");
+    // An untracked `features/` is not in the pushed commit.
+    std::fs::create_dir_all(repo.join("features")).unwrap();
+    std::fs::write(repo.join("features/x.md"), "x\n").unwrap();
+    let mut t = Transcript::default();
+    t.review(
+        &w,
+        AGENT,
+        &w.block(&repo),
+        "Verdict: approve",
+        Done::Foreground,
+    );
+    let transcript = w.transcript("t", &t);
+    assert_eq!(w.push(&repo, "s1", Some(&transcript)), Said::Silent);
+    assert!(drift_lines(&w).is_empty(), "{:?}", drift_lines(&w));
+}
+
+#[test]
+fn a_resumed_delta_with_a_drift_line_passes_its_tree() {
+    let w = World::new("drift-resumed");
+    let repo = mapped_repo(&w, "app");
+    let launched_on = w.tree(&repo);
+    w.commit(
+        &repo,
+        &[("src/lib.rs", "fn a() { b() }\nfn b() { c() }\nfn c() {}\n")],
+    );
+    let now = w.tree(&repo);
+    // The last round's notification answers with a drift line.
+    let resumed = resumed_for(&launched_on, &now);
+    let lines: Vec<&str> = resumed.lines().collect();
+    let last = lines
+        .iter()
+        .rposition(|l| l.contains("<result>Verdict: approve"))
+        .expect("the fixture's last round approves");
+    let fixture: String = lines
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let l = if i == last {
+                l.replacen(
+                    "<result>Verdict: approve",
+                    "<result>Drift: 0 findings, 0 root decisions\\nVerdict: approve",
+                    1,
+                )
+            } else {
+                (*l).to_owned()
+            };
+            format!("{l}\n")
+        })
+        .collect();
+    let t = w.root.join("resumed.jsonl");
+    std::fs::write(&t, fixture).unwrap();
+    assert_eq!(w.push(&repo, "s1", Some(&t)), Said::Silent);
+    assert!(w.pass_file("app", &now).is_file());
+    assert!(
+        drift_lines(&w)
+            .last()
+            .unwrap()
+            .contains("drift=0/0 outcome=passed"),
+        "{:?}",
+        drift_lines(&w)
+    );
+}

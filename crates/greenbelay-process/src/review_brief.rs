@@ -482,6 +482,22 @@ pub fn build(request: &BriefRequest) -> Result<Brief, BriefError> {
         brief.push_str(&format!("Profile: {profile}\n\n"));
     }
 
+    let mut notices = Vec::new();
+    let changed = if code_rules.is_some() || crate::features_block::applies(&repo) {
+        changed_names(&repo, &range)?
+    } else {
+        Vec::new()
+    };
+    // The feature map comes right after the header lines, where a windowed
+    // read reaches it (t10: a block at line 1751 went unread). It needs
+    // greencrag, not greentopo, and a repository with no `features/` sees no
+    // change at all.
+    if let Some((block, notice)) = features_section(&repo, &changed) {
+        brief.push_str(separator_before(&brief));
+        brief.push_str(&block);
+        notices.extend(notice);
+    }
+
     let (plan_label, plan_text) = plan_of(&repo, request.plan.as_deref(), &merge_base)?;
     brief.push_str(&format!("## Plan\n\n{plan_label}\n\n"));
     if request.profile.is_none() {
@@ -510,7 +526,6 @@ pub fn build(request: &BriefRequest) -> Result<Brief, BriefError> {
     let stat = git::stdout_in(&repo, &stat_args)
         .ok_or_else(|| BriefError::Repository(format!("`git diff {range} --stat` failed")))?;
     brief.push_str(&format!("## Diff stat\n\n```\n{stat}\n```\n\n"));
-    let mut notices = Vec::new();
     let diff = match &selection {
         None => git::bytes_in(&repo, &["diff", &range, "--", ".", &exclude_plans], None)
             .ok()
@@ -563,11 +578,6 @@ pub fn build(request: &BriefRequest) -> Result<Brief, BriefError> {
             "greenspotter's candidates are unavailable: {cause}"
         ));
     }
-    let changed = if code_rules.is_some() || crate::features_block::applies(&repo) {
-        changed_names(&repo, &range)?
-    } else {
-        Vec::new()
-    };
     match &code_rules {
         Some((_, rules_text)) => {
             let index = greentopo(&repo, &["rules", "--level", "constraint"])?;
@@ -625,17 +635,6 @@ pub fn build(request: &BriefRequest) -> Result<Brief, BriefError> {
         }
     }
 
-    // The feature map has its own arm: it needs greencrag, not greentopo, and
-    // a repository with no `features/` sees no change at all.
-    if crate::features_block::applies(&repo) {
-        let features = crate::features_block::features(&repo, &changed);
-        if !brief.ends_with("\n\n") {
-            brief.push('\n');
-        }
-        brief.push_str(&features.text);
-        notices.extend(features.notice);
-    }
-
     // A profile reads a slice of the work: what the plan is for and how it
     // behaves is what that slice is judged against.
     let mut closing = Vec::new();
@@ -658,6 +657,33 @@ pub fn build(request: &BriefRequest) -> Result<Brief, BriefError> {
         text: brief,
         notices,
     })
+}
+
+/// The `# Features for the changed paths` block, ending in a blank line,
+/// and its notice, when the repository keeps a feature map;
+/// else `None`. The block opens with a heading, so it goes after a brief's
+/// header lines, never between them: the push check reads the header up to
+/// its first heading.
+fn features_section(repo: &Path, changed: &[Vec<u8>]) -> Option<(String, Option<String>)> {
+    if !crate::features_block::applies(repo) {
+        return None;
+    }
+    let features = crate::features_block::features(repo, changed);
+    let mut block = features.text;
+    if !block.ends_with('\n') {
+        block.push('\n');
+    }
+    block.push('\n');
+    Some((block, features.notice))
+}
+
+/// What puts a blank line between `text` and a block that follows it.
+fn separator_before(text: &str) -> &'static str {
+    if text.ends_with("\n\n") {
+        ""
+    } else {
+        "\n"
+    }
 }
 
 /// How long the pin check gives `git diff` to fingerprint the branch.
@@ -1009,6 +1035,29 @@ fn interdiff_brief(delta: &Delta) -> Result<Brief, BriefError> {
             }
         },
         Some(role) => brief.push_str(&format!("\nProfile: {role}\n\n")),
+    }
+    // A delta round classes drift too, and drift is classed per pull
+    // request: the block reads the whole branch, not only what changed since.
+    // A git error here leaves the block out with a notice, as a greencrag
+    // failure degrades it: the delta itself is still worth reading.
+    if crate::features_block::applies(repo) {
+        match changed_names(repo, &format!("{merge_base}..HEAD")) {
+            Ok(changed) => {
+                if let Some((block, notice)) = features_section(repo, &changed) {
+                    brief.push_str(separator_before(&brief));
+                    brief.push_str(&block);
+                    notices.extend(notice);
+                }
+                // Profile seats owe no drift lines (the plan's Non-goals).
+                if profile.is_none() {
+                    brief.push_str(
+                        "The features block classes the whole branch: on this Delta your drift lines still \
+                         answer for every finding on it, those the interdiff leaves unchanged included.\n\n",
+                    );
+                }
+            }
+            Err(e) => notices.push(format!("features block left out: {e}")),
+        }
     }
     let left_out = match profile {
         Some(role) if filtered => {

@@ -1932,7 +1932,7 @@ fn ids(count: usize) -> Vec<String> {
 
 #[cfg(unix)]
 #[test]
-fn features_follow_the_decisions_block_with_matches_unmapped_lines_and_counts() {
+fn features_come_before_the_plan_with_matches_unmapped_lines_and_counts() {
     let bin = scratch("features-ok");
     fake_greentopo(&bin, BRIEF_GREENTOPO);
     let crag = fake_greencrag(
@@ -1946,11 +1946,17 @@ fn features_follow_the_decisions_block_with_matches_unmapped_lines_and_counts() 
     let repo = features_repo("features-ok-repo");
     let (out, text) = crag_brief(&bin, &repo, Some(&crag));
     assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let features = text.find("# Features for the changed paths").unwrap();
+    let plan = text.find("## Plan\n").unwrap();
     let decisions = text
         .find("# Decisions that apply to the changed paths")
         .unwrap();
-    let features = text.find("# Features for the changed paths").unwrap();
-    assert!(decisions < features, "{text}");
+    // Right after the header lines, where a windowed read reaches it (t10).
+    assert!(features < plan && plan < decisions, "{text}");
+    assert!(
+        !text.contains("The features block classes the whole branch"),
+        "the whole-branch note is a delta's: {text}"
+    );
     assert!(
         text.contains("## feat-00 \u{2014} Title feat-00\n"),
         "{text}"
@@ -2546,4 +2552,166 @@ mod interrupted {
         ours.read_to_end(&mut said).expect("the stream ends");
         assert!(said.iter().all(|byte| *byte == b'x'), "a line got in");
     }
+}
+
+/// greenspotter's answer with `n` candidates, one per line of the brief.
+#[cfg(unix)]
+fn many_candidates(n: usize) -> String {
+    let rows: Vec<String> = (0..n)
+        .map(|i| {
+            format!(
+                r#"{{"id":"{i:064x}","rule":"names.reveal-intent","pattern_id":"placeholder","pattern":"a placeholder name","path":"src/a.rs","line":{},"col":5,"text":"let data = 1;","future":true}}"#,
+                i + 1
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"format":"greenspotter.candidates/1","base":"b","head":"h","candidates":[{}],"overflow":{{}}}}"#,
+        rows.join(",")
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn features_sit_in_the_first_200_lines_beside_120_candidates_and_a_long_verification() {
+    let bin = scratch("features-top");
+    fake_greentopo(&bin, BRIEF_GREENTOPO);
+    fake_greenspotter(&bin, &many_candidates(120));
+    let crag = fake_greencrag(&bin, &for_json(&ids(2), &[]), 0);
+    let repo = features_repo("features-top-repo");
+    let checks: String = (0..60).map(|i| format!("- check {i} → ok\n")).collect();
+    std::fs::create_dir_all(repo.join("docs/plans")).unwrap();
+    std::fs::write(
+        repo.join("docs/plans/2026-12-09-x.md"),
+        format!(
+            "---\nstatus: active\n---\n# X\n\n## Verification\n\n{checks}\n## Non-goals\n\nnone\n"
+        ),
+    )
+    .unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "plan"]);
+    let out = run_crag(
+        &[
+            "review-brief",
+            "-C",
+            repo.to_str().unwrap(),
+            "--base",
+            "HEAD~2",
+            "--plan",
+            "docs/plans/2026-12-09-x.md",
+        ],
+        &bin,
+        Some(&crag),
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let at = text
+        .lines()
+        .position(|l| l == "# Features for the changed paths")
+        .expect("the block is in the brief");
+    assert!(
+        text.contains(&format!("{:064x}", 119)),
+        "120 candidates listed"
+    );
+    assert!(at < 200, "the block starts at line {}", at + 1);
+    let verification = text.lines().position(|l| l == "- check 59 → ok").unwrap();
+    assert!(at < verification, "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_profile_brief_carries_the_block_between_its_profile_line_and_the_plan() {
+    let bin = scratch("features-profile");
+    fake_greentopo(&bin, BRIEF_GREENTOPO);
+    let crag = fake_greencrag(&bin, &for_json(&ids(1), &[]), 0);
+    let repo = features_repo("features-profile-repo");
+    let out = run_crag(
+        &[
+            "review-brief",
+            "-C",
+            repo.to_str().unwrap(),
+            "--base",
+            "HEAD~1",
+            "--profile",
+            "backend",
+        ],
+        &bin,
+        Some(&crag),
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let profile = text.find("Profile: backend\n").unwrap();
+    let features = text.find("# Features for the changed paths").unwrap();
+    let plan = text.find("## Plan\n").unwrap();
+    assert!(profile < features && features < plan, "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_interdiff_brief_carries_the_block_built_from_the_whole_branch() {
+    let bin = scratch("features-delta");
+    fake_greentopo(&bin, BRIEF_GREENTOPO);
+    fake_greenspotter(&bin, &two_candidates());
+    let crag = fake_greencrag(&bin, &for_json(&ids(1), &[]), 0);
+    let (repo, reviewed) = delta_repo("features-delta-repo", &[("b.txt", "fix\n")]);
+    // The feature map is on main, so neither branch commit changes it.
+    git(&repo, &["checkout", "-q", "main"]);
+    std::fs::create_dir_all(repo.join("features")).unwrap();
+    std::fs::write(repo.join("features/x.md"), "x\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "map"]);
+    git(&repo, &["checkout", "-q", "feat"]);
+    git(&repo, &["rebase", "-q", "main"]);
+    let out = run_crag(
+        &[
+            "review-brief",
+            "-C",
+            repo.to_str().unwrap(),
+            "--base",
+            "main",
+            "--interdiff",
+            &reviewed,
+        ],
+        &bin,
+        Some(&crag),
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let features = text
+        .find("# Features for the changed paths")
+        .expect("block");
+    let note = text
+        .find("The features block classes the whole branch")
+        .expect("note");
+    let interdiff = text.find("## Interdiff since").unwrap();
+    assert!(features < note && note < interdiff, "{text}");
+    // greencrag was asked about the whole branch: a.txt from the reviewed
+    // commit as well as b.txt from the fix.
+    let asked = std::fs::read(bin.join("stdin")).unwrap();
+    let asked: Vec<&[u8]> = asked.split(|b| *b == 0).filter(|p| !p.is_empty()).collect();
+    assert_eq!(asked, vec![&b"a.txt"[..], &b"b.txt"[..]], "{asked:?}");
+
+    // A profile seat's delta carries the block, but owes no drift lines.
+    let out = run_crag(
+        &[
+            "review-brief",
+            "-C",
+            repo.to_str().unwrap(),
+            "--base",
+            "main",
+            "--interdiff",
+            &reviewed,
+            "--profile",
+            "backend",
+        ],
+        &bin,
+        Some(&crag),
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("# Features for the changed paths"), "{text}");
+    assert!(
+        !text.contains("The features block classes the whole branch"),
+        "{text}"
+    );
 }
