@@ -2,13 +2,16 @@
 
 ## Unreleased
 
+## v6.29.0
+
+minor: the features block now sits right after a review brief's header lines, before `## Plan`, where a windowed read reaches it; on relais #765 it was at line 1751. `review-brief --interdiff` delta briefs carry it too, built from the whole branch. In a repository whose pushed commit keeps `features/`, the `implementation-review` push check holds an approving review whose result has no `Drift: <n> findings, <k> root decisions` line, once per tree: a second approving review of the same tree without it passes. Each check is journalled `drift-checked tree=<short> drift=<n>/<k>|missing outcome=held|passed` (ADR-0099, feature-map t22).
+
 ## v6.28.1
 
 patch: internal tidy of the bounded runner, no output change. `greenbelay-process` (published only for `greenbelay` to build against) narrows `features_block::Program` to crate-private and `features_block::program()` to module-private, and its generic `run_bounded_for` now lives in `bounded_run` with that module's own error (follow-ups t30).
 
 patch: the features block in `review-brief` no longer lists test code as `unmapped:`. A changed path with a `tests` directory among its segments, or a file named `tests.rs`, now counts under `excluded`, beside `docs/`, `changes/` and `.adr/`: a feature map maps product code only (feature-map t23).
 
-minor: the features block now sits right after a review brief's header lines, before `## Plan`, where a windowed read reaches it; on relais #765 it was at line 1751. `review-brief --interdiff` delta briefs carry it too, built from the whole branch. In a repository whose pushed commit keeps `features/`, the `implementation-review` push check holds an approving review whose result has no `Drift: <n> findings, <k> root decisions` line, once per tree: a second approving review of the same tree without it passes. Each check is journalled `drift-checked tree=<short> drift=<n>/<k>|missing outcome=held|passed` (ADR-0099, feature-map t22).
 
 ## v6.28.0
 
