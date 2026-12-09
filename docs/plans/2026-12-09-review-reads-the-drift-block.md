@@ -141,5 +141,7 @@ After this plan:
 
 ## Implementation review
 
+- Round 1, tree 014179c261fe: implementation-review (opus) approve-with-changes (1 blocking: `push_features` wrote through `&mut`; 1 medium: unrecorded observations; 3 low); backend approve-with-changes (4 low); lang:rust approve-with-changes (3 low). All fixed in `fix(review): answer the round-1 review`.
+- Delta, tree 52fc16d239d1: implementation-review approve, backend approve, lang:rust approve; no new finding. Kept as they are: lang:rust's two style nits (`if let Some` over `is_some`, `then`/`flatten`) and backend's note that no test forces the interdiff git-error arm (one line).
 
 <!-- panel: repos=greenbelay,skills,decisions adds=contract reviewers=backend,lang:rust,tui,unix,architect,po,codex body-sha=bce511a26b7b -->
