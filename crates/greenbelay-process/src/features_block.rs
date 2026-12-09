@@ -37,7 +37,8 @@ const MAX_TOKENS: usize = 2_000;
 /// briefs says bytes/4 is off by more than a quarter.
 const BYTES_PER_TOKEN: usize = 4;
 /// Paths under these prefixes have no feature by design: they are product
-/// documents, not product code, so `unmapped:` does not count them.
+/// documents, not product code, so `unmapped:` does not count them (test
+/// code is excluded too, by [`is_test_path`]).
 /// holds-until: greencrag's `for` grows an ignore setting (then this moves there).
 const EXCLUDED_PREFIXES: [&str; 3] = ["docs/", "changes/", ".adr/"];
 /// Bytes of greencrag's stderr a notice keeps.
@@ -440,10 +441,24 @@ fn fetch(
     })
 }
 
+/// A path no feature owns by design: a document (an [`EXCLUDED_PREFIXES`]
+/// prefix) or test code ([`is_test_path`]). Neither is product code, and a
+/// feature map maps only product code, so `unmapped:` lists neither; the
+/// closing line counts both as `excluded`.
 fn is_excluded(path: &str) -> bool {
     EXCLUDED_PREFIXES
         .iter()
         .any(|prefix| path.starts_with(prefix))
+        || is_test_path(path)
+}
+
+/// Test code: a path with a `tests` directory among its segments, or a file
+/// named `tests.rs`. The path is repository-relative with `/` separators, as
+/// greencrag's `for` gives it. The decisions t10 pilot measure found three
+/// test files listed as unmapped beside one product file (relais #755).
+fn is_test_path(path: &str) -> bool {
+    let (dirs, file) = path.rsplit_once('/').unwrap_or(("", path));
+    file == "tests.rs" || dirs.split('/').any(|segment| segment == "tests")
 }
 
 fn tokens(text: &str) -> usize {
@@ -751,6 +766,73 @@ mod tests {
             text.contains("unmapped 25; excluded 3; feature map: ok."),
             "{text}"
         );
+    }
+
+    #[test]
+    fn test_paths_are_counted_as_excluded_not_unmapped() {
+        let unmatched = [
+            "crates/relais/src/cli/mod.rs",
+            "tests/a.rs",
+            "crates/relais/tests/b.rs",
+            "crates/relais/src/programme/tests.rs",
+            "tests.rs",
+            "src/contests/c.rs",
+            "src/tests_util.rs",
+            "testsuite/a.rs",
+        ]
+        .map(String::from)
+        .to_vec();
+        let text = render(&fetched(0, unmatched));
+        let unmapped: Vec<&str> = text
+            .lines()
+            .filter_map(|line| line.strip_prefix("unmapped: "))
+            .collect();
+        assert_eq!(
+            unmapped,
+            [
+                "crates/relais/src/cli/mod.rs",
+                "src/contests/c.rs",
+                "src/tests_util.rs",
+                "testsuite/a.rs",
+            ],
+            "{text}"
+        );
+        assert!(
+            text.contains("unmapped 4; excluded 4; feature map: ok."),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn test_paths_past_the_unmapped_cap_are_all_counted_as_excluded() {
+        let mut unmatched: Vec<String> = (0..30).map(|n| format!("tests/t{n:02}.rs")).collect();
+        unmatched.push("src/lib.rs".to_string());
+        let text = render(&fetched(0, unmatched));
+        assert_eq!(text.matches("\nunmapped: ").count(), 1, "{text}");
+        assert!(
+            text.contains("unmapped 1; excluded 30; feature map: ok."),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn is_excluded_takes_documents_and_test_code_only() {
+        for (path, excluded) in [
+            ("docs/a.md", true),
+            ("tests/a.rs", true),
+            ("a/tests/b.rs", true),
+            ("a/b/tests/c/d.rs", true),
+            ("a/tests.rs", true),
+            ("tests.rs", true),
+            ("tests", false),
+            ("a/tests", false),
+            ("src/tests_util.rs", false),
+            ("src/contests/c.rs", false),
+            ("testsuite/a.rs", false),
+            ("src/lib.rs", false),
+        ] {
+            assert_eq!(is_excluded(path), excluded, "{path}");
+        }
     }
 
     #[test]

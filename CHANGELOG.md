@@ -4,6 +4,8 @@
 
 patch: internal tidy of the bounded runner, no output change. `greenbelay-process` (published only for `greenbelay` to build against) narrows `features_block::Program` to crate-private and `features_block::program()` to module-private, and its generic `run_bounded_for` now lives in `bounded_run` with that module's own error (follow-ups t30).
 
+patch: the features block in `review-brief` no longer lists test code as `unmapped:`. A changed path with a `tests` directory among its segments, or a file named `tests.rs`, now counts under `excluded`, beside `docs/`, `changes/` and `.adr/`: a feature map maps product code only (feature-map t23).
+
 ## v6.28.0
 
 minor: `home-fingerprint-drift` counts a known writer's upkeep instead of listing it: a Claude Code plugin refresh of the two plugin JSON files, and `[branch]` tracking or greengate's `trusted` and `knownidentity` keys in `.git/config`. With nothing else changed it says `Nothing to restore.` and gives no remedy. The remedy now also sets `CLAUDE_CONFIG_DIR` for the rerun (follow-ups t10).
