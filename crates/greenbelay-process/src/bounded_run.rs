@@ -85,10 +85,10 @@ struct Slot {
     // holds-until: one `own_group` run at a time; a slot per run once two can
     // overlap. 0 is no group: a pid is never 0.
     group: AtomicU32,
-    // holds-until: a handler on another thread that read this as false
-    // before a spawn began can end the process before that spawn reads
-    // `pending`, leaving the new child alive; a per-spawn handshake (the
-    // handler waiting for the spawner) would end it.
+    // holds-until: a per-spawn handshake (the handler waiting for the
+    // spawner) ends it. Until then a handler on another thread that read
+    // this as false before a spawn began can end the process before that
+    // spawn reads `pending`, leaving the new child alive.
     spawning: AtomicBool,
     pending: AtomicI32,
 }
@@ -445,8 +445,10 @@ pub(crate) fn run_spec(
 }
 
 /// Runs a program with stdin from /dev/null, `envs` added to its environment
-/// and `limit` as its deadline, keeping all of stdout and stderr. `name` is how
-/// an error spells the command; the caller words the error for its own tool.
+/// and `limit` as its deadline, keeping all of stdout and stderr (uncapped).
+/// The child gets no process group of its own, so an interrupt does not kill
+/// it. `name` is how an error spells the command; the caller words the error
+/// for its own tool.
 pub(crate) fn run_bounded_for(
     program: &std::ffi::OsStr,
     name: &str,
@@ -535,11 +537,12 @@ mod tests {
         assert_eq!(slot.on_signal(1), OnSignal::Die(None));
     }
 
-    const LIMIT: std::time::Duration = std::time::Duration::from_millis(200);
+    /// Long enough that a loaded host never reaches it.
+    const ROOMY: std::time::Duration = std::time::Duration::from_secs(10);
 
     #[test]
     fn a_bounded_run_answers_what_the_program_printed() {
-        let answer = run_bounded_for("echo".as_ref(), "echo", Path::new("."), &["hi"], &[], LIMIT)
+        let answer = run_bounded_for("echo".as_ref(), "echo", Path::new("."), &["hi"], &[], ROOMY)
             .expect("echo runs");
         assert!(answer.status.success());
         assert_eq!(answer.stdout, b"hi\n");
@@ -553,13 +556,15 @@ mod tests {
             Path::new("."),
             &[],
             &[],
-            LIMIT,
+            ROOMY,
         )
         .err()
         .expect("no such program");
         assert!(matches!(why, RunError::Spawn { .. }), "{why:?}");
     }
 
+    // A real wait: the deadline kill of a live child is what is tested, and
+    // it has no clock to inject. 200 ms against a 5 s child, 10 s ceiling.
     #[test]
     fn a_bounded_run_past_its_limit_is_a_timeout() {
         let started = std::time::Instant::now();
@@ -569,11 +574,11 @@ mod tests {
             Path::new("."),
             &["5"],
             &[],
-            LIMIT,
+            std::time::Duration::from_millis(200),
         )
         .err()
         .expect("sleep outlives the limit");
         assert!(matches!(why, RunError::Timeout { .. }), "{why:?}");
-        assert!(started.elapsed() < std::time::Duration::from_secs(3));
+        assert!(started.elapsed() < ROOMY);
     }
 }

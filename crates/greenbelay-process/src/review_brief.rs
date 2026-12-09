@@ -1435,21 +1435,12 @@ mod tests {
     fn a_run_that_cannot_start_is_a_greentopo_failure_with_the_run_error_text() {
         let program = std::ffi::OsStr::new("/nonexistent/greenbelay-no-such-program");
         let dir = Path::new(".");
-        let expected = crate::bounded_run::run_bounded_for(
-            program,
-            "nope",
-            dir,
-            &["x"],
-            &[],
-            GREENTOPO_DEADLINE,
-        )
-        .err()
-        .expect("no such program")
-        .to_string();
         match run_bounded(program, "nope", dir, &["x"]) {
             Err(GreentopoFailed::Failed(why)) => {
+                // The OS's own words for the missing path, read without running anything.
+                let not_found = std::fs::metadata(program).unwrap_err().to_string();
                 assert!(why.starts_with("`nope x` could not run: "), "{why}");
-                assert_eq!(why, expected);
+                assert!(why.ends_with(&not_found), "{why}");
             }
             Err(GreentopoFailed::NotInstalled) => panic!("NotInstalled"),
             Ok(_) => panic!("ran"),
