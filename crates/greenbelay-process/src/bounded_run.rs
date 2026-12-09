@@ -85,6 +85,10 @@ struct Slot {
     // holds-until: one `own_group` run at a time; a slot per run once two can
     // overlap. 0 is no group: a pid is never 0.
     group: AtomicU32,
+    // holds-until: a per-spawn handshake (the handler waiting for the
+    // spawner) ends it. Until then a handler on another thread that read
+    // this as false before a spawn began can end the process before that
+    // spawn reads `pending`, leaving the new child alive.
     spawning: AtomicBool,
     pending: AtomicI32,
 }
@@ -440,6 +444,34 @@ pub(crate) fn run_spec(
     })
 }
 
+/// Runs a program with stdin from /dev/null, `envs` added to its environment
+/// and `limit` as its deadline, keeping all of stdout and stderr (uncapped).
+/// The child stays in this process's group: the runner's signal handler does
+/// not end it, but a signal sent to the whole foreground group still reaches
+/// it. `name` is how an error spells the command; the caller words the error
+/// for its own tool.
+pub(crate) fn run_bounded_for(
+    program: &std::ffi::OsStr,
+    name: &str,
+    dir: &Path,
+    args: &[&str],
+    envs: &[(&str, &str)],
+    limit: std::time::Duration,
+) -> Result<RunAnswer, RunError> {
+    let spec = RunSpec {
+        program,
+        name,
+        dir,
+        args,
+        envs,
+        stdin: None,
+        own_group: false,
+        stdout_cap: usize::MAX,
+        stderr_cap: usize::MAX,
+    };
+    run_spec(&spec, std::time::Instant::now() + limit, limit)
+}
+
 /// True only when no PATH entry holds anything named `name` (with the
 /// platform's executable suffixes). A non-executable file, a dangling symlink
 /// or a lookup that fails for another reason is a candidate, not absence: the
@@ -504,5 +536,50 @@ mod tests {
         assert_eq!(slot.on_signal(1), OnSignal::Die(Some(group(77))));
         slot.clear(group(77));
         assert_eq!(slot.on_signal(1), OnSignal::Die(None));
+    }
+
+    /// Long enough that a loaded host never reaches it.
+    const ROOMY: std::time::Duration = std::time::Duration::from_secs(10);
+
+    #[test]
+    fn a_bounded_run_answers_what_the_program_printed() {
+        let answer = run_bounded_for("echo".as_ref(), "echo", Path::new("."), &["hi"], &[], ROOMY)
+            .expect("echo runs");
+        assert!(answer.status.success());
+        assert_eq!(answer.stdout, b"hi\n");
+    }
+
+    #[test]
+    fn a_bounded_run_of_a_missing_program_is_a_spawn_error() {
+        let why = run_bounded_for(
+            "/nonexistent/greenbelay-no-such-program".as_ref(),
+            "nope",
+            Path::new("."),
+            &[],
+            &[],
+            ROOMY,
+        )
+        .err()
+        .expect("no such program");
+        assert!(matches!(why, RunError::Spawn { .. }), "{why:?}");
+    }
+
+    // A real wait: the deadline kill of a live child is what is tested, and
+    // it has no clock to inject. 200 ms against a 5 s child, 10 s ceiling.
+    #[test]
+    fn a_bounded_run_past_its_limit_is_a_timeout() {
+        let started = std::time::Instant::now();
+        let why = run_bounded_for(
+            "sleep".as_ref(),
+            "sleep",
+            Path::new("."),
+            &["5"],
+            &[],
+            std::time::Duration::from_millis(200),
+        )
+        .err()
+        .expect("sleep outlives the limit");
+        assert!(matches!(why, RunError::Timeout { .. }), "{why:?}");
+        assert!(started.elapsed() < ROOMY);
     }
 }
