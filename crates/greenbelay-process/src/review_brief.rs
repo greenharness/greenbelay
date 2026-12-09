@@ -7,7 +7,7 @@ use greenbelay_guard::names::BIN;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use crate::bounded_run::{no_program_on_path, run_spec, RunAnswer, RunSpec};
+use crate::bounded_run::{no_program_on_path, run_bounded_for, RunAnswer};
 use crate::file_types;
 
 use greenbelay_guard::git;
@@ -158,8 +158,8 @@ fn run_greentopo(dir: &Path, args: &[&str]) -> Result<RunAnswer, GreentopoFailed
     run_bounded(&greentopo_program(), "greentopo", dir, args)
 }
 
-/// Runs a program with stdin from /dev/null and a deadline; `name` is how
-/// an error spells the command.
+/// Runs a program with stdin from /dev/null and the greentopo deadline; `name`
+/// is how an error spells the command.
 fn run_bounded(
     program: &std::ffi::OsStr,
     name: &str,
@@ -167,29 +167,6 @@ fn run_bounded(
     args: &[&str],
 ) -> Result<RunAnswer, GreentopoFailed> {
     run_bounded_for(program, name, dir, args, &[], GREENTOPO_DEADLINE)
-}
-
-/// [`run_bounded`] with the caller's own deadline and extra child environment.
-pub(crate) fn run_bounded_for(
-    program: &std::ffi::OsStr,
-    name: &str,
-    dir: &Path,
-    args: &[&str],
-    envs: &[(&str, &str)],
-    limit: std::time::Duration,
-) -> Result<RunAnswer, GreentopoFailed> {
-    let spec = RunSpec {
-        program,
-        name,
-        dir,
-        args,
-        envs,
-        stdin: None,
-        own_group: false,
-        stdout_cap: usize::MAX,
-        stderr_cap: usize::MAX,
-    };
-    run_spec(&spec, std::time::Instant::now() + limit, limit)
         .map_err(|why| GreentopoFailed::Failed(why.to_string()))
 }
 
@@ -1453,6 +1430,31 @@ mod tests {
     use super::*;
 
     const SHA: &str = "6066ad987edfbbb3a514b6d9247b126a77a316db2e1350c226ffd14593a0ba35";
+
+    #[test]
+    fn a_run_that_cannot_start_is_a_greentopo_failure_with_the_run_error_text() {
+        let program = std::ffi::OsStr::new("/nonexistent/greenbelay-no-such-program");
+        let dir = Path::new(".");
+        let expected = crate::bounded_run::run_bounded_for(
+            program,
+            "nope",
+            dir,
+            &["x"],
+            &[],
+            GREENTOPO_DEADLINE,
+        )
+        .err()
+        .expect("no such program")
+        .to_string();
+        match run_bounded(program, "nope", dir, &["x"]) {
+            Err(GreentopoFailed::Failed(why)) => {
+                assert!(why.starts_with("`nope x` could not run: "), "{why}");
+                assert_eq!(why, expected);
+            }
+            Err(GreentopoFailed::NotInstalled) => panic!("NotInstalled"),
+            Ok(_) => panic!("ran"),
+        }
+    }
 
     #[test]
     fn the_hash_of_a_fixed_byte_string_is_the_known_sha256() {

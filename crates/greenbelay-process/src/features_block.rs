@@ -201,7 +201,7 @@ impl Degrade {
 
 /// Which greencrag is run: the one on PATH, or `GREENBELAY_GREENCRAG`'s.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Program {
+pub(crate) enum Program {
     OnPath,
     Override(OsString),
 }
@@ -257,7 +257,7 @@ pub fn applies(repo: &Path) -> bool {
 
 /// The greencrag program to run: `GREENBELAY_GREENCRAG` wins over PATH, and an
 /// override that cannot be run is a failure, not "not installed".
-pub fn program() -> Result<Program, Degrade> {
+fn program() -> Result<Program, Degrade> {
     match std::env::var_os(greenbelay_guard::env_var!("GREENCRAG")).filter(|p| !p.is_empty()) {
         Some(program) => Ok(Program::Override(program)),
         None if no_program_on_path(PROGRAM) => Err(Degrade::NotInstalled),
