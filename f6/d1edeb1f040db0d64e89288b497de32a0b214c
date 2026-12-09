@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit 886a3019b3f1523c4609a524399bb99ed0e62ee3
+tree f6d1edeb1f040db0d64e89288b497de32a0b214c
+canon 0103bcd9539cab898a2890dc1a72cd3966834c83
+patch f653b773216b64c6b74b4f2bc71ba594b932bb52
+plan docs/plans/2026-12-09-review-reads-the-drift-block.md d4640f79cc27b980e4e24203d5af27f36b720bca546f856a781d518e61d3430e
+review reviewed ab5eafc86b9e35901327d85612c9dfa5f2fae7c2b58b7ccfd922d6329ff9e4de
+code-review backend reviewed ab5eafc86b9e35901327d85612c9dfa5f2fae7c2b58b7ccfd922d6329ff9e4de
+code-review lang:rust reviewed ab5eafc86b9e35901327d85612c9dfa5f2fae7c2b58b7ccfd922d6329ff9e4de
+preview not-required
+producer greenbelay 6.28.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAgOCJECPm9J13Xh60HDM4QnRg5B38OXbWUxgCnjWf76
+Q8vgp6UoArQgcNJirzK5/MfFCCAtYW+Czmg9I+NgrcDw==
+-----END SSH SIGNATURE-----
