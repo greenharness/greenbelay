@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v6.28.0
+
 minor: `home-fingerprint-drift` counts a known writer's upkeep instead of listing it: a Claude Code plugin refresh of the two plugin JSON files, and `[branch]` tracking or greengate's `trusted` and `knownidentity` keys in `.git/config`. With nothing else changed it says `Nothing to restore.` and gives no remedy. The remedy now also sets `CLAUDE_CONFIG_DIR` for the rerun (follow-ups t10).
 
 ## v6.27.2

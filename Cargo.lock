@@ -28,7 +28,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "greenbelay"
-version = "6.27.2"
+version = "6.28.0"
 dependencies = [
  "greenbelay-guard",
  "greenbelay-process",
@@ -37,7 +37,7 @@ dependencies = [
 
 [[package]]
 name = "greenbelay-guard"
-version = "6.27.2"
+version = "6.28.0"
 dependencies = [
  "amont-quiet",
  "serde",
@@ -46,7 +46,7 @@ dependencies = [
 
 [[package]]
 name = "greenbelay-process"
-version = "6.27.2"
+version = "6.28.0"
 dependencies = [
  "greenbelay-guard",
  "pulldown-cmark",
