@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+minor: a new rule, `features-unsynced`, counts the pushed branches that change code a feature under `features/` owns and no file under `features/`. It ships at `observe` (ceiling `advise`) and prints nothing: each push of a branch in a repository with a feature map journals `watched`, `synced` or `unverifiable`, and `docs/features-unsynced.md` gives the per-branch count. This is the t06 sync count ADR-0093 decided, which was never built (feature-map t25).
+
 ## v6.29.0
 
 minor: the features block now sits right after a review brief's header lines, before `## Plan`, where a windowed read reaches it; on relais #765 it was at line 1751. `review-brief --interdiff` delta briefs carry it too, built from the whole branch. In a repository whose pushed commit keeps `features/`, the `implementation-review` push check holds an approving review whose result has no `Drift: <n> findings, <k> root decisions` line, once per tree: a second approving review of the same tree without it passes. Each check is journalled `drift-checked tree=<short> drift=<n>/<k>|missing outcome=held|passed` (ADR-0099, feature-map t22).

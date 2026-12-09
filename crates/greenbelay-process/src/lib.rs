@@ -16,6 +16,7 @@ pub mod clear_boundary_export;
 pub mod code_review;
 pub mod content_id;
 pub mod features_block;
+pub mod features_sync;
 pub mod file_types;
 pub mod guide;
 pub mod impl_review_outcomes;

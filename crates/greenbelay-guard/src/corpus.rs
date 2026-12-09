@@ -256,6 +256,10 @@ const EMBEDDED: &[(&str, &str)] = &[
         include_str!("../tests/corpus/push-browser-check.cases"),
     ),
     (
+        "features-unsynced",
+        include_str!("../tests/corpus/features-unsynced.cases"),
+    ),
+    (
         "ask-unopened-page",
         include_str!("../tests/corpus/ask-unopened-page.cases"),
     ),

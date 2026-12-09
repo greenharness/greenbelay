@@ -648,6 +648,54 @@ pub(crate) fn features_with(
     }
 }
 
+/// The ids of the features that own a changed product path, sorted: the
+/// paths [`is_excluded`] leaves, asked of greencrag's `for` once, under
+/// `limit`. No product path is no feature, and no call. The push rule
+/// `features-unsynced` (`crate::features_sync`) counts with it.
+pub(crate) fn owners(
+    repo: &Path,
+    paths: &[String],
+    limit: Duration,
+) -> Result<Vec<String>, Degrade> {
+    let product: Vec<Vec<u8>> = paths
+        .iter()
+        .filter(|path| !is_excluded(path))
+        .map(|path| path.as_bytes().to_vec())
+        .collect();
+    if product.is_empty() {
+        return Ok(Vec::new());
+    }
+    owners_with(&program()?, repo, &product, limit)
+}
+
+/// [`owners`] with the program given, so a test names it.
+pub(crate) fn owners_with(
+    program: &Program,
+    repo: &Path,
+    paths: &[Vec<u8>],
+    limit: Duration,
+) -> Result<Vec<String>, Degrade> {
+    let root = repo.to_string_lossy();
+    let mut stdin = Vec::new();
+    for path in paths {
+        stdin.extend_from_slice(path);
+        stdin.push(0);
+    }
+    let printed = call(
+        program.as_os_str(),
+        repo,
+        &["for", "--json", "-z", "--stdin", "-C", &root],
+        Some(&stdin),
+        Instant::now() + limit,
+        limit,
+    )?;
+    let mapped: ForV1 = parse(&printed, FOR_SCHEMA)?;
+    let mut ids: Vec<String> = mapped.features.into_iter().map(|f| f.id).collect();
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
+}
+
 fn degraded(why: Degrade, program: &Program) -> FeaturesBlock {
     FeaturesBlock {
         text: render_degraded(&why),
