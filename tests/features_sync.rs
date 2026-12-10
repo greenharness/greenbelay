@@ -7,6 +7,9 @@
 //!
 //! greencrag is a stub (`GREENBELAY_GREENCRAG`): a feature `work-tick` owns
 //! every path under `src/`.
+//!
+//! Unix only: the stub is a `sh` script made executable with a Unix mode.
+#![cfg(unix)]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
