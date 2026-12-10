@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/feature-map/t25-sync-hook-counting
 repos: [greenbelay]
 adrs: [ADR-0093, ADR-0099]
@@ -143,7 +143,7 @@ The rule is a feature ADR-0093 decided, not a fix aimed at a counted mistake, so
 ## Phases
 
 - [x] Phase 1 — the rule: `crates/greenbelay-process/src/features_sync.rs`, `crates/greenbelay-process/src/features_block.rs`, `crates/greenbelay-process/src/lib.rs`, `src/rule_table.rs`, `crates/greenbelay-guard/src/corpus.rs`, `crates/greenbelay-guard/tests/corpus/features-unsynced.cases`, `crates/greenbelay-guard/src/rollup.rs`, `docs/features-unsynced.md`, `docs/rules.md`, `docs/stances.md`, `docs/SUMMARY.md`, `CHANGELOG.md`, `tests/features_sync.rs`
-- [ ] Phase 2 — release after the merge (`tag-release`, the next version after the open 6.29.0): `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`; then `brew upgrade greenbelay`, and the observe window's start written into the decisions t25 Resolution.
+- [x] Phase 2 — release after the merge (`tag-release`, the next version after the open 6.29.0): `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`; then `brew upgrade greenbelay`, and the observe window's start written into the decisions t25 Resolution.
 
 ## Verification
 
@@ -156,6 +156,7 @@ The rule is a feature ADR-0093 decided, not a fix aimed at a counted mistake, so
   - `cargo test -p greenbelay-process features_`: 37 passed (examine cases, `deny` resolves to `advise`, naming and advice wording). greenbelay-guard 1042 passed (the new corpus file included); bin 39 passed (the rule table, 62 rules, `features-unsynced` after `push-browser-check`). Clippy and `cargo fmt --check` clean; the commit gate passed 28 checks on both commits.
   - Replay with greencrag 0.1.0, the built binary and `GREENBELAY_PROBE=1`: #755 fires (11 owned paths; set-up-relais, work-programme-tickets), #758 fires (20; replay-a-task, run-a-task-verified, work-programme-tickets), #759 fires (7; work-programme-tickets), #760 fires (8; work-programme-tickets), #764 `synced`, #749 and #756 `unowned`. Expected and actual agree on all seven. Each `check` took 1.06–1.67 s (median 1.33 s), every rule included.
 - After the release and `brew upgrade greenbelay` (Phase 2): one real `git push` from a scratch repository with a `features/` map and a local bare remote journals one `watched` line, and a second push adding a `features/` change journals `synced`. Over the first 50 lines of the window, `unverifiable` stays at most 1 in 5 and the replay's added time at most 2 s median; past either, the rule is fixed before the window counts.
+  Observed (Phase 2): v6.30.0 released (Release run 48465035832 `success`, eight assets with `SHA256SUMS`), `brew upgrade greenbelay` 6.29.0 → 6.30.0 at 2026-12-10T03:40:01Z, the observe window's start. In `/tmp/t25-probe/t25-probe-work` (feature `tick-work` owns `src/`, a local bare remote), `git push origin test/t25-probe` of a code-only commit journalled `F 1796874044 features-unsynced observe watched … repo=t25-probe-work branch=test/t25-probe tree=b8a9b9b87e01 features=tick-work paths=1`; a second push adding a `features/tick-work.md` change journalled `F 1796874059 features-unsynced - synced - t25-probe-work - arm=live repo=t25-probe-work branch=test/t25-probe tree=f492a7b1feb0`, and the count recipe printed `t25-probe-work test/t25-probe synced`. The 50-line `unverifiable` and latency check is read on the live window by the programme, not in this plan.
 
 ## Code review
 
@@ -174,5 +175,7 @@ The rule is a feature ADR-0093 decided, not a fix aimed at a counted mistake, so
 - 2026-12-10 — `unowned` is journalled (backend round-1 finding 2): without it, a branch whose owned change was reverted kept `watched` as its latest line. It is outside the graduation rate's denominator.
 - 2026-12-10 — at `advise` the hook journals the first unsynced branch as `advised`, not `watched`; when the rule graduates, the count recipe must read `advised` as flagged too. Nothing to change while it observes.
 - 2026-12-10 — Codex's final plan review did not run: its usage limit lasts until 2026-12-10 16:05.
+
+- 2026-12-10 — Windows CI could not compile `tests/features_sync.rs` (the `sh` stub is made executable with a Unix mode): the file is gated `#![cfg(unix)]` like `tests/sigpipe.rs` (#438, 4a4ebc7a); the rule's unit tests still run on Windows. All four seats approved the delta.
 
 <!-- panel: repos=greenbelay adds=contract reviewers=architect,backend,lang:rust,po,tui,unix body-sha=45e0b89008f5 -->
