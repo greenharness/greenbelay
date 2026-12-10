@@ -57,6 +57,9 @@ rules` prints each rule's ceiling beside its stance.
 `browser-check` agent is not installed, under `deny` it says so as advice
 and holds nothing ([the push browser check](push-browser-check.md)).
 
+`features-unsynced` ships at `observe` with a ceiling of `advise`: it counts
+and never holds a push ([the features sync count](features-unsynced.md)).
+
 ## Raising a stance for named agents
 
 `greenbelay.<id>.denyAgents` lifts one rule from `advise` to `deny` for the

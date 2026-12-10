@@ -648,6 +648,69 @@ pub(crate) fn features_with(
     }
 }
 
+/// The product paths among `paths` (as git printed them): what
+/// [`is_excluded`] leaves. Documents and test code are not product code.
+pub(crate) fn product_paths(paths: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    paths
+        .iter()
+        .filter(|path| !is_excluded(&String::from_utf8_lossy(path)))
+        .cloned()
+        .collect()
+}
+
+/// What greencrag's `for` said about a set of paths, for a count.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Owners {
+    /// The ids of the features that own any of the paths, sorted.
+    pub ids: Vec<String>,
+    /// How many of the paths a feature owns (the rest are unmatched).
+    pub owned: usize,
+}
+
+/// The features that own any of `paths`, asked of greencrag's `for` once,
+/// under `limit`. No path is no feature, and no call. The push rule
+/// `features-unsynced` (`crate::features_sync`) counts with it, on
+/// [`product_paths`].
+pub(crate) fn owners(repo: &Path, paths: &[Vec<u8>], limit: Duration) -> Result<Owners, Degrade> {
+    if paths.is_empty() {
+        return Ok(Owners::default());
+    }
+    owners_with(&program()?, repo, paths, limit)
+}
+
+/// [`owners`] with the program given, so a test names it.
+pub(crate) fn owners_with(
+    program: &Program,
+    repo: &Path,
+    paths: &[Vec<u8>],
+    limit: Duration,
+) -> Result<Owners, Degrade> {
+    let root = repo.to_string_lossy();
+    let mut stdin = Vec::new();
+    for path in paths {
+        stdin.extend_from_slice(path);
+        stdin.push(0);
+    }
+    let printed = call(
+        program.as_os_str(),
+        repo,
+        &["for", "--json", "-z", "--stdin", "-C", &root],
+        Some(&stdin),
+        Instant::now() + limit,
+        limit,
+    )?;
+    let mapped: ForV1 = parse(&printed, FOR_SCHEMA)?;
+    let mut ids: Vec<String> = mapped.features.into_iter().map(|f| f.id).collect();
+    ids.sort();
+    ids.dedup();
+    let owned = if ids.is_empty() {
+        0
+    } else {
+        paths.len().saturating_sub(mapped.unmatched_paths.len())
+    };
+    Ok(Owners { ids, owned })
+}
+
 fn degraded(why: Degrade, program: &Program) -> FeaturesBlock {
     FeaturesBlock {
         text: render_degraded(&why),

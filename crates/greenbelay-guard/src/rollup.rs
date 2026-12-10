@@ -407,6 +407,7 @@ const RULE_TOOLS: &[(&str, Tool)] = &[
     ("plan-phases-open", Tool::None),
     ("implementation-review", Tool::Bash),
     ("push-browser-check", Tool::Bash),
+    ("features-unsynced", Tool::Bash),
     ("ask-unopened-page", Tool::Named("AskUserQuestion")),
     ("foreground-poll", Tool::Bash),
     ("unbounded-background-push", Tool::Bash),
