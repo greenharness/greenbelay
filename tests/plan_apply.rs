@@ -1053,6 +1053,7 @@ fn markup_keeps_a_literal_entity_in_the_plan() {
     w.review("backend", "a1", &patches(&[(1, "a &lt; b", "a &lt; c")]));
     let o = w.run(&[], F1);
     assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert_eq!(err(&o), "", "stderr");
     assert_eq!(
         w.text(),
         expected(&BODY.replace("alpha beta", "keep a &lt; c"))
