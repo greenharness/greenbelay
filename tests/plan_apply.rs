@@ -998,3 +998,74 @@ fn record_with_one_bad_role_writes_nothing_and_refuses_on_one_line() {
     );
     assert!(w.rows().is_empty());
 }
+
+const MARKUP: &str = "if a < b && c > d { x => y }";
+
+/// The plan as `World::set_body` writes it.
+fn expected(body: &str) -> String {
+    format!("{body}\n<!-- panel: repos=docs -->\n")
+}
+
+fn assert_clean_run(o: &Output) {
+    assert_eq!(o.status.code(), Some(0), "{}", err(o));
+    assert_eq!(err(o), "", "stderr");
+    for escaped in ["&lt;", "&gt;", "&amp;"] {
+        assert!(!out(o).contains(escaped), "{escaped} in stdout: {}", out(o));
+    }
+}
+
+#[test]
+fn markup_transcript_patch_lands_byte_for_byte() {
+    let mut w = World::new("markup-transcript");
+    w.review("backend", "a1", &patches(&[(1, "alpha beta", MARKUP)]));
+    let o = w.run(&[], F1);
+    assert_clean_run(&o);
+    assert_eq!(w.text(), expected(&BODY.replace("alpha beta", MARKUP)));
+}
+
+#[test]
+fn markup_inline_patch_lands_byte_for_byte() {
+    let mut w = World::new("markup-inline");
+    w.review("tui", "a1", "nothing");
+    let stdin = serde_json::json!([{"role":"backend","finding":1,
+        "patch":{"old_string":"alpha beta","new_string":MARKUP}}])
+    .to_string();
+    let o = w.run(&[], &stdin);
+    assert_clean_run(&o);
+    assert_eq!(w.text(), expected(&BODY.replace("alpha beta", MARKUP)));
+}
+
+#[test]
+fn markup_old_string_matches_the_plan_text() {
+    let mut w = World::new("markup-old");
+    w.set_body(&BODY.replace("alpha beta", MARKUP));
+    w.review("backend", "a1", &patches(&[(1, MARKUP, "plain")]));
+    let o = w.run(&[], F1);
+    assert_clean_run(&o);
+    assert_eq!(w.text(), expected(&BODY.replace("alpha beta", "plain")));
+    assert!(!w.text().contains(MARKUP));
+}
+
+#[test]
+fn markup_keeps_a_literal_entity_in_the_plan() {
+    let mut w = World::new("markup-entity");
+    w.set_body(&BODY.replace("alpha beta", "keep a &lt; b"));
+    w.review("backend", "a1", &patches(&[(1, "a &lt; b", "a &lt; c")]));
+    let o = w.run(&[], F1);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert_eq!(
+        w.text(),
+        expected(&BODY.replace("alpha beta", "keep a &lt; c"))
+    );
+}
+
+#[test]
+fn markup_escaped_old_string_does_not_match_a_raw_plan() {
+    let mut w = World::new("markup-unmatched");
+    w.set_body(&BODY.replace("alpha beta", "keep a < b"));
+    let before = w.text();
+    w.review("backend", "a1", &patches(&[(1, "a &lt; b", "x")]));
+    let o = w.run(&[], F1);
+    assert_eq!(o.status.code(), Some(3), "{}", err(&o));
+    assert_eq!(w.text(), before);
+}
