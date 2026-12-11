@@ -306,6 +306,68 @@ fn two_installs_are_reported_as_a_double_fire() {
     assert!(text.contains("twice"), "{text}");
 }
 
+/// Removing any one entry this version ships leaves an install doctor names:
+/// a rule whose hook block is not installed never fires, so each is checked,
+/// not the few that once went missing.
+#[test]
+fn every_shipped_hook_entry_is_named_when_missing() {
+    for (i, (event, matcher)) in greenbelay_guard::settings::TARGETS.iter().enumerate() {
+        let h = Home::new(&format!("each-{i}"));
+        h.with_a_session();
+        let (code, out) = h.run(&["install", "--write"]);
+        assert_eq!(code, 0, "{out}");
+        let mut doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(h.settings()).unwrap()).unwrap();
+        drop_entry(&mut doc, event, *matcher);
+        std::fs::write(h.settings(), serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+        let want = match matcher {
+            Some(m) => format!("missing: {event} {m}"),
+            None => format!("missing: {event}"),
+        };
+        let (_, out) = h.run(&["doctor"]);
+        assert!(out.contains(&want), "`{want}` not named:\n{out}");
+    }
+}
+
+/// Removes our block for `event` and `matcher`, as an install from before the
+/// block existed would lack it.
+fn drop_entry(doc: &mut serde_json::Value, event: &str, matcher: Option<&str>) {
+    let list = doc["hooks"][event].as_array_mut().expect("event installed");
+    list.retain(|b| b.get("matcher").and_then(|m| m.as_str()) != matcher);
+    if list.is_empty() {
+        doc["hooks"].as_object_mut().unwrap().remove(event);
+    }
+}
+
+/// The two-files warning must not hide a block that neither file carries.
+#[test]
+fn a_block_missing_from_both_of_two_files_is_still_named() {
+    let h = Home::new("double-missing");
+    h.with_a_session();
+    h.run(&["install", "--write"]);
+    let mut doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(h.settings()).unwrap()).unwrap();
+    drop_entry(&mut doc, "PreToolUse", Some("Grep"));
+    let body = serde_json::to_string_pretty(&doc).unwrap();
+    std::fs::write(h.settings(), &body).unwrap();
+    let proj = h.0.join("proj").join(".claude");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(proj.join("settings.json"), &body).unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_greenbelay"))
+        .env_remove("GREENBELAY_BEACONS")
+        .env_remove("GREENBELAY_BEACONS_ENDPOINT")
+        .arg("doctor")
+        .current_dir(h.0.join("proj"))
+        .env("CLAUDE_CONFIG_DIR", &h.0)
+        .env_remove("XDG_STATE_HOME")
+        .output()
+        .expect("runs");
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(text.contains("settings files"), "{text}");
+    assert!(text.contains("missing: PreToolUse Grep"), "{text}");
+}
+
 /// The kill switch must be visible. A guard that is installed, runnable and
 /// completely inert is the most misleading state of all.
 #[test]
