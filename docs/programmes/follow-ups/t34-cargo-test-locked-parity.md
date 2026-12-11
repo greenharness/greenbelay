@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -29,3 +29,15 @@ without?
 
 A merged PR in which the two commands are token for token the same, and
 `greengate tree-parity` prints no warning for the skipped test step.
+
+## Resolution
+
+gist: `--locked` came off the `pre-commit cargo-test` declaration, not onto CI's step.
+
+greengate's built-in `pre-push-cargo-test` command accepts only `--workspace`
+and `--all-features`, so a `--locked` CI step would trade this warning for
+"a signature of a different command". Job `msrv` holds the lockfile. With
+`greengate.conf` and the CI step both `cargo test --workspace --all-features`,
+`greengate tree-parity` (built from source, which has #695) prints nothing;
+with `--locked` put back it prints the warning. Plan:
+`docs/plans/2026-12-12-cargo-test-locked-parity.md`.

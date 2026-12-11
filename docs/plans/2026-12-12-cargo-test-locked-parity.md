@@ -1,21 +1,23 @@
 ---
-status: open
+status: done
 branch: prog/follow-ups/t34-cargo-test-locked-parity
 repos: [greenbelay]
 ticket: greenbelay:follow-ups/t34-cargo-test-locked-parity
 ---
-# CI's test step runs `--locked`, like the pre-commit declaration
+# The pre-commit cargo-test declaration drops `--locked`, like CI's test step
 
 ## Decision
 
-Add `--locked` to the CI test step; leave `greengate.conf` alone. The
-declaration (`cargo test --workspace --all-features --locked`) is the stricter
-one, and `--locked` on a test run only fails when `Cargo.lock` is out of date,
-which job `msrv` already enforces; the other CI cargo steps use it too.
+Remove `--locked` from the `pre-commit cargo-test` declaration in
+`greengate.conf`; leave CI alone. Adding `--locked` to CI would trade one
+warning for another: greengate's `builtin_matches` for `pre-push-cargo-test`
+accepts only `--workspace` and `--all-features`, so a `--locked` step gets
+"CI skips this step on a signature of a different command". Job `msrv`
+(`cargo ... --locked`) already holds the lockfile.
 
 ## Phase 1
 
-- `.github/workflows/ci.yaml`: step command becomes
-  `cargo test --workspace --all-features --locked`; the comment above it no
-  longer says "no `--locked`".
-- Verify: `greengate tree-parity` prints no warning for the test step.
+- `greengate.conf`: declaration is `cargo test --workspace --all-features`; a
+  comment says why it has no `--locked`.
+- Verified with greengate built from source: `tree-parity` prints nothing with
+  the change, and the parity warning with `--locked` put back.
