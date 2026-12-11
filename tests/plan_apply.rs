@@ -1067,5 +1067,7 @@ fn markup_escaped_old_string_does_not_match_a_raw_plan() {
     w.review("backend", "a1", &patches(&[(1, "a &lt; b", "x")]));
     let o = w.run(&[], F1);
     assert_eq!(o.status.code(), Some(3), "{}", err(&o));
+    let said = out(&o);
+    assert!(said.contains("unmatched backend#1: absent\n"), "{said}");
     assert_eq!(w.text(), before);
 }
