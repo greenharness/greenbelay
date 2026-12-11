@@ -201,11 +201,11 @@ enum FromEnv {
 
 /// `CLAUDE_CODE_SESSION_ID` read as a session id: unset or blank is
 /// `Unset`; anything but letters, digits and `-` is `Malformed`.
-fn session_from_env(value: Option<std::ffi::OsString>) -> FromEnv {
-    let Some(value) = value else {
+fn session_from_env(env_session: Option<std::ffi::OsString>) -> FromEnv {
+    let Some(env_session) = env_session else {
         return FromEnv::Unset;
     };
-    let Some(text) = value.to_str().map(str::trim) else {
+    let Some(text) = env_session.to_str().map(str::trim) else {
         return FromEnv::Malformed;
     };
     if text.is_empty() {
@@ -295,18 +295,18 @@ fn with_options(args: &[String], allowed: &[&str], run: fn(Options) -> u8) -> u8
 
 /// What to act on, and whether the main checkout was left out of it (said
 /// once the command goes on to act).
-fn targets(options: &Options) -> Result<(Vec<Target>, bool), u8> {
+fn targets(options: &Options) -> Result<(Vec<Target>, Scope), u8> {
     let ticket = match &options.ticket {
         Some(text) => Some(ticket_key(text).map_err(|why| usage(&why))?),
         None => None,
     };
     let cwd = std::env::current_dir().ok();
-    let mut left_main_checkout = false;
+    let mut scope = Scope::AsFound;
     let worktree = match ticket {
         Some(_) => match cwd.as_deref().map(worktree_beside_ticket) {
             Some(Beside::Worktree(root)) => Some(root),
             Some(Beside::MainCheckout) => {
-                left_main_checkout = true;
+                scope = Scope::TicketOnly;
                 None
             }
             Some(Beside::NoRepository) | None => None,
@@ -320,12 +320,22 @@ fn targets(options: &Options) -> Result<(Vec<Target>, bool), u8> {
         (None, None) => return Err(fail("not inside a git worktree; name a --ticket")),
     }
     targets.extend(ticket.map(Target::Ticket));
-    Ok((targets, left_main_checkout))
+    Ok((targets, scope))
 }
 
-fn say_main_checkout_left(left: bool) {
-    if left {
-        eprintln!("main checkout left as it is (ticket only)");
+/// Whether `--ticket` left a main checkout out of the targets.
+#[derive(Clone, Copy)]
+enum Scope {
+    AsFound,
+    TicketOnly,
+}
+
+impl Scope {
+    /// Said once the command goes on to act.
+    fn say(self) {
+        if let Scope::TicketOnly = self {
+            eprintln!("main checkout left as it is (ticket only)");
+        }
     }
 }
 
@@ -376,7 +386,7 @@ fn refuse(target: &Target, owner: &Owner, state: &State) -> u8 {
 }
 
 fn claim(options: Options) -> u8 {
-    let (targets, left_main_checkout) = match targets(&options) {
+    let (targets, scope) = match targets(&options) {
         Ok(found) => found,
         Err(code) => return code,
     };
@@ -387,7 +397,7 @@ fn claim(options: Options) -> u8 {
         Ok(host) => host,
         Err(code) => return code,
     };
-    say_main_checkout_left(left_main_checkout);
+    scope.say();
     let contest = if options.steal {
         Contest::Steal
     } else {
@@ -472,7 +482,7 @@ fn claim(options: Options) -> u8 {
 }
 
 fn release_command(options: Options) -> u8 {
-    let (targets, left_main_checkout) = match targets(&options) {
+    let (targets, scope) = match targets(&options) {
         Ok(found) => found,
         Err(code) => return code,
     };
@@ -483,7 +493,7 @@ fn release_command(options: Options) -> u8 {
         Ok(host) => host,
         Err(code) => return code,
     };
-    say_main_checkout_left(left_main_checkout);
+    scope.say();
     let now = seconds_now();
     for target in &targets {
         let slot = match target {

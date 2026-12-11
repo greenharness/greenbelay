@@ -93,11 +93,13 @@ leaves the checkout free.
 
 | Input | Expected | Actual |
 | --- | --- | --- |
-| `cargo test --workspace --all-features --test owner_cli --test owner_hooks --test three_sessions_one_owner`, then `cargo test -p greenbelay-guard --all-features --lib owner` (the full suite runs in CI) | all pass | 11, 16 and 3 passed; 19 passed |
+| `cargo test --workspace --all-features --test owner_cli --test owner_hooks --test three_sessions_one_owner`, then `cargo test -p greenbelay-guard --all-features --lib owner` (the full suite runs in CI) | all pass | 11, 16 and 3 passed; 20 passed |
 | `cargo clippy --all-targets -- -D warnings` | clean | `--workspace --all-targets --all-features`: clean |
 | built binary, `owner claim --ticket x/y/z` from a scratch main checkout under a Claude session, then `owner show` and `owner show --ticket x/y/z` | exit 0, empty stdout, the stderr line; `show` exits 1; the ticket owned by this session | scratch `git init` repo, this session, scratch store: exit 0, stderr `main checkout left as it is (ticket only)` then `claimed ticket x/y/z`; `show` exits 1 (`no owner recorded`); the ticket names session b0022782, `live` |
-| same, from a linked worktree | worktree and ticket both owned, no stderr line | `a_linked_worktree_is_claimed_beside_its_ticket_without_the_line` passes |
+| same, from a linked worktree | worktree and ticket both owned, no stderr line | scratch repo, `git worktree add`: `claimed worktree …/wt`, `claimed ticket x/y/z`, no other line; `show` names this session for both |
 | `owner release --ticket x/y/z` from the main checkout | exit 0, ticket freed | same scratch repo: exit 0, `released ticket x/y/z`; in the test, another session's checkout record stays |
+| relais 0.108.0 `relais programme claim follow-ups t32-… --dir docs/programmes/follow-ups` from the greenbelay main checkout, the built greenbelay first on PATH | ticket refreshed for this session, no checkout claim, no warning | `refreshed your claim`, exit 0, no warning; the ticket record names this session, `branch: main`, `live`; the checkout record is unchanged |
+| a `relais programme claim` PostToolUse payload piped to the built `greenbelay hook` | exit 0, nothing printed, no ticket record | exit 0, empty stdout; `owner show --ticket repo/y/z2` exits 1 |
 
 ## Decision log
 

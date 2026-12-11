@@ -304,8 +304,11 @@ fn a_ticket_claimed_from_the_main_checkout_leaves_the_checkout_free() {
         "{said}"
     );
     let shown = scene.owner_at(&primary, BETA_PID, None, &["show", "--json"]);
-    let value: serde_json::Value = serde_json::from_str(&text(&shown.stdout)).unwrap();
-    assert_eq!(value["session"], SESSION_B, "the checkout stays with beta");
+    let checkout_owner: serde_json::Value = serde_json::from_str(&text(&shown.stdout)).unwrap();
+    assert_eq!(
+        checkout_owner["session"], SESSION_B,
+        "the checkout stays with beta"
+    );
 }
 
 #[test]
@@ -329,10 +332,10 @@ fn the_session_in_the_environment_names_the_claim_after_a_clear() {
         BETA_PID,
         &["show", "--ticket", "repo/follow-ups/t32", "--json"],
     );
-    let value: serde_json::Value = serde_json::from_str(&text(&shown.stdout)).unwrap();
-    assert_eq!(value["session"], current);
+    let ticket_owner: serde_json::Value = serde_json::from_str(&text(&shown.stdout)).unwrap();
+    assert_eq!(ticket_owner["session"], current);
     assert_eq!(
-        value["name"], "alpha-name",
+        ticket_owner["name"], "alpha-name",
         "the process stays the registry's"
     );
 
@@ -349,20 +352,22 @@ fn the_session_in_the_environment_names_the_claim_after_a_clear() {
         text(&released.stderr)
     );
     assert!(text(&released.stderr).contains("released ticket"));
+    let freed = scene.owner(BETA_PID, &["show", "--ticket", "repo/follow-ups/t32"]);
+    assert_eq!(freed.status.code(), Some(1), "the ticket is free");
 }
 
 #[test]
 fn an_empty_or_malformed_session_in_the_environment_keeps_the_registry_one() {
-    for (index, value) in ["", "   ", "a/b"].into_iter().enumerate() {
+    for (index, env_session) in ["", "   ", "a/b"].into_iter().enumerate() {
         let scene = Scene::new(&format!("env-bad-{index}"));
         let ticket = ["claim", "--ticket", "repo/follow-ups/t32"];
-        let claimed = scene.owner_at(&scene.primary, ALPHA_PID, Some(value), &ticket);
+        let claimed = scene.owner_at(&scene.primary, ALPHA_PID, Some(env_session), &ticket);
         assert_eq!(claimed.status.code(), Some(0), "{}", text(&claimed.stderr));
         let shown = scene.owner(
             BETA_PID,
             &["show", "--ticket", "repo/follow-ups/t32", "--json"],
         );
         let shown: serde_json::Value = serde_json::from_str(&text(&shown.stdout)).unwrap();
-        assert_eq!(shown["session"], SESSION_A, "{value:?}");
+        assert_eq!(shown["session"], SESSION_A, "{env_session:?}");
     }
 }
