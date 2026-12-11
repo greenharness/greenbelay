@@ -111,6 +111,13 @@ leaves the checkout free.
   lines go with it. A checkout record made by the old rule is not released
   by `release --ticket`; it lapses when its session ends or after 8 hours.
 
+## Implementation review
+
+- implementation-review (opus), first read without the brief: approve-with-changes; verification row 1 restated, the main-checkout line said after the session resolves, docs name the id condition, README and docs/rules.md recorded. Second read with `review-brief`: approve-with-changes; two blocking rule findings fixed (`functions.no-flag-arguments`: `Scope` replaces a bool; `names.reveal-intent`: `value` renamed), row 1 count, real-input rows, the release test checks the ticket is free. Delta: approve; low carried (an exhaustive `match` in `Scope::say`).
+- code-review-backend (sonnet): approve-with-changes, then approve twice; `docs/rules.md` reworded, a malformed id said on stderr; low carried (no CLI test of that stderr line).
+- code-review-language rust (sonnet): approve-with-changes, then approve twice; the line's timing and `session_from_env` fixed; lows carried (symlinked cwd test, an exhaustive `match`).
+- code-review-unix (sonnet): approve-with-changes, then approve twice; timing and the malformed-id warning fixed.
+
 ## Full reviews (reference)
 
 - backend (sonnet, 16k, 16 s): approve-with-changes. 1 high (relais minimum; docs name 0.108.0), 2 medium predicate, 3 medium verification rows, 4 medium repeat claim and other owner, 5 low stderr line, all accepted; 6 low merge Phases 1 and 2, rejected (the observer deletion stays revertable alone; withdrawn in round 2). Round 2: resolved; lows carried (submodule and no-ticket rows, code-review reason wording). Delta: resolved; lows carried (one helper, empty value test, worktree claims too).
