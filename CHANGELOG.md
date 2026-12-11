@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+minor: a `harness.load` beacon carries `machine`, `sha256:` of a random 32-byte salt that greenbelay makes once per install, after consent, in `machine.salt` beside the spool (never a hostname or a hardware id). Deleting the file makes a new identity; an unusable salt omits the field. The vendored beacon contract moves to governance-contract v0.3.0 (blue-factory t77).
+
 ## v6.30.0
 
 minor: a new rule, `features-unsynced`, counts the pushed branches that change code a feature under `features/` owns and no file under `features/`. It ships at `observe` (ceiling `advise`) and prints nothing: each push of a branch in a repository with a feature map journals `watched`, `synced`, `unowned` or `unverifiable` per pushed branch, and `docs/features-unsynced.md` gives the per-branch count. This is the t06 sync count ADR-0093 decided, which was never built (feature-map t25).

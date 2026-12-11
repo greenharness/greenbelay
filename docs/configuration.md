@@ -122,6 +122,27 @@ off switch) or on the current environment gives, and whether the spool is
 unwritable. It reads the environment of the shell it runs in, which can
 differ from the hook's.
 
+A load beacon also holds `machine`, which names this install so the collector
+can count installs. It is `sha256:` and the hex of the SHA-256 of 32 random
+bytes that greenbelay makes once, on the first load after consent, and keeps in
+`machine.salt` beside the spool (by default `~/.claude/greenbelay/machine.salt`,
+mode 0600). It is never derived from a hostname, a username or a hardware id.
+To start a new identity, delete the file; the next session makes a new one:
+
+```sh
+rm ~/.claude/greenbelay/machine.salt
+```
+
+Do not sync or copy that file between hosts, or they share one identity. When
+the salt cannot be used, the load is spooled without `machine`, and nothing is
+printed. Each cause has its fix: a symlink or a file that is not 32 bytes
+(delete it with the command above), a file or directory that cannot be read
+or created (fix its permissions), no `/dev/urandom` (nothing to fix). A
+filesystem without hard links also omits `machine`. A leftover
+`machine.salt.*.tmp` file is harmless and never read. A crash right after the
+first salt is made can lose it on some filesystems; the next session then makes
+a new identity.
+
 The spool is `~/.claude/greenbelay/beacons.jsonl`, one JSON object per line,
 written whole under a lock. It is a ring that greenbelay alone prunes. Past
 1 MiB the live file is renamed to `beacons.jsonl.1`, the older `.1` to `.2`, and

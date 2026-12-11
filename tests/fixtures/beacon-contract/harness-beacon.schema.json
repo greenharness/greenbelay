@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://governance.daddyshome.fr/schemas/harness-beacon.json",
   "title": "HarnessBeacon",
-  "description": "One beacon a harness tool emits: harness.load, harness.fire or harness.outcome. Beacons are a separate, redacted stream from the local journal: they carry no command text, and the repository is hashed or allowlisted. Governed by decisions ADR-0090 (beacon.transport, beacon.consent, beacon.spec-owner). Tools conform to this data file and import no governance-contract code; validation runs in the collector and in CI.",
+  "description": "One beacon a harness tool emits: harness.load, harness.fire or harness.outcome. Beacons are a separate, redacted stream from the local journal: they carry no command text, and the repository is hashed or allowlisted. Governed by decisions ADR-0090 (beacon.transport, beacon.spec-owner) and ADR-0101 (beacon.consent). Tools conform to this data file and import no governance-contract code; validation runs in the collector and in CI.",
   "oneOf": [
     { "$ref": "#/$defs/load" },
     { "$ref": "#/$defs/fire" },
@@ -89,6 +89,11 @@
               "type": "object",
               "additionalProperties": { "type": "string", "minLength": 1 },
               "description": "The armed rules on this machine: rule id to its resolved stance (for example observe, advise, deny)."
+            },
+            "machine": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$",
+              "description": "The install that emitted the beacon: sha256: and the lowercase hex of the SHA-256 of a random salt the tool makes once per install and keeps in its state directory. Never derived from a hostname, a username or a hardware id. Optional: a tool with no persistent state directory omits it, and an absent machine means machine unknown. See SEMANTICS.md#machine."
             }
           }
         }

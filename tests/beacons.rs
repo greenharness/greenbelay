@@ -224,7 +224,7 @@ fn check_beacon(beacon: &Value) -> Result<(), String> {
     }
     match text("event")? {
         "harness.load" => {
-            allowed.extend(["parts", "version", "rules_sha", "rules"]);
+            allowed.extend(["parts", "version", "rules_sha", "rules", "machine"]);
             if object.get("tool_use_id").is_some_and(|v| !v.is_null()) {
                 return Err("a load carries no tool_use_id".into());
             }
@@ -246,6 +246,13 @@ fn check_beacon(beacon: &Value) -> Result<(), String> {
                 let hex = sha.strip_prefix("sha256:").ok_or("rules_sha prefix")?;
                 if hex.len() != 64 || !hex.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')) {
                     return Err("rules_sha is not a sha256".into());
+                }
+            }
+            if object.contains_key("machine") {
+                let machine = text("machine")?;
+                let hex = machine.strip_prefix("sha256:").ok_or("machine prefix")?;
+                if hex.len() != 64 || !hex.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')) {
+                    return Err("machine is not a sha256".into());
                 }
             }
             if let Some(rules) = object.get("rules") {
@@ -1096,4 +1103,163 @@ fn rules_sha_matches_every_pinned_battery_vector() {
             "{name}"
         );
     }
+}
+
+fn salt_of(rig: &Rig) -> PathBuf {
+    rig.data().join(beacon::SALT_FILE)
+}
+
+fn machine_of(load: &Value) -> Option<String> {
+    load.get("machine")?.as_str().map(str::to_string)
+}
+
+#[test]
+fn machine_is_the_hash_of_the_salt_and_stable_across_sessions() {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::new("machine-stable");
+    rig.hook(&rig.session_start(), ON);
+    rig.hook(&rig.session_start(), ON);
+    let lines = rig.lines();
+    assert_eq!(lines.len(), 2);
+    for load in &lines {
+        assert_eq!(check_beacon(load), Ok(()));
+    }
+    let machine = machine_of(&lines[0]).expect("a machine on the first load");
+    assert_eq!(machine_of(&lines[1]), Some(machine.clone()));
+    let salt = std::fs::read(salt_of(&rig)).unwrap();
+    assert_eq!(salt.len(), 32);
+    assert_eq!(
+        std::fs::metadata(salt_of(&rig))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    assert_eq!(
+        machine,
+        format!(
+            "sha256:{}",
+            greenbelay_guard::sha256::hex(&greenbelay_guard::sha256::sha256(&salt))
+        )
+    );
+    let strays: Vec<_> = std::fs::read_dir(rig.data())
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+        .collect();
+    assert!(strays.is_empty(), "{strays:?}");
+}
+
+#[test]
+fn deleting_the_salt_makes_a_new_machine() {
+    let rig = Rig::new("machine-reset");
+    rig.hook(&rig.session_start(), ON);
+    std::fs::remove_file(salt_of(&rig)).unwrap();
+    rig.hook(&rig.session_start(), ON);
+    let lines = rig.lines();
+    assert_ne!(machine_of(&lines[0]), None);
+    assert_ne!(machine_of(&lines[0]), machine_of(&lines[1]));
+    assert_ne!(machine_of(&lines[1]), None);
+}
+
+#[test]
+fn no_consent_makes_no_salt() {
+    let rig = Rig::new("machine-no-consent");
+    rig.hook(&rig.session_start(), &[]);
+    assert!(!salt_of(&rig).exists());
+}
+
+#[test]
+fn an_unusable_salt_omits_machine_and_is_left_alone() {
+    let rig = Rig::new("machine-unusable");
+    std::fs::create_dir_all(rig.data()).unwrap();
+    std::fs::write(salt_of(&rig), b"short").unwrap();
+    rig.hook(&rig.session_start(), ON);
+    assert_eq!(std::fs::read(salt_of(&rig)).unwrap(), b"short");
+    // one byte too many is refused as well
+    std::fs::write(salt_of(&rig), [1u8; 33]).unwrap();
+    rig.hook(&rig.session_start(), ON);
+    assert_eq!(std::fs::read(salt_of(&rig)).unwrap(), [1u8; 33]);
+    // a symlink to a well-formed 32-byte file is not followed either
+    let target = rig.0.join("elsewhere.salt");
+    std::fs::write(&target, [7u8; 32]).unwrap();
+    std::fs::remove_file(salt_of(&rig)).unwrap();
+    std::os::unix::fs::symlink(&target, salt_of(&rig)).unwrap();
+    rig.hook(&rig.session_start(), ON);
+    assert_eq!(std::fs::read(&target).unwrap(), [7u8; 32]);
+    let lines = rig.lines();
+    assert_eq!(lines.len(), 3, "the load is still spooled");
+    for load in &lines {
+        assert_eq!(check_beacon(load), Ok(()));
+        assert_eq!(machine_of(load), None);
+    }
+}
+
+#[test]
+fn failed_randomness_omits_machine_and_makes_no_salt() {
+    let rig = Rig::new("machine-no-random");
+    let got = beacon::machine_id_from(&rig.data(), |_| Err(std::io::Error::other("no entropy")));
+    assert_eq!(got, None);
+    assert!(!salt_of(&rig).exists());
+}
+
+#[test]
+fn concurrent_first_loads_agree_on_one_machine_and_leave_no_temp_file() {
+    let rig = Rig::new("machine-race");
+    let dir = rig.data(); // does not exist yet
+    let handles: Vec<_> = (0..8)
+        .map(|_| {
+            let dir = dir.clone();
+            std::thread::spawn(move || beacon::machine_id(&dir))
+        })
+        .collect();
+    let values: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    assert!(values[0].is_some(), "{values:?}");
+    assert!(values.iter().all(|v| *v == values[0]), "{values:?}");
+    let names: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, vec![beacon::SALT_FILE.to_string()]);
+}
+
+#[test]
+fn the_battery_machine_cases_pass_the_field_checks() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/beacon-contract/harness-beacon.conformance.json"
+    );
+    let battery: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let cases = battery["cases"].as_array().expect("cases");
+    let with_machine: Vec<_> = cases
+        .iter()
+        .filter(|c| c["beacon"].get("machine").is_some() && c["expect"] == "valid")
+        .collect();
+    assert!(!with_machine.is_empty());
+    for case in with_machine {
+        assert_eq!(check_beacon(&case["beacon"]), Ok(()), "{}", case["name"]);
+    }
+    let refused: Vec<_> = cases
+        .iter()
+        .filter(|c| c["beacon"].get("machine").is_some() && c["expect"] != "valid")
+        .collect();
+    assert!(!refused.is_empty());
+    for case in refused {
+        assert!(check_beacon(&case["beacon"]).is_err(), "{}", case["name"]);
+    }
+}
+
+#[test]
+fn a_fifo_at_the_salt_path_never_blocks_the_hook() {
+    let rig = Rig::new("machine-fifo");
+    std::fs::create_dir_all(rig.data()).unwrap();
+    let made = Command::new("mkfifo").arg(salt_of(&rig)).status().unwrap();
+    assert!(made.success());
+    let out = rig.hook(&rig.session_start(), ON); // would hang on an unguarded open
+    assert_eq!(out.stderr, "");
+    let lines = rig.lines();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(machine_of(&lines[0]), None);
 }

@@ -1,6 +1,6 @@
 repo: https://git.daddyshome.fr/fredericrous/governance-contract.git
-commit: 0fc2679b36b27da05f05e4bd5d3d16e6ed734209
+commit: 648b2b1dd1d09f50cd7b2443409b8376c5f92be8
 schemas/harness-beacon.schema.json = harness-beacon.schema.json
 conformance/harness-beacon.json = harness-beacon.conformance.json
-sha256: 07623f1121caa611a54fa96e2d3028f66d1095f484c8a8792ea3cd1934a52c52  harness-beacon.schema.json
-sha256: 913ed19b6d5cff072929fee974ba105de067634b011a7d6d556ab42b45d847b6  harness-beacon.conformance.json
+sha256: 0cb3eb43a85a56aa8058342fd457c11527cf5194d04bc72f3178aefb36ac3623  harness-beacon.schema.json
+sha256: 8e018af594fe171333a747ebdb71af0a2dd0b18facdf7f27fc167ab7a9283532  harness-beacon.conformance.json
