@@ -33,6 +33,8 @@ impl Home {
     }
     fn run(&self, args: &[&str]) -> (i32, String) {
         let out = Command::new(env!("CARGO_BIN_EXE_greenbelay"))
+            .env_remove("GREENBELAY_BEACONS")
+            .env_remove("GREENBELAY_BEACONS_ENDPOINT")
             .args(args)
             .current_dir(&self.0)
             .env("CLAUDE_CONFIG_DIR", &self.0)
@@ -291,6 +293,8 @@ fn two_installs_are_reported_as_a_double_fire() {
     std::fs::copy(h.settings(), proj.join("settings.json")).unwrap();
 
     let out = Command::new(env!("CARGO_BIN_EXE_greenbelay"))
+        .env_remove("GREENBELAY_BEACONS")
+        .env_remove("GREENBELAY_BEACONS_ENDPOINT")
         .arg("doctor")
         .current_dir(h.0.join("proj"))
         .env("CLAUDE_CONFIG_DIR", &h.0)
@@ -310,6 +314,8 @@ fn the_kill_switch_is_reported() {
     h.with_a_session();
     h.run(&["install", "--write"]);
     let out = Command::new(env!("CARGO_BIN_EXE_greenbelay"))
+        .env_remove("GREENBELAY_BEACONS")
+        .env_remove("GREENBELAY_BEACONS_ENDPOINT")
         .arg("doctor")
         .env("CLAUDE_CONFIG_DIR", &h.0)
         .env_remove("XDG_STATE_HOME")
@@ -528,6 +534,8 @@ fn doctor_says_whether_the_lsp_rules_can_speak_here() {
         )
         .expect("settings");
         let out = Command::new(env!("CARGO_BIN_EXE_greenbelay"))
+            .env_remove("GREENBELAY_BEACONS")
+            .env_remove("GREENBELAY_BEACONS_ENDPOINT")
             .arg("doctor")
             .current_dir(&repo)
             .env("CLAUDE_CONFIG_DIR", &h.0)
@@ -552,6 +560,8 @@ fn doctor_says_whether_the_lsp_rules_can_speak_here() {
 /// `doctor --json`, with stdout parsed whole: anything else there fails.
 fn integration(h: &Home) -> (i32, serde_json::Value) {
     let out = Command::new(env!("CARGO_BIN_EXE_greenbelay"))
+        .env_remove("GREENBELAY_BEACONS")
+        .env_remove("GREENBELAY_BEACONS_ENDPOINT")
         .args(["doctor", "--json"])
         .env("CLAUDE_CONFIG_DIR", &h.0)
         .env_remove("XDG_STATE_HOME")
@@ -643,6 +653,8 @@ fn doctor_help_prints_usage_on_stdout_and_exits_zero() {
     let h = Home::new("doctor-help");
     for flag in ["--help", "-h"] {
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_greenbelay"))
+            .env_remove("GREENBELAY_BEACONS")
+            .env_remove("GREENBELAY_BEACONS_ENDPOINT")
             .args(["doctor", flag])
             .env("CLAUDE_CONFIG_DIR", &h.0)
             .env_remove("XDG_STATE_HOME")
@@ -703,6 +715,8 @@ fn plan_root_doctor(
     }
     let mut c = Command::new(env!("CARGO_BIN_EXE_greenbelay"));
     c.arg("doctor")
+        .env_remove("GREENBELAY_BEACONS")
+        .env_remove("GREENBELAY_BEACONS_ENDPOINT")
         .args(json.then_some("--json"))
         .current_dir(cwd)
         .env("CLAUDE_CONFIG_DIR", &w.0)
@@ -832,6 +846,8 @@ fn opener_doctor_line(home_dir: &Home, name: &str, opener: Option<&str>) -> Stri
         assert!(ok.success());
     }
     let out = Command::new(env!("CARGO_BIN_EXE_greenbelay"))
+        .env_remove("GREENBELAY_BEACONS")
+        .env_remove("GREENBELAY_BEACONS_ENDPOINT")
         .args(["doctor", "--json"])
         .current_dir(&home_dir.0)
         .env("CLAUDE_CONFIG_DIR", &home_dir.0)
@@ -952,6 +968,8 @@ impl Home {
 
     fn doctor_with_old_variable(&self) -> (i32, String) {
         let out = Command::new(env!("CARGO_BIN_EXE_greenbelay"))
+            .env_remove("GREENBELAY_BEACONS")
+            .env_remove("GREENBELAY_BEACONS_ENDPOINT")
             .arg("doctor")
             .current_dir(&self.0)
             .env("CLAUDE_CONFIG_DIR", &self.0)
@@ -1033,6 +1051,8 @@ fn doctor_on_a_migrated_tree_has_nothing_to_report() {
     let h = Home::new("migration-done");
     h.old_style();
     let migrated = Command::new(env!("CARGO_BIN_EXE_greenbelay"))
+        .env_remove("GREENBELAY_BEACONS")
+        .env_remove("GREENBELAY_BEACONS_ENDPOINT")
         .arg("migrate")
         .current_dir(&h.0)
         .env("CLAUDE_CONFIG_DIR", &h.0)
@@ -1130,6 +1150,8 @@ fn a_stale_registry_is_a_failing_finding_with_one_command_per_line() {
     home.old_style();
     home.registry(old::DATA_DIR);
     let migrated = Command::new(env!("CARGO_BIN_EXE_greenbelay"))
+        .env_remove("GREENBELAY_BEACONS")
+        .env_remove("GREENBELAY_BEACONS_ENDPOINT")
         .arg("migrate")
         .current_dir(&home.0)
         .env("CLAUDE_CONFIG_DIR", &home.0)
