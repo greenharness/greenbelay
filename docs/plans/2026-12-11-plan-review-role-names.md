@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f49-greenbelay-plan-review-role-names
 repos: [greenbelay]
 ticket: decisions:follow-ups/f49-greenbelay-plan-review-role-names

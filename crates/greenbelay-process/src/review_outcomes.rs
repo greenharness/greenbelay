@@ -207,11 +207,16 @@ fn parse_findings(text: &str) -> Result<Vec<serde_json::Value>, String> {
             match s(key) {
                 Some(v) if allowed.contains(&v) => {}
                 other => {
+                    let hint = if key == "disposition" {
+                        " (the finding is named by its number in \"n\", not by text)"
+                    } else {
+                        ""
+                    };
                     return Err(format!(
-                        "finding {i}: unknown {key} {}; one of {}",
+                        "finding {i}: unknown {key} {}; one of {}{hint}",
                         other.unwrap_or("(missing)"),
                         allowed.join("|")
-                    ))
+                    ));
                 }
             }
         }
@@ -788,6 +793,20 @@ fn record_locked(
             transcript.display()
         ));
     }
+    // The agent's name stands for its role: resolve every stdin role before
+    // any ledger line is written, and store the resolved one.
+    let known: Vec<String> = found.iter().map(|l| l.role.clone()).collect();
+    let mut resolved: Vec<serde_json::Value> = Vec::with_capacity(findings.len());
+    for (i, f) in findings.iter().enumerate() {
+        let mut f = f.clone();
+        if let Some(given) = f.get("role").and_then(|r| r.as_str()) {
+            let role = plan_review::resolve_role(given, &known)
+                .map_err(|why| format!("finding {i}: {why}"))?;
+            f["role"] = role.into();
+        }
+        resolved.push(f);
+    }
+    let findings = &resolved[..];
     // A round is a body: numbered in the order bodies first appear.
     let mut shas: Vec<&str> = Vec::new();
     for l in &found {
@@ -1867,5 +1886,20 @@ mod tests {
     fn a_numbered_line_after_the_measure_heading_is_ignored() {
         let r = "Findings:\n1. [medium] a\nWhat I would measure:\n2. [high] b\n3. junk\n";
         assert_eq!(findings_of(r), (vec![(1, Severity::Medium)], 0));
+    }
+
+    #[test]
+    fn a_bad_disposition_says_the_finding_is_named_by_n() {
+        let err =
+            super::parse_findings(r#"[{"role":"unix","severity":"low","disposition":"fixed it"}]"#)
+                .unwrap_err();
+        assert_eq!(
+            err,
+            "finding 0: unknown disposition fixed it; one of accepted|rejected|decision (the finding is named by its number in \"n\", not by text)"
+        );
+        let sev =
+            super::parse_findings(r#"[{"role":"unix","severity":"x","disposition":"accepted"}]"#)
+                .unwrap_err();
+        assert!(!sev.contains("\"n\""), "{sev}");
     }
 }

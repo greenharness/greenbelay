@@ -2608,8 +2608,102 @@ pub fn agent_for(role: &str) -> (String, Option<&str>) {
     }
 }
 
+/// The role a person or script named, as one of `known` (the completed
+/// reviewers' roles). The agent's name stands for its role
+/// (`plan-review-unix` is `unix`), and `language` for the one `lang:<x>`
+/// among `known`. A refusal lists what is accepted, on one line.
+pub fn resolve_role(given: &str, known: &[String]) -> Result<String, String> {
+    let mut known: Vec<&str> = known.iter().map(String::as_str).collect();
+    known.sort_unstable();
+    known.dedup();
+    if known.contains(&given) {
+        return Ok(given.to_string());
+    }
+    let bare = given.strip_prefix(AGENT_PREFIX).unwrap_or(given);
+    if known.contains(&bare) {
+        return Ok(bare.to_string());
+    }
+    let list = |roles: &[&str]| {
+        roles
+            .iter()
+            .map(|r| format!("`{r}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if bare == "language" {
+        let langs: Vec<&str> = known
+            .iter()
+            .copied()
+            .filter(|r| r.starts_with("lang:"))
+            .collect();
+        return match langs.as_slice() {
+            [one] => Ok((*one).to_string()),
+            [] => Err("this plan has no lang: reviewer".to_string()),
+            many => Err(format!(
+                "`language` is ambiguous; use one of {}",
+                list(many)
+            )),
+        };
+    }
+    let accepted = if known.is_empty() {
+        format!(
+            "{}, `lang:<language>`, for example `lang:rust`",
+            list(NAMED_ROLES)
+        )
+    } else {
+        list(&known)
+    };
+    Err(format!(
+        "{given:?} is not a reviewer of this plan; one of {accepted}"
+    ))
+}
+
 #[cfg(test)]
 mod tests {
+    use super::resolve_role;
+
+    fn known(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn resolve_role_takes_the_role_or_the_agent_name() {
+        let k = known(&["backend", "unix", "lang:rust", "unix"]);
+        assert_eq!(resolve_role("unix", &k).unwrap(), "unix");
+        assert_eq!(resolve_role("plan-review-unix", &k).unwrap(), "unix");
+        assert_eq!(resolve_role("lang:rust", &k).unwrap(), "lang:rust");
+        assert_eq!(
+            resolve_role("plan-review-language", &k).unwrap(),
+            "lang:rust"
+        );
+        assert_eq!(resolve_role("language", &k).unwrap(), "lang:rust");
+    }
+
+    #[test]
+    fn resolve_role_refuses_with_the_accepted_list() {
+        let two = known(&["lang:go", "backend", "lang:rust", "lang:rust"]);
+        assert_eq!(
+            resolve_role("language", &two).unwrap_err(),
+            "`language` is ambiguous; use one of `lang:go`, `lang:rust`"
+        );
+        // an exact role beats the alias
+        assert_eq!(resolve_role("lang:rust", &two).unwrap(), "lang:rust");
+        assert_eq!(
+            resolve_role("language", &known(&["backend"])).unwrap_err(),
+            "this plan has no lang: reviewer"
+        );
+        assert_eq!(
+            resolve_role("nope", &two).unwrap_err(),
+            "\"nope\" is not a reviewer of this plan; one of `backend`, `lang:go`, `lang:rust`"
+        );
+        let none = resolve_role("nope", &[]).unwrap_err();
+        assert!(
+            none.contains("`unix`") && none.contains("`lang:rust`"),
+            "{none}"
+        );
+        assert!(!resolve_role("a\nb", &two).unwrap_err().contains('\n'));
+    }
+
     /// `steps:N` sits after `words:` (and its round-1 suffix) and before
     /// `merge-candidates:`, and is printed even when zero.
     #[test]
