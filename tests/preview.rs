@@ -2593,3 +2593,217 @@ fn a_mixed_push_stays_held_in_both_orders_and_journals_no_programme() {
         assert!(!w.journal().contains(" programme "), "{}", w.journal());
     }
 }
+
+// a drive's branch with no ticket plan (t33)
+
+/// `map_on_main`, then the drive's branch `prog/p/t01` instead of `feat/x`.
+fn drive_branch(w: &World, files: &[(&str, &str)]) {
+    map_on_main(w, files);
+    git(&w.work, &["checkout", "-q", "-B", "prog/p/t01"]);
+}
+
+/// The hook's exit code, stdout and stderr for `git push -u origin
+/// prog/p/t01`, under its own tool use id.
+fn drive_push(w: &World, id: &str) -> (i32, String, String) {
+    let payload = serde_json::json!({
+        "hook_event_name": "PreToolUse", "tool_name": "Bash",
+        "cwd": w.work, "session_id": "s", "prompt_id": "p1",
+        "tool_use_id": id, "permission_mode": "default",
+        "tool_input": {"command": "git push -u origin prog/p/t01"}
+    });
+    w.run(&["hook"], Some(&payload.to_string()))
+}
+
+/// The plan remedy on stdout and stderr, never the person-approval one.
+fn assert_plan_remedy(w: &World, id: &str) -> String {
+    let (_, out, err) = drive_push(w, id);
+    assert!(out.contains("greenbelay/push-preview"), "{out} {err}");
+    assert!(
+        out.contains("No plan on prog/p/t01 names its ticket"),
+        "{out}"
+    );
+    for text in [&out, &err] {
+        assert!(!text.contains("preview register"), "{text}");
+        assert!(!text.contains("[preview "), "{text}");
+    }
+    assert!(
+        err.contains("cause: No plan on prog/p/t01 names its ticket"),
+        "{err}"
+    );
+    assert!(err.contains("fix: "), "{err}");
+    assert!(!err.contains("fatal:"), "no git noise: {err}");
+    assert!(
+        w.journal().contains("ticket-plan-missing prog/p/t01"),
+        "{}",
+        w.journal()
+    );
+    let fix = err.split("fix: ").nth(1).unwrap_or_default().to_string();
+    assert!(
+        fix.contains("then land again (amont land, or git push <remote> prog/p/t01"),
+        "{fix}"
+    );
+    fix
+}
+
+fn assert_drive_covered(w: &World, id: &str) {
+    let (code, out, err) = drive_push(w, id);
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(!out.contains("greenbelay/push-preview"), "{out} {err}");
+    let journal = w.journal();
+    let line = journal
+        .lines()
+        .rfind(|l| l.contains(" programme "))
+        .unwrap_or_else(|| panic!("a programme line: {journal}"));
+    assert!(line.contains("app:p/t01"), "{line}");
+}
+
+/// Run each command line of a remedy verbatim in the work checkout, with no
+/// editor configured and stdin closed.
+fn run_remedy(w: &World, fix: &str) {
+    let commands: Vec<&str> = fix
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("git ") || l.starts_with("GIT_"))
+        .collect();
+    assert!(!commands.is_empty(), "{fix}");
+    for c in commands {
+        let out = Command::new("sh")
+            .args(["-c", c])
+            .current_dir(&w.work)
+            .env("GIT_CONFIG_GLOBAL", w.root.join("global"))
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env_remove("GIT_EDITOR")
+            .env_remove("GIT_SEQUENCE_EDITOR")
+            .env_remove("EDITOR")
+            .env_remove("VISUAL")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{c}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+const MAP_AND_TICKET: [(&str, &str); 2] = [
+    ("docs/programmes/p/map.md", APPROVED_MAP),
+    ("docs/programmes/p/t01.md", OPEN_TICKET),
+];
+
+#[test]
+fn a_drive_branch_with_no_plan_gets_the_plan_remedy_and_following_it_covers() {
+    let w = World::new("drive-no-plan");
+    drive_branch(&w, &MAP_AND_TICKET);
+    w.commit("app/routes/home.tsx", "export default 1\n");
+    let fix = assert_plan_remedy(&w, "push1");
+    assert!(
+        fix.contains("Add docs/plans/<YYYY-MM-DD>-<plan-slug>.md"),
+        "{fix}"
+    );
+    assert!(fix.contains("`ticket: app:p/t01`"), "{fix}");
+
+    w.commit(
+        "docs/plans/2026-12-11-small.md",
+        "---\nstatus: active\nticket: app:p/t01\n---\n\n# Small\n",
+    );
+    assert_drive_covered(&w, "push2");
+}
+
+#[test]
+fn a_drive_branch_whose_plan_names_no_ticket_is_told_to_fix_the_adding_commit() {
+    let w = World::new("drive-plan-no-ticket");
+    drive_branch(&w, &MAP_AND_TICKET);
+    let plan = "docs/plans/2026-12-11-small.md";
+    w.commit(plan, "---\nstatus: active\n---\n\n# Small\n");
+    w.commit("app/routes/home.tsx", "export default 1\n");
+    let fix = assert_plan_remedy(&w, "push1");
+    assert!(
+        fix.contains(&format!("reads {plan} as the commit that added it")),
+        "{fix}"
+    );
+    assert!(fix.contains("`ticket: app:p/t01`"), "{fix}");
+    assert!(
+        fix.contains("\n  git commit --fixup="),
+        "one command per line: {fix}"
+    );
+
+    // A later commit naming the ticket does not count: the pass reads the
+    // plan as its adding commit wrote it.
+    let named = "---\nstatus: active\nticket: app:p/t01\n---\n\n# Small\n";
+    w.commit(plan, named);
+    assert_plan_remedy(&w, "push2");
+
+    // Following the remedy verbatim does.
+    git(&w.work, &["reset", "-q", "--hard", "HEAD~1"]);
+    std::fs::write(w.work.join(plan), named).unwrap();
+    run_remedy(&w, &fix);
+    assert_eq!(git(&w.work, &["status", "--porcelain"]), "");
+    assert_drive_covered(&w, "push3");
+}
+
+#[test]
+fn a_drive_branch_whose_plan_names_its_ticket_is_covered() {
+    let w = World::new("drive-plan-ticket");
+    drive_branch(&w, &MAP_AND_TICKET);
+    land_plan_naming(&w, "app:p/t01");
+    assert_drive_covered(&w, "push1");
+    assert!(
+        !w.journal().contains("ticket-plan-missing"),
+        "{}",
+        w.journal()
+    );
+}
+
+#[test]
+fn a_drive_branch_carrying_a_picked_mockup_is_held_with_the_plan_remedy() {
+    let w = World::new("drive-mockup");
+    drive_branch(&w, &MAP_AND_TICKET);
+    mockup_branch(&w);
+    let (_, out, _) = drive_push(&w, "push1");
+    assert!(out.contains("\"deny\""), "held: {out}");
+    assert_plan_remedy(&w, "push2");
+}
+
+#[test]
+fn with_no_map_on_the_default_branch_the_remedy_names_where_the_repo_comes_from() {
+    let w = World::new("drive-no-map");
+    drive_branch(&w, &[]);
+    w.commit("app/routes/home.tsx", "export default 1\n");
+    let fix = assert_plan_remedy(&w, "push1");
+    assert!(
+        fix.contains("`ticket: <repo-holding-the-map>:p/t01`"),
+        "{fix}"
+    );
+    assert!(
+        fix.contains("is the repository holding docs/programmes/p/map.md"),
+        "{fix}"
+    );
+    assert!(!fix.contains("<map-repo>"), "{fix}");
+}
+
+#[test]
+fn a_drive_branch_with_no_remote_and_a_feature_branch_keep_the_approval_remedy() {
+    let w = World::new("drive-no-remote");
+    drive_branch(&w, &MAP_AND_TICKET);
+    w.commit("app/routes/home.tsx", "export default 1\n");
+    git(&w.work, &["remote", "remove", "origin"]);
+    let (_, out, err) = drive_push(&w, "push1");
+    assert!(!out.contains("No plan on prog/"), "{out} {err}");
+    assert!(
+        !w.journal().contains("ticket-plan-missing"),
+        "{}",
+        w.journal()
+    );
+
+    let w = World::new("feature-no-plan");
+    w.commit("app/routes/home.tsx", "export default 1\n");
+    let (out, _) = push_of(&w, "feat/x");
+    assert!(out.contains("preview register"), "{out}");
+    assert!(
+        !w.journal().contains("ticket-plan-missing"),
+        "{}",
+        w.journal()
+    );
+}

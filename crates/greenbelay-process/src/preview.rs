@@ -36,7 +36,7 @@
 //! whether the call arrived pre-answered; a pre-answered marked question never
 //! approves, and under `deny` it is refused before it runs.
 
-use crate::programme::{programme_of, Cause};
+use crate::programme::{missing_ticket_plan, programme_of, Cause};
 use crate::repo_read::{checkout_names, first_plan, git};
 use greenbelay_guard::names::BIN;
 use std::path::{Path, PathBuf};
@@ -472,11 +472,20 @@ pub fn is_comment_line(line: &str) -> bool {
 }
 
 /// Why a push needs a preview it does not have.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Needs {
     /// An unapproved interface change; `mockup` when the commit carries a
     /// picked mockup (or cannot be told apart from one), held at deny.
     Unapproved { mockup: bool },
+    /// An unapproved interface change on a drive's `prog/<slug>/<id>`
+    /// branch whose first plan names no `ticket:`: the plan is the fix, not a
+    /// person's approval, which a drive cannot ask for (t33).
+    TicketPlan {
+        mockup: bool,
+        branch: String,
+        reason: String,
+        fix: String,
+    },
     /// Under deny, a push whose shape cannot be read, held so that `--all`
     /// is not the way around the gate. Not a missing approval: saying so
     /// sent a session looking for one it did not need (2026-10-08).
@@ -530,12 +539,25 @@ pub fn needs_preview(
                         any_ui = true;
                         programmes.push(detail);
                     }
-                    Standing::Approval { mockup, cause } => {
+                    Standing::Approval {
+                        mockup,
+                        cause,
+                        missing_plan,
+                    } => {
                         any_ui = true;
                         if !approved(&repo, &t.src) {
-                            if let Some(cause) = cause {
+                            if let Some(cause) = &cause {
                                 eprintln!("cause: {}", cause.cause);
                                 eprintln!("fix: {}", cause.fix);
+                            }
+                            if let (true, Some(cause)) = (missing_plan, cause) {
+                                let branch = t.dst.strip_prefix("refs/heads/").unwrap_or(&t.dst);
+                                return Ok(Needs::TicketPlan {
+                                    mockup,
+                                    branch: branch.to_string(),
+                                    reason: cause.cause,
+                                    fix: cause.fix,
+                                });
                             }
                             return Ok(Needs::Unapproved { mockup });
                         }
@@ -571,6 +593,9 @@ enum Standing {
         mockup: bool,
         /// Why a programme ticket the plan names does not cover the push.
         cause: Option<Cause>,
+        /// `cause` is a drive branch's missing ticket plan: its fix replaces
+        /// the person-approval remedy (t33).
+        missing_plan: bool,
     },
     /// The landed plan names an open ticket of an approved or standing
     /// programme map (ADR-0098); the journal detail.
@@ -584,10 +609,10 @@ fn standing(repo: &Path, t: &Target) -> Option<Standing> {
     if !carries_ui(repo, t)? {
         return Some(Standing::NoUi);
     }
-    let cause = match programme_of(repo, &t.src) {
+    let (cause, no_ticket) = match programme_of(repo, &t.src) {
         Ok(Some(pass)) => return Some(Standing::Programme(pass.detail())),
-        Ok(None) => None,
-        Err(cause) => Some(cause),
+        Ok(None) => (None, true),
+        Err(cause) => (Some(cause), false),
     };
     let screens = mockup_screens(repo, &t.src);
     if matches!(&screens, Ok(s) if s.is_empty()) {
@@ -595,9 +620,18 @@ fn standing(repo: &Path, t: &Target) -> Option<Standing> {
             return Some(Standing::Evidence(detail));
         }
     }
+    // Only on the path to an approval, after the evidence return: a drive's
+    // branch with no ticket plan gets the plan as its fix.
+    let missing = if no_ticket {
+        missing_ticket_plan(repo, &t.dst, &t.src)
+    } else {
+        None
+    };
+    let missing_plan = missing.is_some();
     Some(Standing::Approval {
         mockup: screens.map_or(true, |s| !s.is_empty()),
-        cause,
+        cause: cause.or(missing),
+        missing_plan,
     })
 }
 
