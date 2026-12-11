@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f48-greenbelay-doctor-missing-hook-block
 repos: [greenbelay]
 adrs: []
@@ -35,9 +35,9 @@ liveness tests rely on. No change to `install`.
 
 | Input | Expected | Actual |
 | --- | --- | --- |
-| each entry removed in turn, `greenbelay doctor` | `missing: <event> <matcher>` | |
-| two settings files, one block in neither | the two-files warning and the missing name | |
-| `cargo test --test doctor` | pass | |
+| each of the `TARGETS` entries removed in turn, `greenbelay doctor` | `missing: <event> <matcher>` | named for every entry (`every_shipped_hook_entry_is_named_when_missing`) |
+| two settings files, `PreToolUse Grep` in neither | the two-files warning and the missing name | old code: test red, the warning lacks the name; new code: green |
+| `cargo test --test doctor` | pass | exit 0 |
 
 ## Decision log
 

@@ -626,10 +626,26 @@ fn configured(installs: &[Install]) -> Finding {
     // installs mean the guard runs twice per command — every reason printed
     // twice, every journal line doubled.
     if files.len() > 1 {
+        // The missing entries are read over the union of the files: hooks
+        // merge, so a block present in either one counts, and a block in
+        // neither is still lost.
+        let missing = missing_entries(installs);
+        let also = if missing.is_empty() {
+            String::new()
+        } else {
+            format!(
+                concat!(
+                    "\n      missing: {}. Re-run `",
+                    crate::bin!(),
+                    " install --write` once the extra file is gone"
+                ),
+                missing.join(", ")
+            )
+        };
         return Finding::warn(
             format!("installed in {} settings files", files.len()),
             format!(
-                "hooks merge across files rather than overriding, so this runs twice:\n      {}",
+                "hooks merge across files rather than overriding, so this runs twice:\n      {}{also}",
                 files
                     .iter()
                     .map(|p| p.display().to_string())
