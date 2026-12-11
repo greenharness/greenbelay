@@ -394,35 +394,59 @@ pub(crate) fn missing_ticket_plan(repo: &Path, dst: &str, commit: &str) -> Optio
         None => (
             format!("<repo-holding-the-map>:{slug}/{id}"),
             format!(
-                " (<repo-holding-the-map> is the repository holding docs/programmes/{slug}/map.md)"
+                "\n<repo-holding-the-map> is the repository holding docs/programmes/{slug}/map.md."
             ),
         ),
     };
-    let land = format!(
-        "then land again (amont land, or git push <remote> prog/{slug}/{id}; \
-         --force-with-lease if the branch is already on the remote)"
-    );
+    let branch = format!("prog/{slug}/{id}");
     let cause = format!(
-        "No plan on prog/{slug}/{id} names its ticket, so the programme pass cannot cover this push."
+        "No plan on {branch} names its ticket, so the programme pass cannot cover this push."
     );
     let fix = match first_plan(repo, &from, commit) {
         None => format!(
             "Add docs/plans/<YYYY-MM-DD>-<plan-slug>.md as the branch's first plan, with \
-             `ticket: {key}` in its front matter{where_map}, commit it, {land}."
+             `ticket: {key}` in its front matter, and commit it.\n\
+             Then land again: amont land (or git push <remote> {branch}).{where_map}"
         ),
         Some((added, path)) => {
+            // `programme_of` also answers `Ok(None)` when the plan cannot be
+            // read: say nothing about a plan that cannot be read, or that
+            // names a ticket after all.
+            let text =
+                greenbelay_guard::git::stdout_in(repo, &["show", &format!("{added}:{path}")])?;
+            let (front, _) = crate::plans::split_front_matter(&text);
+            if crate::plans::field(front, "ticket").is_some_and(|k| !k.is_empty()) {
+                return None;
+            }
             let sha = short_sha(&added);
             let merge_base = short_sha(&from);
+            let word = shell_word(&path);
             format!(
                 "The programme pass reads {path} as the commit that added it ({sha}), so a later \
-                 edit does not count. Add `ticket: {key}` to its front matter{where_map} in that \
-                 commit:\n  git add {path}\n  git commit --fixup={sha}\n  GIT_SEQUENCE_EDITOR=true git rebase -i \
-                 --autosquash {merge_base}\nthen {land}.",
-                land = land.trim_start_matches("then ")
+                 edit does not count. Add `ticket: {key}` to its front matter in that commit:\n  \
+                 git add {word}\n  git commit --fixup={sha}\n  \
+                 GIT_SEQUENCE_EDITOR=true git rebase -i --autosquash {merge_base}\n\
+                 If the rebase stops on a conflict, resolve it or run git rebase --abort; push \
+                 only once git status is clean.\n\
+                 Then land again: amont land (or git push --force-with-lease <remote> {branch} \
+                 if the branch is already on the remote).{where_map}"
             )
         }
     };
     Some(Cause { cause, fix })
+}
+
+/// `s` as one POSIX shell word: as it is when it holds only safe bytes,
+/// else single-quoted.
+fn shell_word(s: &str) -> String {
+    if !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'))
+    {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
 }
 
 fn short_sha(sha: &str) -> &str {
@@ -619,6 +643,16 @@ mod tests {
         assert_eq!(programme_branch("refs/heads/prog/A/t01"), None);
         assert_eq!(programme_branch("refs/heads/feat/x"), None);
         assert_eq!(programme_branch("refs/tags/prog/p/t01"), None);
+    }
+
+    #[test]
+    fn a_path_is_quoted_only_when_the_shell_would_split_it() {
+        assert_eq!(
+            shell_word("docs/plans/2026-12-11-a.md"),
+            "docs/plans/2026-12-11-a.md"
+        );
+        assert_eq!(shell_word("docs/plans/a b.md"), "'docs/plans/a b.md'");
+        assert_eq!(shell_word("docs/plans/it's.md"), r"'docs/plans/it'\''s.md'");
     }
 
     fn spawn(program: &str, args: &[&str]) -> std::process::Child {

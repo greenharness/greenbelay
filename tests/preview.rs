@@ -2639,7 +2639,7 @@ fn assert_plan_remedy(w: &World, id: &str) -> String {
     );
     let fix = err.split("fix: ").nth(1).unwrap_or_default().to_string();
     assert!(
-        fix.contains("then land again (amont land, or git push <remote> prog/p/t01"),
+        fix.contains("Then land again: amont land (or git push"),
         "{fix}"
     );
     fix
@@ -2703,6 +2703,10 @@ fn a_drive_branch_with_no_plan_gets_the_plan_remedy_and_following_it_covers() {
         "{fix}"
     );
     assert!(fix.contains("`ticket: app:p/t01`"), "{fix}");
+    assert!(
+        !fix.contains("--force-with-lease"),
+        "a plan commit fast-forwards: {fix}"
+    );
 
     w.commit(
         "docs/plans/2026-12-11-small.md",
@@ -2728,6 +2732,8 @@ fn a_drive_branch_whose_plan_names_no_ticket_is_told_to_fix_the_adding_commit() 
         fix.contains("\n  git commit --fixup="),
         "one command per line: {fix}"
     );
+    assert!(fix.contains("--force-with-lease"), "{fix}");
+    assert!(fix.contains("git rebase --abort"), "{fix}");
 
     // A later commit naming the ticket does not count: the pass reads the
     // plan as its adding commit wrote it.
@@ -2791,6 +2797,7 @@ fn a_drive_branch_with_no_remote_and_a_feature_branch_keep_the_approval_remedy()
     git(&w.work, &["remote", "remove", "origin"]);
     let (_, out, err) = drive_push(&w, "push1");
     assert!(!out.contains("No plan on prog/"), "{out} {err}");
+    assert!(out.contains("preview register"), "{out} {err}");
     assert!(
         !w.journal().contains("ticket-plan-missing"),
         "{}",

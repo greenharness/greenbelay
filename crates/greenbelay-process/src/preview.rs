@@ -539,27 +539,28 @@ pub fn needs_preview(
                         any_ui = true;
                         programmes.push(detail);
                     }
-                    Standing::Approval {
-                        mockup,
-                        cause,
-                        missing_plan,
-                    } => {
+                    Standing::Approval { mockup, blocker } => {
                         any_ui = true;
                         if !approved(&repo, &t.src) {
-                            if let Some(cause) = &cause {
-                                eprintln!("cause: {}", cause.cause);
-                                eprintln!("fix: {}", cause.fix);
-                            }
-                            if let (true, Some(cause)) = (missing_plan, cause) {
-                                let branch = t.dst.strip_prefix("refs/heads/").unwrap_or(&t.dst);
-                                return Ok(Needs::TicketPlan {
+                            let Some(blocker) = blocker else {
+                                return Ok(Needs::Unapproved { mockup });
+                            };
+                            let cause = blocker.cause();
+                            eprintln!("cause: {}", cause.cause);
+                            eprintln!("fix: {}", cause.fix);
+                            return Ok(match blocker {
+                                Blocker::Ticket(_) => Needs::Unapproved { mockup },
+                                Blocker::MissingPlan(cause) => Needs::TicketPlan {
                                     mockup,
-                                    branch: branch.to_string(),
+                                    branch: t
+                                        .dst
+                                        .strip_prefix("refs/heads/")
+                                        .unwrap_or(&t.dst)
+                                        .to_string(),
                                     reason: cause.cause,
                                     fix: cause.fix,
-                                });
-                            }
-                            return Ok(Needs::Unapproved { mockup });
+                                },
+                            });
                         }
                     }
                 }
@@ -591,15 +592,30 @@ enum Standing {
     /// a picked mockup's screens are listed or cannot be listed.
     Approval {
         mockup: bool,
-        /// Why a programme ticket the plan names does not cover the push.
-        cause: Option<Cause>,
-        /// `cause` is a drive branch's missing ticket plan: its fix replaces
-        /// the person-approval remedy (t33).
-        missing_plan: bool,
+        /// Why the programme pass does not cover the push, when it can say.
+        blocker: Option<Blocker>,
     },
     /// The landed plan names an open ticket of an approved or standing
     /// programme map (ADR-0098); the journal detail.
     Programme(String),
+}
+
+/// Why the programme pass does not cover a push.
+enum Blocker {
+    /// The plan names a ticket the pass rejects; the person-approval remedy
+    /// stays beside its fix.
+    Ticket(Cause),
+    /// A drive's `prog/<slug>/<id>` branch whose first plan names no
+    /// `ticket:`: the plan is the fix, not a person's approval (t33).
+    MissingPlan(Cause),
+}
+
+impl Blocker {
+    fn cause(&self) -> &Cause {
+        match self {
+            Blocker::Ticket(c) | Blocker::MissingPlan(c) => c,
+        }
+    }
 }
 
 /// The standing of a branch target, or `None` when its files cannot be
@@ -609,10 +625,10 @@ fn standing(repo: &Path, t: &Target) -> Option<Standing> {
     if !carries_ui(repo, t)? {
         return Some(Standing::NoUi);
     }
-    let (cause, no_ticket) = match programme_of(repo, &t.src) {
+    let ticket = match programme_of(repo, &t.src) {
         Ok(Some(pass)) => return Some(Standing::Programme(pass.detail())),
-        Ok(None) => (None, true),
-        Err(cause) => (Some(cause), false),
+        Ok(None) => None,
+        Err(cause) => Some(Blocker::Ticket(cause)),
     };
     let screens = mockup_screens(repo, &t.src);
     if matches!(&screens, Ok(s) if s.is_empty()) {
@@ -622,16 +638,13 @@ fn standing(repo: &Path, t: &Target) -> Option<Standing> {
     }
     // Only on the path to an approval, after the evidence return: a drive's
     // branch with no ticket plan gets the plan as its fix.
-    let missing = if no_ticket {
-        missing_ticket_plan(repo, &t.dst, &t.src)
-    } else {
-        None
+    let blocker = match ticket {
+        Some(ticket) => Some(ticket),
+        None => missing_ticket_plan(repo, &t.dst, &t.src).map(Blocker::MissingPlan),
     };
-    let missing_plan = missing.is_some();
     Some(Standing::Approval {
         mockup: screens.map_or(true, |s| !s.is_empty()),
-        cause: cause.or(missing),
-        missing_plan,
+        blocker,
     })
 }
 
