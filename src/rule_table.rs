@@ -163,6 +163,29 @@ mod tests {
         }
     }
 
+    /// A rule capped below `deny` journals `advised` or `watched`, never
+    /// `denied`, whatever the machine's config or `denyAgents` asks for: the
+    /// journal's counts read the outcome (follow-ups f47). One check per rule
+    /// of the table, so a new capped rule is covered without a line here.
+    #[test]
+    fn a_capped_rule_never_journals_denied() {
+        use greenbelay_guard::rules::Stance;
+        let agent = greenbelay_guard::lsp::Agent::Named("x".to_string());
+        let mut capped = 0;
+        for r in RULES.iter().filter(|r| r.max_stance < Stance::Deny) {
+            capped += 1;
+            let asked = greenbelay_guard::stance::ladder(r, Some(Stance::Deny));
+            let raised = greenbelay_guard::stance::raise_for(r, Stance::Advise, &agent, || {
+                vec!["*".to_string()]
+            });
+            for stance in [asked, raised] {
+                assert!(stance <= r.max_stance, "`{}` resolves to {stance:?}", r.id);
+                assert_ne!(crate::hook::outcome_of(stance), "denied", "`{}`", r.id);
+            }
+        }
+        assert!(capped > 0, "no capped rule found: the test checks nothing");
+    }
+
     /// A rule without a compiled-in corpus would show "0 reviewed cases"
     /// from every installed copy — the exact failure this table exists to
     /// end — while passing the test suite, which reads the files.

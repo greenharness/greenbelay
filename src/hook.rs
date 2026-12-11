@@ -3209,7 +3209,7 @@ fn first_telling(rule: &Rule, session: &str, key: &str, cwd: &std::path::Path, m
     }
 }
 
-fn outcome_of(stance: Stance) -> &'static str {
+pub(crate) fn outcome_of(stance: Stance) -> &'static str {
     match stance {
         Stance::Observe => "watched",
         Stance::Advise => "advised",
