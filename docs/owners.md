@@ -66,7 +66,8 @@ greenbelay owner show [--worktree <p> | --ticket <repo>/<prog>/<id>] [--json]
 it is (ticket only)` on stderr. A ticket is worked in a linked worktree, so a
 driver claiming from the main checkout does not take it. From a linked
 worktree, `claim` takes the worktree, then the ticket. `claim` and `release`
-name the session by `CLAUDE_CODE_SESSION_ID` when it is set, since after a
+name the session by `CLAUDE_CODE_SESSION_ID` when it is set to an id
+(letters, digits, `-`; anything else is said on stderr and set aside), since after a
 `/clear` the registry can still name the session before it; the process
 (pid, start, name) is the registered one.
 

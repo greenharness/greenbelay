@@ -181,16 +181,40 @@ fn resolve_host() -> Result<host_session::HostSession, u8> {
 /// ancestor's pid, start and name stay, so liveness still reads the process.
 fn acting_session() -> Result<host_session::HostSession, u8> {
     let mut host = resolve_host()?;
-    if let Some(current) = std::env::var("CLAUDE_CODE_SESSION_ID")
-        .ok()
-        .map(|value| value.trim().to_owned())
-        .filter(|value| {
-            !value.is_empty() && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-        })
-    {
-        host.session = current;
+    match session_from_env(std::env::var_os("CLAUDE_CODE_SESSION_ID")) {
+        FromEnv::Id(current) => host.session = current,
+        FromEnv::Unset => {}
+        FromEnv::Malformed => eprintln!(
+            "CLAUDE_CODE_SESSION_ID is not a session id; using the registry's session {}",
+            host.session
+        ),
     }
     Ok(host)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum FromEnv {
+    Id(String),
+    Unset,
+    Malformed,
+}
+
+/// `CLAUDE_CODE_SESSION_ID` read as a session id: unset or blank is
+/// `Unset`; anything but letters, digits and `-` is `Malformed`.
+fn session_from_env(value: Option<std::ffi::OsString>) -> FromEnv {
+    let Some(value) = value else {
+        return FromEnv::Unset;
+    };
+    let Some(text) = value.to_str().map(str::trim) else {
+        return FromEnv::Malformed;
+    };
+    if text.is_empty() {
+        FromEnv::Unset
+    } else if text.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        FromEnv::Id(text.to_owned())
+    } else {
+        FromEnv::Malformed
+    }
 }
 
 /// Why no session was found: off unix the cause is the platform.
@@ -269,17 +293,20 @@ fn with_options(args: &[String], allowed: &[&str], run: fn(Options) -> u8) -> u8
     }
 }
 
-fn targets(options: &Options) -> Result<Vec<Target>, u8> {
+/// What to act on, and whether the main checkout was left out of it (said
+/// once the command goes on to act).
+fn targets(options: &Options) -> Result<(Vec<Target>, bool), u8> {
     let ticket = match &options.ticket {
         Some(text) => Some(ticket_key(text).map_err(|why| usage(&why))?),
         None => None,
     };
     let cwd = std::env::current_dir().ok();
+    let mut left_main_checkout = false;
     let worktree = match ticket {
         Some(_) => match cwd.as_deref().map(worktree_beside_ticket) {
             Some(Beside::Worktree(root)) => Some(root),
             Some(Beside::MainCheckout) => {
-                eprintln!("main checkout left as it is (ticket only)");
+                left_main_checkout = true;
                 None
             }
             Some(Beside::NoRepository) | None => None,
@@ -293,7 +320,13 @@ fn targets(options: &Options) -> Result<Vec<Target>, u8> {
         (None, None) => return Err(fail("not inside a git worktree; name a --ticket")),
     }
     targets.extend(ticket.map(Target::Ticket));
-    Ok(targets)
+    Ok((targets, left_main_checkout))
+}
+
+fn say_main_checkout_left(left: bool) {
+    if left {
+        eprintln!("main checkout left as it is (ticket only)");
+    }
 }
 
 fn describe_holder(owner: &Owner) -> String {
@@ -343,8 +376,8 @@ fn refuse(target: &Target, owner: &Owner, state: &State) -> u8 {
 }
 
 fn claim(options: Options) -> u8 {
-    let targets = match targets(&options) {
-        Ok(targets) => targets,
+    let (targets, left_main_checkout) = match targets(&options) {
+        Ok(found) => found,
         Err(code) => return code,
     };
     let Some(store) = Store::ambient() else {
@@ -354,6 +387,7 @@ fn claim(options: Options) -> u8 {
         Ok(host) => host,
         Err(code) => return code,
     };
+    say_main_checkout_left(left_main_checkout);
     let contest = if options.steal {
         Contest::Steal
     } else {
@@ -438,8 +472,8 @@ fn claim(options: Options) -> u8 {
 }
 
 fn release_command(options: Options) -> u8 {
-    let targets = match targets(&options) {
-        Ok(targets) => targets,
+    let (targets, left_main_checkout) = match targets(&options) {
+        Ok(found) => found,
         Err(code) => return code,
     };
     let Some(store) = Store::ambient() else {
@@ -449,6 +483,7 @@ fn release_command(options: Options) -> u8 {
         Ok(host) => host,
         Err(code) => return code,
     };
+    say_main_checkout_left(left_main_checkout);
     let now = seconds_now();
     for target in &targets {
         let slot = match target {
@@ -723,12 +758,27 @@ fn who_usage(message: &str) -> u8 {
 
 #[cfg(test)]
 mod no_session_tests {
-    use super::{no_session_message, Platform};
+    use super::{no_session_message, session_from_env, FromEnv, Platform};
 
     #[test]
     fn off_unix_the_message_names_the_platform_not_a_missing_session() {
         assert!(no_session_message(Platform::Other).contains("unix only"));
         assert!(!no_session_message(Platform::Other).contains("no Claude Code session"));
+    }
+
+    #[test]
+    fn the_session_in_the_environment_is_read_as_an_id_or_set_aside() {
+        use std::ffi::OsString;
+        assert_eq!(session_from_env(None), FromEnv::Unset);
+        assert_eq!(session_from_env(Some(OsString::from("  "))), FromEnv::Unset);
+        assert_eq!(
+            session_from_env(Some(OsString::from(" b0022782-b740 "))),
+            FromEnv::Id("b0022782-b740".to_owned())
+        );
+        assert_eq!(
+            session_from_env(Some(OsString::from("a/b"))),
+            FromEnv::Malformed
+        );
     }
 
     #[test]

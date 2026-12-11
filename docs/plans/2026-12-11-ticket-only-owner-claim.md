@@ -93,7 +93,7 @@ leaves the checkout free.
 
 | Input | Expected | Actual |
 | --- | --- | --- |
-| `cargo test` | all pass | `--workspace --all-features --test owner_cli --test owner_hooks --test three_sessions_one_owner`: 11, 16 and 3 passed; `-p greenbelay-guard --lib owner`: 19 passed; the full suite runs in CI |
+| `cargo test --workspace --all-features --test owner_cli --test owner_hooks --test three_sessions_one_owner`, then `cargo test -p greenbelay-guard --all-features --lib owner` (the full suite runs in CI) | all pass | 11, 16 and 3 passed; 19 passed |
 | `cargo clippy --all-targets -- -D warnings` | clean | `--workspace --all-targets --all-features`: clean |
 | built binary, `owner claim --ticket x/y/z` from a scratch main checkout under a Claude session, then `owner show` and `owner show --ticket x/y/z` | exit 0, empty stdout, the stderr line; `show` exits 1; the ticket owned by this session | scratch `git init` repo, this session, scratch store: exit 0, stderr `main checkout left as it is (ticket only)` then `claimed ticket x/y/z`; `show` exits 1 (`no owner recorded`); the ticket names session b0022782, `live` |
 | same, from a linked worktree | worktree and ticket both owned, no stderr line | `a_linked_worktree_is_claimed_beside_its_ticket_without_the_line` passes |
@@ -103,6 +103,7 @@ leaves the checkout free.
 
 - 2026-12-11: ticket-only is the main-checkout default rather than a flag,
   so relais 0.108.0's call gets it without a relais release.
+- 2026-12-11 (implementation): `README.md` and `docs/rules.md` also named the observer and are reworded; the main-checkout line is said once the session resolves; a malformed `CLAUDE_CODE_SESSION_ID` is said on stderr and set aside.
 - 2026-12-11: the key comes from `--ticket`; the cwd fills only metadata
   (`map_dir`, `repo_identity`, `branch`), as before. The observer's journal
   lines go with it. A checkout record made by the old rule is not released
