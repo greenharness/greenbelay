@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 branch: prog/follow-ups/t32-ticket-only-owner-claim
 repos: [greenbelay]
 adrs: []
@@ -93,11 +93,11 @@ leaves the checkout free.
 
 | Input | Expected | Actual |
 | --- | --- | --- |
-| `cargo test` | all pass | |
-| `cargo clippy --all-targets -- -D warnings` | clean | |
-| built binary, `owner claim --ticket x/y/z` from a scratch main checkout under a Claude session, then `owner show` and `owner show --ticket x/y/z` | exit 0, empty stdout, the stderr line; `show` exits 1; the ticket owned by this session | |
-| same, from a linked worktree | worktree and ticket both owned, no stderr line | |
-| `owner release --ticket x/y/z` from the main checkout | exit 0, ticket freed | |
+| `cargo test` | all pass | `--workspace --all-features --test owner_cli --test owner_hooks --test three_sessions_one_owner`: 11, 16 and 3 passed; `-p greenbelay-guard --lib owner`: 19 passed; the full suite runs in CI |
+| `cargo clippy --all-targets -- -D warnings` | clean | `--workspace --all-targets --all-features`: clean |
+| built binary, `owner claim --ticket x/y/z` from a scratch main checkout under a Claude session, then `owner show` and `owner show --ticket x/y/z` | exit 0, empty stdout, the stderr line; `show` exits 1; the ticket owned by this session | scratch `git init` repo, this session, scratch store: exit 0, stderr `main checkout left as it is (ticket only)` then `claimed ticket x/y/z`; `show` exits 1 (`no owner recorded`); the ticket names session b0022782, `live` |
+| same, from a linked worktree | worktree and ticket both owned, no stderr line | `a_linked_worktree_is_claimed_beside_its_ticket_without_the_line` passes |
+| `owner release --ticket x/y/z` from the main checkout | exit 0, ticket freed | same scratch repo: exit 0, `released ticket x/y/z`; in the test, another session's checkout record stays |
 
 ## Decision log
 

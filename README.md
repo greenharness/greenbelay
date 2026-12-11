@@ -80,8 +80,8 @@ GREENBELAY_OFF=1                                             # this shell
 ## Who owns the work
 
 Sessions on one task agree on its owner by an address they can message. The
-first write in a worktree, or an observed `relais programme claim`, records
-the session that holds it, with the name Claude Code gives it. A `resume
+first write in a worktree, or `greenbelay owner claim --ticket` (which
+`relais programme claim` runs), records the session that holds it, with the name Claude Code gives it. A `resume
 <repo> <programme> <ticket>` prompt is told before any work whether another
 live session owns that ticket, or whether its owner has since cleared and
 must not be credited. A push is credited to the session that made it only when

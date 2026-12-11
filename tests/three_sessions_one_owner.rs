@@ -1,6 +1,7 @@
 //! The f107 replay (decisions, 2026-11-23): three sessions on one task, and
 //! a fourth process landing a push. A owns a feature worktree (its first
-//! write) and the ticket (an observed `relais programme claim`), then clears.
+//! write) and the ticket (`greenbelay owner claim --ticket`, as relais runs it),
+//! then clears.
 //! The clear-relay starts C on `resume … f107-…`. B pushes from another
 //! worktree. Every path is sandboxed: a scratch git repository, a fake host
 //! registry, a private config dir.
@@ -128,7 +129,8 @@ impl Replay {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env_remove("XDG_STATE_HOME")
             .env_remove("GREENBELAY_OFF")
-            .env_remove("GREENHARNESS_HOST_SLOT");
+            .env_remove("GREENHARNESS_HOST_SLOT")
+            .env_remove("CLAUDE_CODE_SESSION_ID");
         command
     }
 
@@ -217,23 +219,20 @@ impl Replay {
     }
 
     /// A owns the feature worktree by its first write, with a ref it reports
-    /// itself, and the ticket by an observed `relais programme claim`.
+    /// itself, and the ticket by `owner claim --ticket` from the main
+    /// checkout, as relais runs it.
     fn a_starts(&self, with_ticket: bool) {
         self.write_in(A_PID, A, &self.feature);
         let (code, _, err) = self.run(A_PID, &self.feature, &["owner", "claim", "--ref", "417dc6"]);
         assert_eq!(code, 0, "{err}");
         if with_ticket {
-            let dir = self.primary.join("docs/programmes/follow-ups");
-            self.bash_done(
+            let key = format!("decisions/follow-ups/{TICKET}");
+            let (code, _, err) = self.run(
                 A_PID,
-                A,
-                &self.feature,
-                &format!(
-                    "relais programme claim follow-ups {TICKET} --dir {}",
-                    dir.display()
-                ),
-                "",
+                &self.primary,
+                &["owner", "claim", "--ticket", key.as_str()],
             );
+            assert_eq!(code, 0, "{err}");
         }
     }
 

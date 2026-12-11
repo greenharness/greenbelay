@@ -1,6 +1,6 @@
 //! The owner claims the hooks make: the automatic worktree claim, the
-//! observed `relais programme claim`, and the `work-overlap` text that names
-//! the owner. Every path is sandboxed: the config dir, the host registry
+//! ticket claimed by `greenbelay owner claim --ticket` (what relais runs),
+//! and the `work-overlap` text that names the owner. Every path is sandboxed: the config dir, the host registry
 //! directory and the git config never touch the real `~/.claude`.
 //!
 //! Unix only: the owner feature finds its caller by walking parent pids
@@ -93,6 +93,7 @@ impl Scene {
             .env_remove("XDG_STATE_HOME")
             .env_remove("GREENBELAY_OFF")
             .env_remove("GREENHARNESS_HOST_SLOT")
+            .env_remove("CLAUDE_CODE_SESSION_ID")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -137,23 +138,29 @@ impl Scene {
         tree
     }
 
-    /// An observed `relais programme claim follow-ups t02 --dir …` by
-    /// `session` in process `pid`: the ticket record `repo/follow-ups/t02`.
+    /// `greenbelay owner claim --ticket repo/follow-ups/t02` run from the
+    /// main checkout by `session` in process `pid`, as relais runs it: the
+    /// ticket record `repo/follow-ups/t02`, and no worktree record.
     fn claim_ticket(&self, pid: u32, session: &str) {
-        let dir = self.primary.join("docs/programmes/follow-ups");
-        let cwd = serde_json::Value::String(self.feature.display().to_string());
-        let command = serde_json::Value::String(format!(
-            "relais programme claim follow-ups t02 --dir {}",
-            dir.display()
-        ));
-        self.hook(
-            pid,
-            &format!(
-                r#"{{"hook_event_name":"PostToolUse","tool_name":"Bash","cwd":{cwd},
-                     "session_id":"{session}","permission_mode":"default","tool_use_id":"t1",
-                     "tool_input":{{"command":{command}}},
-                     "tool_response":{{"stdout":"claimed","stderr":"","interrupted":false}}}}"#
-            ),
+        let out = Command::new(env!("CARGO_BIN_EXE_greenbelay"))
+            .args(["owner", "claim", "--ticket", "repo/follow-ups/t02"])
+            .current_dir(&self.primary)
+            .env("HOME", self.root.join("home"))
+            .env("CLAUDE_CONFIG_DIR", self.root.join("config"))
+            .env("GREENBELAY_HOST_SESSIONS_DIR", self.root.join("sessions"))
+            .env("GREENBELAY_TEST_CALLER_PID", pid.to_string())
+            .env("CLAUDE_CODE_SESSION_ID", session)
+            .env("GIT_CONFIG_GLOBAL", self.root.join("gitconfig"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("XDG_STATE_HOME")
+            .env_remove("GREENBELAY_OFF")
+            .output()
+            .expect("the binary runs");
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
         );
     }
 
@@ -186,6 +193,7 @@ impl Scene {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env_remove("XDG_STATE_HOME")
             .env_remove("GREENBELAY_OFF")
+            .env_remove("CLAUDE_CODE_SESSION_ID")
             .output()
             .expect("the binary runs");
         (
@@ -311,7 +319,7 @@ fn auto_claim_false_stops_the_automatic_claim() {
 }
 
 #[test]
-fn an_observed_programme_claim_writes_the_ticket_record() {
+fn a_programme_claim_is_recorded_by_owner_claim_not_by_the_hook() {
     let scene = Scene::new("ticket");
     let dir = scene.primary.join("docs/programmes/follow-ups");
     let cwd = serde_json::Value::String(scene.feature.display().to_string());
@@ -319,7 +327,7 @@ fn an_observed_programme_claim_writes_the_ticket_record() {
         "relais programme claim follow-ups t02 --dir {}",
         dir.display()
     ));
-    scene.hook(
+    let said = scene.hook(
         ALPHA_PID,
         &format!(
             r#"{{"hook_event_name":"PostToolUse","tool_name":"Bash","cwd":{cwd},
@@ -328,6 +336,10 @@ fn an_observed_programme_claim_writes_the_ticket_record() {
                  "tool_response":{{"stdout":"claimed","stderr":"","interrupted":false}}}}"#
         ),
     );
+    assert_eq!(said.trim(), "", "the hook says nothing");
+    assert_eq!(scene.records("ticket"), Vec::<PathBuf>::new());
+
+    scene.claim_ticket(ALPHA_PID, SESSION_A);
     let record = scene.only_record("ticket");
     assert_eq!(record["identity"]["session"], SESSION_A);
     assert_eq!(record["identity"]["name"], "alpha-name");
@@ -338,6 +350,11 @@ fn an_observed_programme_claim_writes_the_ticket_record() {
             .any(|path| path.ends_with("repo/follow-ups/t02.json")),
         "{:?}",
         scene.records("ticket")
+    );
+    assert_eq!(
+        scene.records("worktree"),
+        Vec::<PathBuf>::new(),
+        "the main checkout is left as it is"
     );
 }
 

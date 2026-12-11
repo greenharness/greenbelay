@@ -11,6 +11,7 @@ const SESSION_B: &str = "bbbbbbbb-1111-4000-8000-000000000002";
 
 struct Scene {
     root: PathBuf,
+    primary: PathBuf,
     feature: PathBuf,
 }
 
@@ -53,14 +54,35 @@ impl Scene {
             )
             .unwrap();
         }
-        Scene { root, feature }
+        Scene {
+            root,
+            primary,
+            feature,
+        }
     }
 
     fn owner(&self, caller_pid: u32, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_greenbelay"))
+        self.owner_at(&self.feature, caller_pid, None, args)
+    }
+
+    /// `owner <args>` run in `cwd`, with `CLAUDE_CODE_SESSION_ID` set to
+    /// `session` or else unset.
+    fn owner_at(
+        &self,
+        cwd: &std::path::Path,
+        caller_pid: u32,
+        session: Option<&str>,
+        args: &[&str],
+    ) -> Output {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_greenbelay"));
+        command.env_remove("CLAUDE_CODE_SESSION_ID");
+        if let Some(session) = session {
+            command.env("CLAUDE_CODE_SESSION_ID", session);
+        }
+        command
             .arg("owner")
             .args(args)
-            .current_dir(&self.feature)
+            .current_dir(cwd)
             .env("HOME", self.root.join("home"))
             .env("CLAUDE_CONFIG_DIR", self.root.join("config"))
             .env("GREENBELAY_HOST_SESSIONS_DIR", self.root.join("sessions"))
@@ -233,5 +255,114 @@ fn a_usage_error_exits_2_and_help_documents_the_codes() {
     let said = text(&help.stdout);
     for part in ["exit status", "3  another session holds it"] {
         assert!(said.contains(part), "{part}: {said}");
+    }
+}
+
+#[test]
+fn a_ticket_claimed_from_the_main_checkout_leaves_the_checkout_free() {
+    let scene = Scene::new("main-checkout");
+    let primary = scene.primary.clone();
+    let ticket = ["claim", "--ticket", "repo/follow-ups/t32"];
+    let claimed = scene.owner_at(&primary, ALPHA_PID, None, &ticket);
+    assert_eq!(claimed.status.code(), Some(0), "{}", text(&claimed.stderr));
+    assert_eq!(text(&claimed.stdout), "");
+    let said = text(&claimed.stderr);
+    assert!(
+        said.contains("main checkout left as it is (ticket only)"),
+        "{said}"
+    );
+    assert!(
+        said.contains("claimed ticket repo/follow-ups/t32"),
+        "{said}"
+    );
+    assert!(!said.contains("claimed worktree"), "{said}");
+
+    let checkout = scene.owner_at(&primary, BETA_PID, None, &["show"]);
+    assert_eq!(checkout.status.code(), Some(1), "no owner of the checkout");
+    let other = scene.owner_at(&primary, BETA_PID, None, &["claim"]);
+    assert_eq!(other.status.code(), Some(0), "{}", text(&other.stderr));
+
+    let released = scene.owner_at(
+        &primary,
+        ALPHA_PID,
+        None,
+        &["release", "--ticket", "repo/follow-ups/t32"],
+    );
+    assert_eq!(
+        released.status.code(),
+        Some(0),
+        "{}",
+        text(&released.stderr)
+    );
+    let said = text(&released.stderr);
+    assert!(
+        said.contains("main checkout left as it is (ticket only)"),
+        "{said}"
+    );
+    assert!(
+        said.contains("released ticket repo/follow-ups/t32"),
+        "{said}"
+    );
+    let shown = scene.owner_at(&primary, BETA_PID, None, &["show", "--json"]);
+    let value: serde_json::Value = serde_json::from_str(&text(&shown.stdout)).unwrap();
+    assert_eq!(value["session"], SESSION_B, "the checkout stays with beta");
+}
+
+#[test]
+fn a_linked_worktree_is_claimed_beside_its_ticket_without_the_line() {
+    let scene = Scene::new("linked");
+    let claimed = scene.owner(ALPHA_PID, &["claim", "--ticket", "repo/follow-ups/t32"]);
+    assert_eq!(claimed.status.code(), Some(0), "{}", text(&claimed.stderr));
+    let said = text(&claimed.stderr);
+    assert!(said.contains("claimed worktree "), "{said}");
+    assert!(!said.contains("main checkout"), "{said}");
+}
+
+#[test]
+fn the_session_in_the_environment_names_the_claim_after_a_clear() {
+    let scene = Scene::new("env-session");
+    let current = "cccccccc-1111-4000-8000-000000000003";
+    let ticket = ["claim", "--ticket", "repo/follow-ups/t32"];
+    let claimed = scene.owner_at(&scene.primary, ALPHA_PID, Some(current), &ticket);
+    assert_eq!(claimed.status.code(), Some(0), "{}", text(&claimed.stderr));
+    let shown = scene.owner(
+        BETA_PID,
+        &["show", "--ticket", "repo/follow-ups/t32", "--json"],
+    );
+    let value: serde_json::Value = serde_json::from_str(&text(&shown.stdout)).unwrap();
+    assert_eq!(value["session"], current);
+    assert_eq!(
+        value["name"], "alpha-name",
+        "the process stays the registry's"
+    );
+
+    let released = scene.owner_at(
+        &scene.primary,
+        ALPHA_PID,
+        Some(current),
+        &["release", "--ticket", "repo/follow-ups/t32"],
+    );
+    assert_eq!(
+        released.status.code(),
+        Some(0),
+        "{}",
+        text(&released.stderr)
+    );
+    assert!(text(&released.stderr).contains("released ticket"));
+}
+
+#[test]
+fn an_empty_or_malformed_session_in_the_environment_keeps_the_registry_one() {
+    for (index, value) in ["", "   ", "a/b"].into_iter().enumerate() {
+        let scene = Scene::new(&format!("env-bad-{index}"));
+        let ticket = ["claim", "--ticket", "repo/follow-ups/t32"];
+        let claimed = scene.owner_at(&scene.primary, ALPHA_PID, Some(value), &ticket);
+        assert_eq!(claimed.status.code(), Some(0), "{}", text(&claimed.stderr));
+        let shown = scene.owner(
+            BETA_PID,
+            &["show", "--ticket", "repo/follow-ups/t32", "--json"],
+        );
+        let shown: serde_json::Value = serde_json::from_str(&text(&shown.stdout)).unwrap();
+        assert_eq!(shown["session"], SESSION_A, "{value:?}");
     }
 }
