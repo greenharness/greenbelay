@@ -139,7 +139,9 @@ printed. Each cause has its fix: a symlink or a file that is not 32 bytes
 (delete it with the command above), a file or directory that cannot be read
 or created (fix its permissions), no `/dev/urandom` (nothing to fix). A
 filesystem without hard links also omits `machine`. A leftover
-`machine.salt.*.tmp` file is harmless and never read.
+`machine.salt.*.tmp` file is harmless and never read. A crash right after the
+first salt is made can lose it on some filesystems; the next session then makes
+a new identity.
 
 The spool is `~/.claude/greenbelay/beacons.jsonl`, one JSON object per line,
 written whole under a lock. It is a ring that greenbelay alone prunes. Past

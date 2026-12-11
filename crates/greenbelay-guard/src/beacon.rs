@@ -570,13 +570,10 @@ impl Inventory {
 }
 
 /// What a `harness.load` is about.
-#[derive(Clone, Copy)]
 pub struct LoadFacts<'a> {
     pub session: &'a str,
     pub repo: &'a str,
     pub version: &'a str,
-    /// `sha256:` of the install's salt, or `None` when it is unknown.
-    pub machine: Option<&'a str>,
 }
 
 /// The salt that names this install, beside the spool.
@@ -601,6 +598,7 @@ pub fn machine_id(dir: &Path) -> Option<String> {
 
 /// [`machine_id`] with the byte source as a parameter, so a test can fail it.
 #[cfg(unix)]
+#[doc(hidden)]
 pub fn machine_id_from(
     dir: &Path,
     random: impl FnOnce(&mut [u8]) -> std::io::Result<()>,
@@ -609,7 +607,9 @@ pub fn machine_id_from(
     use std::os::unix::fs::OpenOptionsExt;
     let path = dir.join(SALT_FILE);
     let read = || -> Option<Vec<u8>> {
-        if fs::symlink_metadata(&path).ok()?.file_type().is_symlink() {
+        // A regular file only: a symlink is never followed, and a FIFO or a
+        // device would block the hook on open.
+        if !fs::symlink_metadata(&path).ok()?.file_type().is_file() {
             return None;
         }
         let mut bytes = Vec::new();
@@ -648,6 +648,7 @@ pub fn machine_id_from(
     Some(format!("sha256:{}", sha256::hex(&sha256::sha256(&read()?))))
 }
 
+/// Always `None` off unix: there is no private state file to rely on.
 #[cfg(not(unix))]
 pub fn machine_id(_dir: &Path) -> Option<String> {
     None
@@ -656,6 +657,7 @@ pub fn machine_id(_dir: &Path) -> Option<String> {
 /// One `harness.load` line, newline included. Pure.
 pub fn load_line(
     facts: &LoadFacts,
+    machine: Option<&str>,
     inventory: &Inventory,
     event_id: &str,
     occurred_at: &str,
@@ -677,7 +679,7 @@ pub fn load_line(
     ));
     fields.push(json::string_field("version", facts.version));
     fields.push(json::string_field("rules_sha", &inventory.rules_sha));
-    if let Some(machine) = facts.machine {
+    if let Some(machine) = machine {
         fields.push(json::string_field("machine", machine));
     }
     let rules: Vec<String> = inventory
@@ -699,11 +701,13 @@ pub fn load(dir: &Path, env: Env, facts: &LoadFacts, inventory: impl FnOnce() ->
         return;
     }
     let machine = machine_id(dir);
-    let facts = LoadFacts {
-        machine: machine.as_deref(),
-        ..*facts
-    };
-    let line = load_line(&facts, &inventory(), &event_id(), &rfc3339(now_seconds()));
+    let line = load_line(
+        facts,
+        machine.as_deref(),
+        &inventory(),
+        &event_id(),
+        &rfc3339(now_seconds()),
+    );
     if line.len() > MAX_LOAD_LINE_BYTES {
         return;
     }

@@ -1177,6 +1177,10 @@ fn an_unusable_salt_omits_machine_and_is_left_alone() {
     std::fs::write(salt_of(&rig), b"short").unwrap();
     rig.hook(&rig.session_start(), ON);
     assert_eq!(std::fs::read(salt_of(&rig)).unwrap(), b"short");
+    // one byte too many is refused as well
+    std::fs::write(salt_of(&rig), [1u8; 33]).unwrap();
+    rig.hook(&rig.session_start(), ON);
+    assert_eq!(std::fs::read(salt_of(&rig)).unwrap(), [1u8; 33]);
     // a symlink to a well-formed 32-byte file is not followed either
     let target = rig.0.join("elsewhere.salt");
     std::fs::write(&target, [7u8; 32]).unwrap();
@@ -1185,7 +1189,7 @@ fn an_unusable_salt_omits_machine_and_is_left_alone() {
     rig.hook(&rig.session_start(), ON);
     assert_eq!(std::fs::read(&target).unwrap(), [7u8; 32]);
     let lines = rig.lines();
-    assert_eq!(lines.len(), 2, "the load is still spooled");
+    assert_eq!(lines.len(), 3, "the load is still spooled");
     for load in &lines {
         assert_eq!(check_beacon(load), Ok(()));
         assert_eq!(machine_of(load), None);
@@ -1237,4 +1241,25 @@ fn the_battery_machine_cases_pass_the_field_checks() {
     for case in with_machine {
         assert_eq!(check_beacon(&case["beacon"]), Ok(()), "{}", case["name"]);
     }
+    let refused: Vec<_> = cases
+        .iter()
+        .filter(|c| c["beacon"].get("machine").is_some() && c["expect"] != "valid")
+        .collect();
+    assert!(!refused.is_empty());
+    for case in refused {
+        assert!(check_beacon(&case["beacon"]).is_err(), "{}", case["name"]);
+    }
+}
+
+#[test]
+fn a_fifo_at_the_salt_path_never_blocks_the_hook() {
+    let rig = Rig::new("machine-fifo");
+    std::fs::create_dir_all(rig.data()).unwrap();
+    let made = Command::new("mkfifo").arg(salt_of(&rig)).status().unwrap();
+    assert!(made.success());
+    let out = rig.hook(&rig.session_start(), ON); // would hang on an unguarded open
+    assert_eq!(out.stderr, "");
+    let lines = rig.lines();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(machine_of(&lines[0]), None);
 }
