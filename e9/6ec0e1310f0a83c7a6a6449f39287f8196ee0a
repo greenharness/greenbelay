@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit e96ec0e1310f0a83c7a6a6449f39287f8196ee0a
+tree 86b3ffee3acf679bc615603ddbadbf806a4ebc2c
+canon ed15c27b2ac1bd88d112f959e082d233f13c7a07
+patch 5c39ceb596dca1db753f04adbd987c74cb72a6ed
+plan docs/plans/2026-12-11-doctor-names-every-missing-hook-block.md 2cb3f733f8e4126c57da311dd3f491d63fa8476415e11116f212bea5653537c2
+review reviewed 114f64a99cf329381c70a8e9736ac6e95e9f27a10da494f7ecf4683248253eff
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAD+LnwJEFbqg6UNQPcXHCO/xbiDlQBudoYTq3kYmmDg
+YpnniaRZjyfiSQSMUcj3Wa82nZeK2ZravtJdVkqjTgCw==
+-----END SSH SIGNATURE-----
