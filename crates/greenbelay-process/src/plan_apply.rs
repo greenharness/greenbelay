@@ -15,7 +15,7 @@ use std::io::{BufReader, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::plan_review::{self, AGENT_PREFIX};
+use crate::plan_review;
 use crate::review_outcomes::{self, Launch};
 
 pub const USAGE: &str = concat!(
@@ -370,7 +370,10 @@ fn gather(
     sha: Option<&str>,
     source: &str,
 ) -> Result<Vec<Item>, Fail> {
-    let mut cache: BTreeMap<&str, Parsed> = BTreeMap::new();
+    let mut cache: BTreeMap<String, Parsed> = BTreeMap::new();
+    let mut known: Vec<String> = launches.iter().map(|l| l.role.clone()).collect();
+    known.sort();
+    known.dedup();
     let mut items = Vec::new();
     for f in findings {
         let label = format!("{}#{}", f.role, f.n);
@@ -385,32 +388,42 @@ fn gather(
             }));
             continue;
         }
-        if !cache.contains_key(f.role.as_str()) {
+        // The launch path names a reviewer: the agent's name stands for its role.
+        let role = plan_review::resolve_role(&f.role, &known).map_err(|why| {
+            Fail::Io(format!(
+                "finding {}: {why}; re-run that reviewer or correct the role",
+                f.n
+            ))
+        })?;
+        let role = role.as_str();
+        let label = format!("{role}#{}", f.n);
+        if !cache.contains_key(role) {
             let done = sha.and_then(|sha| {
                 launches
                     .iter()
                     .rev()
-                    .find(|l| l.role == f.role && l.sha == sha)
+                    .find(|l| l.role == role && l.sha == sha)
             });
             let Some(done) = done else {
+                let (agent, _) = plan_review::agent_for(role);
                 return Err(Fail::Io(format!(
-                    "no completed {AGENT_PREFIX}{} of body {} in {source}",
-                    f.role,
-                    sha.map_or("(unknown)", |s| &s[..MIN_PREFIX.min(s.len())])
+                    "no completed {agent} ({role}) of body {} in {source}; completed roles (any body): {}; re-run that reviewer or correct the role",
+                    sha.map_or("(unknown)", |s| &s[..MIN_PREFIX.min(s.len())]),
+                    known.join(", ")
                 )));
             };
             let parsed = patches_in(&done.done.result);
             if let Err(why) = parsed {
                 eprintln!(
                     concat!(greenbelay_guard::bin!(), ": plan-apply: {} result has {}; apply its Edit lines by hand, then run plan-apply --check"),
-                    f.role,
+                    role,
                     why.replace("no patches block", "no Patches block")
                         .replace("patches block is not JSON", "a Patches block that is not JSON")
                 );
             }
-            cache.insert(&f.role, parsed);
+            cache.insert(role.to_string(), parsed);
         }
-        match &cache[f.role.as_str()] {
+        match &cache[role] {
             Err(why) => items.push(Item::Missing(label, (*why).to_string())),
             Ok(list) => {
                 let mine: Vec<_> = list.iter().filter(|(n, _, _)| *n == f.n).collect();
@@ -964,5 +977,72 @@ mod tests {
     fn a_model_fallback_line_before_the_block_hides_the_launch() {
         let marker = "model-fallback: opus -> root (unavailable)";
         assert_eq!(apply_header(&format!("{marker}\n{HEADER}")), None);
+    }
+
+    fn launch(role: &str, result: &str) -> Launch {
+        Launch {
+            role: role.to_string(),
+            sha: "abc".repeat(21) + "a",
+            done: crate::plan_review::Completed {
+                agent: format!("plan-review-{role}"),
+                prompt: String::new(),
+                result: result.to_string(),
+                agent_id: Some("id".into()),
+                model: None,
+                tokens: None,
+                duration_ms: None,
+                resumed: false,
+            },
+        }
+    }
+
+    const PATCHES: &str =
+        "Patches:\n```json\n[{\"finding\":1,\"old_string\":\"a\",\"new_string\":\"b\"}]\n```";
+
+    fn finding(role: &str, patch: Option<(&str, &str)>) -> Finding {
+        Finding {
+            role: role.into(),
+            n: 1,
+            patch: patch.map(|(old, new)| (old.to_string(), new.to_string())),
+        }
+    }
+
+    #[test]
+    fn an_agent_name_finds_the_patches_of_its_role() {
+        let launches = vec![launch("unix", PATCHES), launch("lang:rust", PATCHES)];
+        let sha = launches[0].sha.clone();
+        for given in [
+            "unix",
+            "plan-review-unix",
+            "plan-review-language",
+            "lang:rust",
+        ] {
+            let items = gather(&[finding(given, None)], &launches, Some(&sha), "t")
+                .ok()
+                .unwrap();
+            assert!(
+                matches!(&items[0], Item::Patch(p) if p.new == "b"),
+                "{given}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unknown_role_lists_the_completed_ones_and_an_inline_patch_needs_none() {
+        let launches = vec![launch("unix", PATCHES)];
+        let sha = launches[0].sha.clone();
+        let Err(Fail::Io(why)) = gather(&[finding("nope", None)], &launches, Some(&sha), "t")
+        else {
+            panic!("expected a refusal");
+        };
+        assert!(why.contains("`unix`") && !why.contains('\n'), "{why}");
+        let Err(Fail::Io(why)) = gather(&[finding("lang:go", None)], &[], Some(&sha), "t") else {
+            panic!("expected a refusal");
+        };
+        assert!(why.contains("not a reviewer"), "{why}");
+        let items = gather(&[finding("nope", Some(("x", "y")))], &[], None, "t")
+            .ok()
+            .unwrap();
+        assert!(matches!(&items[0], Item::Patch(_)));
     }
 }
