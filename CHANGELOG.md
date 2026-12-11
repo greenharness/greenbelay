@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v6.31.0
+
 minor: a `harness.load` beacon carries `machine`, `sha256:` of a random 32-byte salt that greenbelay makes once per install, after consent, in `machine.salt` beside the spool (never a hostname or a hardware id). Deleting the file makes a new identity; an unusable salt omits the field. The vendored beacon contract moves to governance-contract v0.3.0 (blue-factory t77).
 
 ## v6.30.0
