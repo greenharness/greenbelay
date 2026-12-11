@@ -157,6 +157,7 @@ fn emit_load_beacon(session: &payload::Session) {
             session: &session.session,
             repo: &repo_name(&session.cwd),
             version: env!("CARGO_PKG_VERSION"),
+            machine: None, // `load` fills it once consent holds
         },
         crate::rule_table::beacon_inventory,
     );

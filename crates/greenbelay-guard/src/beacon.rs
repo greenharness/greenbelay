@@ -570,10 +570,87 @@ impl Inventory {
 }
 
 /// What a `harness.load` is about.
+#[derive(Clone, Copy)]
 pub struct LoadFacts<'a> {
     pub session: &'a str,
     pub repo: &'a str,
     pub version: &'a str,
+    /// `sha256:` of the install's salt, or `None` when it is unknown.
+    pub machine: Option<&'a str>,
+}
+
+/// The salt that names this install, beside the spool.
+pub const SALT_FILE: &str = "machine.salt";
+const SALT_BYTES: usize = 32;
+
+/// `sha256:` of the install's salt (ADR-0090, governance-contract
+/// `SEMANTICS.md#machine`). The salt is 32 random bytes made once, on first
+/// use after consent, and kept in `dir`; deleting it makes a new identity.
+/// Never derived from a hostname, a username or a hardware id. `None` when
+/// the salt cannot be read or made (a symlink, a wrong size, no randomness,
+/// no write access): the load is then spooled without `machine`, and a salt
+/// that is in the way is never overwritten.
+#[cfg(unix)]
+pub fn machine_id(dir: &Path) -> Option<String> {
+    machine_id_from(dir, |bytes| {
+        use std::io::Read;
+        // Fails closed: no clock or pid fallback, unlike `event_id`.
+        fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(bytes))
+    })
+}
+
+/// [`machine_id`] with the byte source as a parameter, so a test can fail it.
+#[cfg(unix)]
+pub fn machine_id_from(
+    dir: &Path,
+    random: impl FnOnce(&mut [u8]) -> std::io::Result<()>,
+) -> Option<String> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = dir.join(SALT_FILE);
+    let read = || -> Option<Vec<u8>> {
+        if fs::symlink_metadata(&path).ok()?.file_type().is_symlink() {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(&path)
+            .ok()?
+            .take(SALT_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        (bytes.len() == SALT_BYTES).then_some(bytes)
+    };
+    if fs::symlink_metadata(&path).is_err() {
+        let mut fresh = [0u8; SALT_BYTES];
+        random(&mut fresh).ok()?;
+        fs::create_dir_all(dir).ok()?;
+        journal::private(dir, 0o700);
+        // Written whole to a private temp file, then linked into place: a
+        // reader, a racing session or a crash never sees a partial salt, and
+        // the loser of a race (EEXIST) reads the winner's file.
+        let temp = dir.join(format!("{SALT_FILE}.{}.tmp", event_id()));
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temp)
+            .ok()?;
+        let written = file.write_all(&fresh).and_then(|()| file.sync_all());
+        drop(file);
+        let linked = written.and_then(|()| fs::hard_link(&temp, &path));
+        let _ = fs::remove_file(&temp); // best effort: the link, if made, stands alone
+        match linked {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return None,
+        }
+    }
+    Some(format!("sha256:{}", sha256::hex(&sha256::sha256(&read()?))))
+}
+
+#[cfg(not(unix))]
+pub fn machine_id(_dir: &Path) -> Option<String> {
+    None
 }
 
 /// One `harness.load` line, newline included. Pure.
@@ -600,6 +677,9 @@ pub fn load_line(
     ));
     fields.push(json::string_field("version", facts.version));
     fields.push(json::string_field("rules_sha", &inventory.rules_sha));
+    if let Some(machine) = facts.machine {
+        fields.push(json::string_field("machine", machine));
+    }
     let rules: Vec<String> = inventory
         .rules
         .iter()
@@ -618,7 +698,12 @@ pub fn load(dir: &Path, env: Env, facts: &LoadFacts, inventory: impl FnOnce() ->
     if !matches!(consent(env, git_says_off), Consent::On { .. }) {
         return;
     }
-    let line = load_line(facts, &inventory(), &event_id(), &rfc3339(now_seconds()));
+    let machine = machine_id(dir);
+    let facts = LoadFacts {
+        machine: machine.as_deref(),
+        ..*facts
+    };
+    let line = load_line(&facts, &inventory(), &event_id(), &rfc3339(now_seconds()));
     if line.len() > MAX_LOAD_LINE_BYTES {
         return;
     }

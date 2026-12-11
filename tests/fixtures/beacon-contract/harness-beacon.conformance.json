@@ -270,6 +270,223 @@
         "verdict": "block",
         "rules_sha": "sha256:abababababababababababababababababababababababababababababababab"
       }
+    },
+    {
+      "name": "load with a machine hash",
+      "expect": "valid",
+      "beacon": {
+        "event": "harness.load",
+        "event_id": "9e5c1f0a-2b3c-4d4e-8f5a-6b7c8d9e0f1a",
+        "occurred_at": "2026-12-10T09:00:00+01:00",
+        "session_id": "sess-7f3a",
+        "tool_use_id": null,
+        "tool": "greenbelay",
+        "arm": "control",
+        "repo": "allowlisted:blue-factory",
+        "dedup_key": "sess-7f3a:greenbelay:load",
+        "parts": [
+          "greenbelay"
+        ],
+        "version": "6.20.0",
+        "machine": "sha256:5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e"
+      }
+    },
+    {
+      "name": "a second session on the same machine sends the same hash",
+      "expect": "valid",
+      "beacon": {
+        "event": "harness.load",
+        "event_id": "af6d2a1b-3c4d-4e5f-9a6b-7c8d9e0f1a2b",
+        "occurred_at": "2026-12-10T09:00:00+01:00",
+        "session_id": "sess-9b21",
+        "tool_use_id": null,
+        "tool": "greenbelay",
+        "arm": "control",
+        "repo": "allowlisted:blue-factory",
+        "dedup_key": "sess-9b21:greenbelay:load",
+        "parts": [
+          "greenbelay"
+        ],
+        "version": "6.20.0",
+        "machine": "sha256:5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e"
+      }
+    },
+    {
+      "name": "a machine that is a hostname is refused",
+      "expect": "invalid",
+      "beacon": {
+        "event": "harness.load",
+        "event_id": "9e5c1f0a-2b3c-4d4e-8f5a-6b7c8d9e0f1a",
+        "occurred_at": "2026-12-10T09:00:00+01:00",
+        "session_id": "sess-7f3a",
+        "tool_use_id": null,
+        "tool": "greenbelay",
+        "arm": "control",
+        "repo": "allowlisted:blue-factory",
+        "dedup_key": "sess-7f3a:greenbelay:load",
+        "parts": [
+          "greenbelay"
+        ],
+        "version": "6.20.0",
+        "machine": "build-host-01.local"
+      }
+    },
+    {
+      "name": "a machine in uppercase hex is refused",
+      "expect": "invalid",
+      "beacon": {
+        "event": "harness.load",
+        "event_id": "9e5c1f0a-2b3c-4d4e-8f5a-6b7c8d9e0f1a",
+        "occurred_at": "2026-12-10T09:00:00+01:00",
+        "session_id": "sess-7f3a",
+        "tool_use_id": null,
+        "tool": "greenbelay",
+        "arm": "control",
+        "repo": "allowlisted:blue-factory",
+        "dedup_key": "sess-7f3a:greenbelay:load",
+        "parts": [
+          "greenbelay"
+        ],
+        "version": "6.20.0",
+        "machine": "sha256:5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E5E"
+      }
+    },
+    {
+      "name": "a machine with 63 hex digits is refused",
+      "expect": "invalid",
+      "beacon": {
+        "event": "harness.load",
+        "event_id": "9e5c1f0a-2b3c-4d4e-8f5a-6b7c8d9e0f1a",
+        "occurred_at": "2026-12-10T09:00:00+01:00",
+        "session_id": "sess-7f3a",
+        "tool_use_id": null,
+        "tool": "greenbelay",
+        "arm": "control",
+        "repo": "allowlisted:blue-factory",
+        "dedup_key": "sess-7f3a:greenbelay:load",
+        "parts": [
+          "greenbelay"
+        ],
+        "version": "6.20.0",
+        "machine": "sha256:5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"
+      }
+    },
+    {
+      "name": "a machine with 65 hex digits is refused",
+      "expect": "invalid",
+      "beacon": {
+        "event": "harness.load",
+        "event_id": "9e5c1f0a-2b3c-4d4e-8f5a-6b7c8d9e0f1a",
+        "occurred_at": "2026-12-10T09:00:00+01:00",
+        "session_id": "sess-7f3a",
+        "tool_use_id": null,
+        "tool": "greenbelay",
+        "arm": "control",
+        "repo": "allowlisted:blue-factory",
+        "dedup_key": "sess-7f3a:greenbelay:load",
+        "parts": [
+          "greenbelay"
+        ],
+        "version": "6.20.0",
+        "machine": "sha256:5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"
+      }
+    },
+    {
+      "name": "a machine without the sha256: prefix is refused",
+      "expect": "invalid",
+      "beacon": {
+        "event": "harness.load",
+        "event_id": "9e5c1f0a-2b3c-4d4e-8f5a-6b7c8d9e0f1a",
+        "occurred_at": "2026-12-10T09:00:00+01:00",
+        "session_id": "sess-7f3a",
+        "tool_use_id": null,
+        "tool": "greenbelay",
+        "arm": "control",
+        "repo": "allowlisted:blue-factory",
+        "dedup_key": "sess-7f3a:greenbelay:load",
+        "parts": [
+          "greenbelay"
+        ],
+        "version": "6.20.0",
+        "machine": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e"
+      }
+    },
+    {
+      "name": "an empty machine is refused",
+      "expect": "invalid",
+      "beacon": {
+        "event": "harness.load",
+        "event_id": "9e5c1f0a-2b3c-4d4e-8f5a-6b7c8d9e0f1a",
+        "occurred_at": "2026-12-10T09:00:00+01:00",
+        "session_id": "sess-7f3a",
+        "tool_use_id": null,
+        "tool": "greenbelay",
+        "arm": "control",
+        "repo": "allowlisted:blue-factory",
+        "dedup_key": "sess-7f3a:greenbelay:load",
+        "parts": [
+          "greenbelay"
+        ],
+        "version": "6.20.0",
+        "machine": ""
+      }
+    },
+    {
+      "name": "a null machine is refused",
+      "expect": "invalid",
+      "beacon": {
+        "event": "harness.load",
+        "event_id": "9e5c1f0a-2b3c-4d4e-8f5a-6b7c8d9e0f1a",
+        "occurred_at": "2026-12-10T09:00:00+01:00",
+        "session_id": "sess-7f3a",
+        "tool_use_id": null,
+        "tool": "greenbelay",
+        "arm": "control",
+        "repo": "allowlisted:blue-factory",
+        "dedup_key": "sess-7f3a:greenbelay:load",
+        "parts": [
+          "greenbelay"
+        ],
+        "version": "6.20.0",
+        "machine": null
+      }
+    },
+    {
+      "name": "machine belongs to harness.load only: on a fire it is refused",
+      "expect": "invalid",
+      "beacon": {
+        "event": "harness.fire",
+        "event_id": "1c7a3f2b-4d5e-4f60-9b0c-2d3e4f5a6b7c",
+        "occurred_at": "2026-11-29T10:01:12+01:00",
+        "session_id": "sess-7f3a",
+        "tool_use_id": "toolu_01AbC",
+        "tool": "greenbelay",
+        "arm": "control",
+        "repo": "sha256:3f1c9a7e2b4d6f8a0c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a",
+        "dedup_key": "sess-7f3a:greenbelay:fire:toolu_01AbC",
+        "rule": "git.no-force-push",
+        "verdict": "block",
+        "machine": "sha256:5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e"
+      }
+    },
+    {
+      "name": "machine belongs to harness.load only: on an outcome it is refused",
+      "expect": "invalid",
+      "beacon": {
+        "event": "harness.outcome",
+        "event_id": "2d8b4e3c-5e6f-4a71-8c1d-3e4f5a6b7c8d",
+        "occurred_at": "2026-11-29T10:01:14+01:00",
+        "session_id": "sess-7f3a",
+        "tool_use_id": "toolu_01AbC",
+        "tool": "greenbelay",
+        "arm": "control",
+        "repo": "sha256:3f1c9a7e2b4d6f8a0c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a",
+        "dedup_key": "sess-7f3a:greenbelay:outcome:toolu_01AbC",
+        "rule": "git.no-force-push",
+        "outcome": "ok",
+        "duration_ms": 240,
+        "machine": "sha256:5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e"
+      }
     }
   ]
 }
