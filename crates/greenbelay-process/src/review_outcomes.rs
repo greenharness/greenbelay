@@ -797,14 +797,16 @@ fn record_locked(
     // any ledger line is written, and store the resolved one.
     let known: Vec<String> = found.iter().map(|l| l.role.clone()).collect();
     let mut resolved: Vec<serde_json::Value> = Vec::with_capacity(findings.len());
-    for (i, f) in findings.iter().enumerate() {
-        let mut f = f.clone();
-        if let Some(given) = f.get("role").and_then(|r| r.as_str()) {
+    for (i, finding) in findings.iter().enumerate() {
+        // Cloned because `findings` is shared with the caller; `role` was a
+        // string field, so `finding` is a JSON object and the write below holds.
+        let mut finding = finding.clone();
+        if let Some(given) = finding.get("role").and_then(|r| r.as_str()) {
             let role = plan_review::resolve_role(given, &known)
                 .map_err(|why| format!("finding {i}: {why}"))?;
-            f["role"] = role.into();
+            finding["role"] = role.into();
         }
-        resolved.push(f);
+        resolved.push(finding);
     }
     let findings = &resolved[..];
     // A round is a body: numbered in the order bodies first appear.

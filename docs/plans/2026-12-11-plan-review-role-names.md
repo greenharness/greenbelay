@@ -65,11 +65,11 @@ output on valid input.
   unmappable one with that list, writing nothing.
 - The disposition error keeps its `finding i:` prefix and list, and only
   for `disposition` (not severity) adds that `n` is the finding's number:
-  `unknown disposition "x"; one of accepted|rejected|decision (the finding
+  `unknown disposition x; one of accepted|rejected|decision (the finding
   is named by its number in "n", not by text)`.
 - Every new refusal is one line on stderr as `greenbelay: <why>`, no
   colour, stdout empty, and the exit code the existing path for that case
-  gives (1 at runtime, 2 for usage); a test asserts both.
+  gives (1 at runtime, 2 for usage); unit tests assert the text and the `record` CLI tests assert exit 1, empty stdout and one stderr line.
 
 ## Phases
 

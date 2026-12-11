@@ -948,3 +948,53 @@ fn plan_apply_and_record_print_the_same_no_match_line() {
     assert!(a.contains("subagents"), "{a}");
     assert_eq!(a, r);
 }
+
+/// `plan-review record` with `stdin` as its findings, on the world's transcript.
+fn record_with(w: &mut World, stdin: &str) -> Output {
+    let t = w.transcript();
+    let mut c = w
+        .bin()
+        .args(["plan-review", "record"])
+        .arg(&w.plan)
+        .arg("--transcript")
+        .arg(&t)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    c.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+    c.wait_with_output().unwrap()
+}
+
+#[test]
+fn record_stores_the_role_an_agent_name_stands_for() {
+    let mut w = World::new("agent-name-role");
+    w.review("backend", "a1", &patches(&[(1, "alpha beta", "ALPHA")]));
+    let said = r#"[{"role":"plan-review-backend","severity":"low","disposition":"accepted"}]"#;
+    let o = record_with(&mut w, said);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let rows = w.rows();
+    assert!(
+        rows.iter().all(|r| r["role"] != "plan-review-backend"),
+        "{rows:?}"
+    );
+    assert!(rows.iter().any(|r| r["role"] == "backend"), "{rows:?}");
+}
+
+#[test]
+fn record_with_one_bad_role_writes_nothing_and_refuses_on_one_line() {
+    let mut w = World::new("bad-role");
+    w.review("backend", "a1", &patches(&[(1, "alpha beta", "ALPHA")]));
+    let said = r#"[{"role":"backend","severity":"low","disposition":"accepted"},{"role":"nope\nx","severity":"low","disposition":"accepted"}]"#;
+    let o = record_with(&mut w, said);
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+    assert!(out(&o).is_empty());
+    assert_eq!(err(&o).lines().count(), 1, "{}", err(&o));
+    assert!(
+        err(&o).contains("is not a reviewer of this plan; one of `backend`"),
+        "{}",
+        err(&o)
+    );
+    assert!(w.rows().is_empty());
+}

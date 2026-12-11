@@ -391,7 +391,8 @@ fn gather(
         // The launch path names a reviewer: the agent's name stands for its role.
         let role = plan_review::resolve_role(&f.role, &known).map_err(|why| {
             Fail::Io(format!(
-                "{label}: {why}; re-run that reviewer or correct the role"
+                "finding {}: {why}; re-run that reviewer or correct the role",
+                f.n
             ))
         })?;
         let role = role.as_str();
@@ -406,7 +407,7 @@ fn gather(
             let Some(done) = done else {
                 let (agent, _) = plan_review::agent_for(role);
                 return Err(Fail::Io(format!(
-                    "no completed {agent} ({role}) of body {} in {source}; completed roles: {}; re-run that reviewer or correct the role",
+                    "no completed {agent} ({role}) of body {} in {source}; completed roles (any body): {}; re-run that reviewer or correct the role",
                     sha.map_or("(unknown)", |s| &s[..MIN_PREFIX.min(s.len())]),
                     known.join(", ")
                 )));
@@ -998,25 +999,25 @@ mod tests {
     const PATCHES: &str =
         "Patches:\n```json\n[{\"finding\":1,\"old_string\":\"a\",\"new_string\":\"b\"}]\n```";
 
-    fn finding(role: &str, patch: bool) -> Finding {
+    fn finding(role: &str, patch: Option<(&str, &str)>) -> Finding {
         Finding {
             role: role.into(),
             n: 1,
-            patch: patch.then(|| ("x".to_string(), "y".to_string())),
+            patch: patch.map(|(old, new)| (old.to_string(), new.to_string())),
         }
     }
 
     #[test]
     fn an_agent_name_finds_the_patches_of_its_role() {
-        let l = vec![launch("unix", PATCHES), launch("lang:rust", PATCHES)];
-        let sha = l[0].sha.clone();
+        let launches = vec![launch("unix", PATCHES), launch("lang:rust", PATCHES)];
+        let sha = launches[0].sha.clone();
         for given in [
             "unix",
             "plan-review-unix",
             "plan-review-language",
             "lang:rust",
         ] {
-            let items = gather(&[finding(given, false)], &l, Some(&sha), "t")
+            let items = gather(&[finding(given, None)], &launches, Some(&sha), "t")
                 .ok()
                 .unwrap();
             assert!(
@@ -1028,17 +1029,18 @@ mod tests {
 
     #[test]
     fn an_unknown_role_lists_the_completed_ones_and_an_inline_patch_needs_none() {
-        let l = vec![launch("unix", PATCHES)];
-        let sha = l[0].sha.clone();
-        let Err(Fail::Io(why)) = gather(&[finding("nope", false)], &l, Some(&sha), "t") else {
+        let launches = vec![launch("unix", PATCHES)];
+        let sha = launches[0].sha.clone();
+        let Err(Fail::Io(why)) = gather(&[finding("nope", None)], &launches, Some(&sha), "t")
+        else {
             panic!("expected a refusal");
         };
         assert!(why.contains("`unix`") && !why.contains('\n'), "{why}");
-        let Err(Fail::Io(why)) = gather(&[finding("lang:go", false)], &[], Some(&sha), "t") else {
+        let Err(Fail::Io(why)) = gather(&[finding("lang:go", None)], &[], Some(&sha), "t") else {
             panic!("expected a refusal");
         };
         assert!(why.contains("not a reviewer"), "{why}");
-        let items = gather(&[finding("nope", true)], &[], None, "t")
+        let items = gather(&[finding("nope", Some(("x", "y")))], &[], None, "t")
             .ok()
             .unwrap();
         assert!(matches!(&items[0], Item::Patch(_)));
