@@ -109,6 +109,21 @@ fn confirm(ctx: &Context, _finding: &Finding) -> Confirmed {
         // 2026-09-29, plan mockup-fidelity-checks).
         Ok(Needs::Unapproved { mockup: true }) => Confirmed::YesAt(Stance::Deny),
         Ok(Needs::Unapproved { mockup: false }) => Confirmed::Yes,
+        // A drive's branch with no ticket plan: the plan is the fix, and the
+        // person-approval remedy, which a drive cannot follow, is not printed
+        // (t33: greenrack f22 held on it).
+        Ok(Needs::TicketPlan {
+            mockup,
+            branch,
+            reason,
+            fix,
+        }) => Confirmed::YesSaying {
+            floor: mockup.then_some(Stance::Deny),
+            ceiling: None,
+            reason,
+            excerpt: format!("ticket-plan-missing {branch}"),
+            remedy: Some(fix),
+        },
         // Held for not being read, and said so: "no approved preview
         // covers" sent a session after an approval it did not need.
         Ok(Needs::Unreadable(shape)) => Confirmed::YesSaying {

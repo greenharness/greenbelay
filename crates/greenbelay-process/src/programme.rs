@@ -361,6 +361,119 @@ fn map_status(text: &str, at: &str) -> Result<String, Cause> {
     }
 }
 
+/// `prog/<slug>/<id>` from a pushed ref, each part a valid key part.
+fn programme_branch(dst: &str) -> Option<(&str, &str)> {
+    let branch = dst.strip_prefix("refs/heads/").unwrap_or(dst);
+    let rest = branch.strip_prefix("prog/")?;
+    let (slug, id) = rest.split_once('/')?;
+    (valid_key_part(slug) && valid_key_part(id)).then_some((slug, id))
+}
+
+/// A drive's branch, `prog/<slug>/<id>`, whose first plan names no
+/// `ticket:` (t33): the cause and the plan remedy, never the person-approval
+/// one, which a drive cannot follow. Call it only when [`programme_of`] gave
+/// `Ok(None)`. `None` for any other branch, and whenever the base or the
+/// merge-base cannot be read: the generic remedy then stays.
+pub(crate) fn missing_ticket_plan(repo: &Path, dst: &str, commit: &str) -> Option<Cause> {
+    let (slug, id) = programme_branch(dst)?;
+    let base = greenbelay_guard::stale::remote_of(repo)
+        .and_then(|r| greenbelay_guard::stale::default_base(repo, &r))?;
+    let from = git(repo, &["merge-base", &base, commit])?;
+    let has_map = greenbelay_guard::git::stdout_in(
+        repo,
+        &[
+            "cat-file",
+            "-e",
+            &format!("{base}:docs/programmes/{slug}/map.md"),
+        ],
+    )
+    .is_some();
+    let repo_name = if has_map { key_repo_name(repo) } else { None };
+    let (key, where_map) = match repo_name {
+        Some(name) => (format!("{name}:{slug}/{id}"), String::new()),
+        None => (
+            format!("<repo-holding-the-map>:{slug}/{id}"),
+            format!(
+                "\n<repo-holding-the-map> is the repository holding docs/programmes/{slug}/map.md."
+            ),
+        ),
+    };
+    let branch = format!("prog/{slug}/{id}");
+    let cause = format!(
+        "No plan on {branch} names its ticket, so the programme pass cannot cover this push."
+    );
+    let fix = match first_plan(repo, &from, commit) {
+        None => format!(
+            "Add docs/plans/<YYYY-MM-DD>-<plan-slug>.md as the branch's first plan, with \
+             `ticket: {key}` in its front matter, and commit it.\n\
+             Then land again: amont land (or git push <remote> {branch}).{where_map}"
+        ),
+        Some((added, path)) => {
+            // `programme_of` also answers `Ok(None)` when the plan cannot be
+            // read: say nothing about a plan that cannot be read, or that
+            // names a ticket after all.
+            let text =
+                greenbelay_guard::git::stdout_in(repo, &["show", &format!("{added}:{path}")])?;
+            let (front, _) = crate::plans::split_front_matter(&text);
+            if crate::plans::field(front, "ticket").is_some_and(|k| !k.is_empty()) {
+                return None;
+            }
+            let sha = short_sha(&added);
+            let merge_base = short_sha(&from);
+            let word = shell_word(&path);
+            format!(
+                "The programme pass reads {path} as the commit that added it ({sha}), so a later \
+                 edit does not count. Add `ticket: {key}` to its front matter in that commit:\n  \
+                 git add {word}\n  git commit --fixup={sha}\n  \
+                 GIT_SEQUENCE_EDITOR=true git rebase -i --autosquash {merge_base}\n\
+                 If the rebase stops on a conflict, resolve it or run git rebase --abort; push \
+                 only once git status is clean.\n\
+                 Then land again: amont land (or git push --force-with-lease <remote> {branch} \
+                 if the branch is already on the remote).{where_map}"
+            )
+        }
+    };
+    Some(Cause { cause, fix })
+}
+
+/// `s` as one POSIX shell word: as it is when it holds only safe bytes,
+/// else single-quoted.
+fn shell_word(s: &str) -> String {
+    if !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'))
+    {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+fn short_sha(sha: &str) -> &str {
+    sha.get(..12).unwrap_or(sha)
+}
+
+/// The name a `ticket:` key gives this repository: the first valid key part
+/// of the primary checkout's directory, this checkout's directory and the
+/// origin's basename, each a name [`programme_of`] accepts.
+fn key_repo_name(repo: &Path) -> Option<String> {
+    let names = checkout_names(repo);
+    // `checkout_names` lists this checkout's directory first; a task
+    // worktree (`app-wt-x`) is known by its primary checkout's (`app`).
+    let primary = git(
+        repo,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .map(PathBuf::from)
+    .filter(|c| c.file_name().is_some_and(|n| n == ".git"))
+    .and_then(|c| {
+        c.parent()
+            .and_then(Path::file_name)
+            .map(|n| n.to_string_lossy().into_owned())
+    });
+    primary.into_iter().chain(names).find(|n| valid_key_part(n))
+}
+
 /// Whether the branch's first landed plan names an open ticket of an
 /// approved or standing programme map (ADR-0098).
 ///
@@ -514,6 +627,33 @@ fn ticket_covers(text: &str, at: &str, names: &[String]) -> Result<(), Cause> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_two_part_prog_branch_is_a_drive_branch() {
+        assert_eq!(
+            programme_branch("refs/heads/prog/p/t01"),
+            Some(("p", "t01"))
+        );
+        assert_eq!(
+            programme_branch("prog/follow-ups/t33-x"),
+            Some(("follow-ups", "t33-x"))
+        );
+        assert_eq!(programme_branch("refs/heads/prog/a"), None);
+        assert_eq!(programme_branch("refs/heads/prog/a/b/c"), None);
+        assert_eq!(programme_branch("refs/heads/prog/A/t01"), None);
+        assert_eq!(programme_branch("refs/heads/feat/x"), None);
+        assert_eq!(programme_branch("refs/tags/prog/p/t01"), None);
+    }
+
+    #[test]
+    fn a_path_is_quoted_only_when_the_shell_would_split_it() {
+        assert_eq!(
+            shell_word("docs/plans/2026-12-11-a.md"),
+            "docs/plans/2026-12-11-a.md"
+        );
+        assert_eq!(shell_word("docs/plans/a b.md"), "'docs/plans/a b.md'");
+        assert_eq!(shell_word("docs/plans/it's.md"), r"'docs/plans/it'\''s.md'");
+    }
 
     fn spawn(program: &str, args: &[&str]) -> std::process::Child {
         std::process::Command::new(program)

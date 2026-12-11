@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -39,3 +39,9 @@ prints the plan remedy (add `docs/plans/<date>-<slug>.md` with
 `ticket: <repo>:<slug>/<id>` and land again), not the person-approval
 remedy. Tests cover two cases: a `prog/` branch with no plan, which gets the
 plan remedy, and a `prog/` branch whose plan names its ticket, which does not.
+
+## Resolution
+
+gist: a `prog/<slug>/<id>` push with no plan naming `ticket:` now gets the plan remedy (add the plan, or fix the plan's adding commit), never the person-approval one.
+
+`push-preview` reads the drive branch name: with no plan, the fix is to add `docs/plans/<date>-<slug>.md` with `ticket: <repo>:<slug>/<id>`. With a first plan that has no `ticket:`, the fix is to add the line in the commit that added the plan (`git commit --fixup`, then `GIT_SEQUENCE_EDITOR=true git rebase -i --autosquash`), because the programme pass reads the plan as that commit wrote it. Then land again. The journal excerpt is `ticket-plan-missing <branch>`. Tests: no plan, a plan without `ticket:` (a later edit stays uncovered; the remedy run verbatim covers), a plan naming its ticket, a picked mockup, no map, no remote. Plan: docs/plans/2026-12-11-push-preview-names-missing-ticket-plan.md.
