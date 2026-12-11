@@ -1,0 +1,44 @@
+---
+status: active
+branch: prog/follow-ups/f48-greenbelay-doctor-missing-hook-block
+repos: [greenbelay]
+adrs: []
+ticket: decisions:follow-ups/f48-greenbelay-doctor-missing-hook-block
+---
+# Doctor names every missing hook block
+
+## Goal
+
+`greenbelay doctor` compares the installed hook entries with the ones this
+version ships (`settings::TARGETS`) and names each missing one. Today it does so
+only on the single-file path, and only 4 of the entries have a test. When the
+guard is installed in two settings files, `configured` returns the "runs twice"
+warning before it looks for missing entries, so an install lacking a new block
+passes unremarked. Hooks merge across files, so the missing set is computed
+over the union of every file's installs.
+
+## Non-goals
+
+No change to severity: a partial install stays a warning (exit 0), as the
+liveness tests rely on. No change to `install`.
+
+## Code review
+
+- greenbelay: none — a small change in `doctor.rs` with tests; one implementation review at F4b.
+
+## Phases
+
+1. `configured` in `crates/greenbelay-guard/src/doctor.rs`: with several files, append the missing entries (over the union) to the warning's detail.
+2. `tests/doctor.rs`: one test removes each `TARGETS` entry in turn and expects doctor to name it; one test splits an install over two files with a block absent from both.
+
+## Verification
+
+| Input | Expected | Actual |
+| --- | --- | --- |
+| each entry removed in turn, `greenbelay doctor` | `missing: <event> <matcher>` | |
+| two settings files, one block in neither | the two-files warning and the missing name | |
+| `cargo test --test doctor` | pass | |
+
+## Decision log
+
+- 2026-12-11: no `## Review panel`: a small, test-backed change under an approved programme.
