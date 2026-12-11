@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/blue-factory/t77-greenbelay-emits-machine
 repos: [greenbelay]
 adrs: [ADR-0090]
@@ -59,7 +59,7 @@ holds.
 
 ## Phases
 
-- [ ] Phase 1 — salt, field, tests, docs: `crates/greenbelay-guard/src/beacon.rs`, `tests/beacons.rs`, `tests/fixtures/beacon-contract/PIN`, `tests/fixtures/beacon-contract/harness-beacon.schema.json`, `tests/fixtures/beacon-contract/harness-beacon.conformance.json`, `docs/configuration.md`, `changes/greenbelay-emits-machine.md`
+- [x] Phase 1 — salt, field, tests, docs: `crates/greenbelay-guard/src/beacon.rs`, `tests/beacons.rs`, `tests/fixtures/beacon-contract/PIN`, `tests/fixtures/beacon-contract/harness-beacon.schema.json`, `tests/fixtures/beacon-contract/harness-beacon.conformance.json`, `docs/configuration.md`, `changes/greenbelay-emits-machine.md`
 
 ## Verification
 
@@ -70,4 +70,15 @@ holds.
 - Manual: with consent on, run greenbelay twice on a fresh data directory; both loads carry the same `machine`, `machine.salt` is 32 bytes mode 0600, and `sha256sum machine.salt` equals the value.
 - Test: every load passes `check_beacon` and the v0.3.0 conformance battery.
 - `cargo test` passes.
+
+### Observed
+
+- Manual (fresh data dir, two hooks): both loads carry `sha256:8b70233e…90ac`; `machine.salt` 32 bytes mode `-rw-------`; `shasum -a 256 machine.salt` gives `8b70233e…90ac`; no temp file left.
+- `cargo test --test beacons`: 32 passed, including the 8-thread race, delete-resets, no-consent, wrong-size and symlink salts, failed randomness, and the v0.3.0 battery's `machine` cases.
+- `cargo clippy --all-targets`: clean.
+
+## Implementation review
+
+IMPL_REVIEW
+
 <!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,unix,tui body-sha=99f5cdcec391 -->
