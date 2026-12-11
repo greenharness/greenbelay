@@ -37,8 +37,13 @@ liveness tests rely on. No change to `install`.
 | --- | --- | --- |
 | each of the `TARGETS` entries removed in turn, `greenbelay doctor` | `missing: <event> <matcher>` | named for every entry (`every_shipped_hook_entry_is_named_when_missing`) |
 | two settings files, `PreToolUse Grep` in neither | the two-files warning and the missing name | old code: test red, the warning lacks the name; new code: green |
+| built binary, user and project settings both without `PreToolUse Grep`, `greenbelay doctor` | the two-files warning names the missing block | printed `installed in 2 settings files`, the two paths, then `missing: PreToolUse Grep. Re-run `greenbelay install --write` once the extra file is gone` (the run's exit 1 is the scratch tree's unregistered plugin, not this finding) |
 | `cargo test --test doctor` | pass | exit 0 |
 
 ## Decision log
 
 - 2026-12-11: no `## Review panel`: a small, test-backed change under an approved programme.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes. Finding 1 (real-input check) fixed: the row above. Finding 2 (the two-file test builds its own `Command`): `deliberate: it mirrors the existing two_installs_are_reported_as_a_double_fire, which needs the project directory as cwd; the scratch tree sets CLAUDE_CONFIG_DIR and a missing GREENBELAY_OFF cannot make doctor omit the finding.` All six candidates fine.
