@@ -116,6 +116,10 @@ usage: ",
   rollup [--weeks <n>] [--json] [--transcripts <dir>] [-q]
                         firings per week and rule, past the journal's rotation,
                         with each rule's tool calls and the rate per 1,000
+  flagged-sessions [--days <n>] [--json] [--transcripts <dir>]
+                        the sessions of the last n UTC days (default 7) by the
+                        deny and advise firings they were shown, with their
+                        transcript; counts outlive the journal's rotation
   harness-review [--json] [--check] [--model <id>] [--out <dir>]
                         one row per rule and assertion: firings, compliance
                         per model, shadow-arm share, replay count; writes
@@ -124,7 +128,8 @@ usage: ",
                         the review is for (default: the model with the most
                         Bash calls in your transcripts, named in the output).
                         --check prints one line and exits 1 when that default
-                        model is not the one the last review was made for
+                        model is not the one the last review was made for;
+                        --reviewed lists the past reviews and their models
   explain <rule>        every match for one rule, for review
   check '<command>'     run the rules over one command, no stdin
                         [--dialect bash|zsh|unknown, default unknown]
@@ -246,6 +251,7 @@ enum Sub {
     Demote,
     Backtest,
     Rollup,
+    FlaggedSessions,
     HarnessReview,
     Explain,
     Mine,
@@ -276,7 +282,7 @@ enum Sub {
     Migrate,
 }
 
-const SUBCOMMANDS: [(&str, Sub); 38] = [
+const SUBCOMMANDS: [(&str, Sub); 39] = [
     ("hook", Sub::Hook),
     ("install", Sub::Install),
     ("uninstall", Sub::Uninstall),
@@ -287,6 +293,7 @@ const SUBCOMMANDS: [(&str, Sub); 38] = [
     ("demote", Sub::Demote),
     ("backtest", Sub::Backtest),
     ("rollup", Sub::Rollup),
+    ("flagged-sessions", Sub::FlaggedSessions),
     ("harness-review", Sub::HarnessReview),
     ("explain", Sub::Explain),
     ("mine", Sub::Mine),
@@ -841,6 +848,7 @@ fn main() -> ExitCode {
             Sub::Demote => run_graduate(&args, false),
             Sub::Backtest => run_backtest(&args, false),
             Sub::Rollup => run_rollup(&args),
+            Sub::FlaggedSessions => run_flagged_sessions(&args),
             Sub::HarnessReview => run_harness_review(&args),
             Sub::Explain => run_backtest(&args, true),
             Sub::Mine => run_mine(&args),
@@ -1318,7 +1326,20 @@ fn rank_by_novelty(report: &mut backtest::Report, n: usize) {
 fn run_harness_review(args: &[OsString]) -> ExitCode {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(concat!("usage: ", greenbelay_guard::bin!(), " harness-review [--json] [--check] [--model <id>] [--transcripts <dir>] [--since <date>] [--out <dir>]"));
+        println!(concat!(
+            "       ",
+            greenbelay_guard::bin!(),
+            " harness-review --reviewed [--json] [--out <dir>]"
+        ));
         return ExitCode::SUCCESS;
+    }
+    if args.iter().any(|a| a == "--reviewed") {
+        let rest: Vec<OsString> = args
+            .iter()
+            .filter(|a| *a != "--reviewed")
+            .cloned()
+            .collect();
+        return run_harness_reviewed(&rest);
     }
     let f = match flags(args) {
         Ok(f) => f,
@@ -1399,6 +1420,166 @@ fn run_harness_review(args: &[OsString]) -> ExitCode {
         print!("{}", review.render());
     }
     ExitCode::SUCCESS
+}
+
+/// `harness-review --reviewed`: the past reviews and the models they covered,
+/// read only (a published query, decisions ADR-0088).
+fn run_harness_reviewed(args: &[OsString]) -> ExitCode {
+    for flag in ["--check", "--model", "--since", "--transcripts"] {
+        if args.iter().any(|a| a == flag) {
+            eprintln!("{BIN}: --reviewed cannot be combined with {flag}");
+            return ExitCode::from(2);
+        }
+    }
+    let f = match flags(args) {
+        Ok(f) => f,
+        Err(why) => {
+            eprintln!("{BIN}: {why}");
+            return ExitCode::from(2);
+        }
+    };
+    if let Some(operand) = f.rest.first() {
+        eprintln!("{BIN}: harness-review takes no operand, got `{operand}`");
+        return ExitCode::from(2);
+    }
+    let out = match f.out.clone() {
+        Some(out) => out,
+        None => {
+            let Some(journal_dir) = journal::dir() else {
+                eprintln!(concat!(
+                    greenbelay_guard::bin!(),
+                    ": no home directory, so no journal directory"
+                ));
+                return ExitCode::from(2);
+            };
+            harness_review::reviews_dir(&journal_dir)
+        }
+    };
+    let list = harness_review::reviewed(&out);
+    let text = if f.json {
+        format!("{}\n", list.to_json())
+    } else {
+        for name in &list.unreadable {
+            eprintln!("unreadable: {name}");
+        }
+        list.rows()
+    };
+    write_stdout_quietly(&text)
+}
+
+/// Write `text` to stdout; a closed pipe ends quietly, any other failure is
+/// one stderr line and exit 1.
+fn write_stdout_quietly(text: &str) -> ExitCode {
+    use std::io::Write as _;
+    match std::io::stdout().lock().write_all(text.as_bytes()) {
+        Err(err) if err.kind() != std::io::ErrorKind::BrokenPipe => {
+            eprintln!("{BIN}: cannot write the report: {err}");
+            ExitCode::FAILURE
+        }
+        _ => ExitCode::SUCCESS,
+    }
+}
+
+const FLAGGED_SESSIONS_USAGE: &str =
+    "usage: greenbelay flagged-sessions [--days <n>] [--json] [--transcripts <dir>]";
+
+/// `greenbelay flagged-sessions`: the sessions of the last days by the deny
+/// and advise firings they were shown (a published query, decisions ADR-0088).
+/// Reads only: the journal first, then the roll-up.
+fn run_flagged_sessions(args: &[OsString]) -> ExitCode {
+    use greenbelay_guard::{flagged_sessions, rollup};
+    let mut days = flagged_sessions::DEFAULT_DAYS;
+    let mut json = false;
+    let mut transcripts: Vec<PathBuf> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].to_string_lossy().into_owned();
+        match a.as_str() {
+            "--help" | "-h" => {
+                println!("{FLAGGED_SESSIONS_USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            "--json" => json = true,
+            "--days" | "--transcripts" => {
+                i += 1;
+                let Some(v) = args.get(i).map(|v| v.to_string_lossy().into_owned()) else {
+                    eprintln!("{BIN}: {a} needs a value");
+                    return ExitCode::from(2);
+                };
+                if a == "--days" {
+                    match flagged_sessions::parse_days(&v) {
+                        Ok(n) => days = n,
+                        Err(why) => {
+                            eprintln!("{BIN}: {why}");
+                            return ExitCode::from(2);
+                        }
+                    }
+                } else {
+                    transcripts.push(PathBuf::from(v));
+                }
+            }
+            other => {
+                eprintln!(
+                    "{BIN}: flagged-sessions: unknown argument `{other}`\n{FLAGGED_SESSIONS_USAGE}"
+                );
+                return ExitCode::from(2);
+            }
+        }
+        i += 1;
+    }
+    let Some(journal_path) = journal::path() else {
+        eprintln!("{BIN}: cannot find the state directory (is HOME set?)");
+        return ExitCode::FAILURE;
+    };
+    // Explicit roots must exist; the default ones may not, which only means no
+    // transcript paths.
+    let roots = match transcript::roots(&transcripts) {
+        Ok(roots) => roots.dirs,
+        Err(e) if !transcripts.is_empty() => {
+            eprintln!(concat!(greenbelay_guard::bin!(), ": {}"), e.explain());
+            return ExitCode::from(2);
+        }
+        Err(_) => Vec::new(),
+    };
+    let journal_paths = journal::paths();
+    for path in &journal_paths {
+        if let Err(err) = std::fs::File::open(path) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!(
+                    "{BIN}: flagged-sessions: cannot read the journal {}: {err}",
+                    path.display()
+                );
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    let rollup_path = rollup::path_beside(&journal_path);
+    let counted = rollup::load(&journal_paths, &rollup_path);
+    if let Some(problem) = &counted.problem {
+        let why = match problem {
+            rollup::Problem::UnknownVersion(version) => {
+                format!("it is `{version}`, this build reads `{}`", rollup::FORMAT)
+            }
+            rollup::Problem::Unreadable(failure) => format!("cannot read it: {}", failure.why()),
+        };
+        eprintln!(
+            "{BIN}: flagged-sessions: {}: {why}; no counts printed",
+            rollup_path.display()
+        );
+        return ExitCode::FAILURE;
+    }
+    let today = day_of_seconds(unix_now());
+    let index = flagged_sessions::transcript_index(&roots);
+    let report = flagged_sessions::query(&counted, today, days, &index);
+    let text = if json {
+        format!("{}\n", report.to_json())
+    } else {
+        for note in report.notes() {
+            eprintln!("{note}");
+        }
+        report.rows()
+    };
+    write_stdout_quietly(&text)
 }
 
 fn stance_of_part(part: &backtest::Subject) -> rules::Stance {

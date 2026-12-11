@@ -18,6 +18,7 @@ pub mod decision;
 pub mod doctor;
 #[cfg(unix)]
 pub mod excerpt;
+pub mod flagged_sessions;
 pub mod gate;
 pub mod gate_version;
 pub mod git;

@@ -6,6 +6,8 @@ patch: `plan-apply` and `plan-review record` take the agent's name where it name
 
 minor: `push-preview` on a drive's `prog/<slug>/<id>` branch whose first plan names no `ticket:` now says so and gives the plan as the fix: add `docs/plans/<date>-<slug>.md` with `ticket: <repo>:<slug>/<id>`, or, when the branch already has a plan, add the line in the commit that added it (`git commit --fixup` and an editor-free `rebase --autosquash`, since the programme pass reads the plan as that commit wrote it), then land again. It no longer prints the person-approval remedy a drive cannot follow; the journal excerpt is `ticket-plan-missing <branch>`. `greenbelay-process`'s `preview::Needs` gains `TicketPlan` and is no longer `Copy` (follow-ups t33).
 
+minor: two published queries replace the weekly retro's reads of greenbelay's stores (decisions ADR-0088, scheduled-retro t03). `greenbelay flagged-sessions [--days <n>] [--json]` ranks the sessions of the last days by the deny and advise firings they were shown, with their transcript. Each fold now also writes per-day session rows (`D`, and a `T` coverage row) into `rollup.log`, kept 35 days, so the answer outlives the journal's three days; `complete` says when the counts do not reach the window's start. `greenbelay harness-review --reviewed [--json]` lists the past reviews and the models they covered, read only. Both print `schema` 1.
+
 ## v6.31.0
 
 minor: a `harness.load` beacon carries `machine`, `sha256:` of a random 32-byte salt that greenbelay makes once per install, after consent, in `machine.salt` beside the spool (never a hostname or a hardware id). Deleting the file makes a new identity; an unusable salt omits the field. The vendored beacon contract moves to governance-contract v0.3.0 (blue-factory t77).

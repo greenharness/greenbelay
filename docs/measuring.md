@@ -120,6 +120,70 @@ greenbelay backtest --rule pipe-to-tail --since 2026-11-09 --json \
 The matchers are today's (`version`): the same week recounted after a
 release may differ.
 
+### Flagged sessions: who was told no this week
+
+`greenbelay flagged-sessions` ranks the sessions of the last days by the deny
+and advise firings they were shown. It is the published query for a script
+such as the weekly retro, in place of reading the journal (decisions
+ADR-0088).
+
+```sh
+greenbelay flagged-sessions                 # the last 7 UTC days
+greenbelay flagged-sessions --days 14 --json
+greenbelay flagged-sessions --transcripts ~/.claude/projects
+```
+
+- **Window.** Whole UTC days: today and the `n - 1` days before it,
+  `--days` 1 to 35 (default 7).
+- **What counts.** Live records whose outcome is `denied` or `advised` and
+  that name a session. A shadow record and a note (`rules-checked`) never
+  reached the session, so they do not count.
+- **Past rotation.** Each fold of a journal generation also writes per-day
+  session rows into the roll-up, kept 35 days. The query adds them to the
+  journal records no fold has counted yet, so a rotation changes no count.
+- **Coverage.** `covered_since` is the first day whose counts are complete,
+  and `complete` says whether that reaches the window's first day. Unknown is
+  not zero. A roll-up from before this release reports partial until a week
+  of session rows exists. A fold by an older binary, or a generation deleted
+  unfolded (`rollup-failed`), restarts the count the day after.
+- **Same second.** Two records in the same second, split across a rotation,
+  count once: the roll-up's watermark is one second, as for its weekly rows.
+- **Transcript.** The one `<project>/<session>*.jsonl` file under the
+  transcript roots (`--transcripts`, else `$CLAUDE_CONFIG_DIR/projects` or
+  `~/.claude/projects`). It is `null` when there is none or more than one.
+  Subagent transcripts are not matched.
+
+`--json` prints one object (`schema` 1):
+
+```json
+{"schema": 1, "days": 7, "from": "2026-12-05", "to": "2026-12-11",
+ "covered_since": "2026-11-20", "complete": true,
+ "sessions": [{"session": "7e452639", "deny": 2, "advise": 5, "total": 7,
+               "transcript": "/Users/me/.claude/projects/-repo/7e452639-….jsonl"}]}
+```
+
+Sessions are ordered by `total` descending, then by session. Text mode
+prints the rows only on stdout, tab-separated (`session deny advise total
+transcript`, with `-` for no transcript). The window line,
+`partial: counts start <day>` and `no firings in window` go to stderr. They
+are for a person, so a script reads `--json` and checks `complete`.
+
+Exit 0 on a report. Exit 1 when the roll-up has another version or cannot be
+read, or when a journal generation that exists cannot be read; it prints one
+stderr line and no rows. Exit 2 on a usage error, naming the flag. The query
+only reads: it writes no file.
+
+### Roll-up line kinds
+
+`rollup.log` (`greenbelay-rollup-v1`) holds `S`, `W`, `R`, `K` and `C` rows
+(see the header of `rollup.rs`). This release adds two kinds, and an older
+binary carries both through a rewrite unchanged:
+
+```text
+D <day> <session> <outcome> <n>   live denied/advised firings of one session on one UTC day
+T <first-day> <counted-through>   first day of complete session counts; the watermark the last session-counting fold reached
+```
+
 ## 2. Explain — look at the actual matches
 
 A rate is only trustworthy if the matches behind it are real. `explain` prints
@@ -351,6 +415,24 @@ that model is not the review's `model`, no review exists, or the newest review f
 or parsed (the line names the file). Otherwise it prints nothing and exits 0. The weekly retro runs it (`harness.revisit-on-a-new-model`): a new model
 starts a harness review, and running `harness-review` records it. Keeping or
 retiring a part stays the person's decision.
+
+`--reviewed` is the published query for the models that past reviews covered.
+A script reads it instead of the review files. It only reads: no transcript
+scan, no file written.
+
+```
+greenbelay harness-review --reviewed [--json] [--out <dir>]
+```
+
+Each review file gives one entry, oldest first, with its `date` (the file
+name) and its `model`. A file written by 2.47.0 carries only `newest_model`,
+which stands in for `model`. `--json` prints one object (`schema` 1):
+`{"schema": 1, "reviews": [{"date", "model"}], "models": [the distinct
+models, sorted], "unreadable": [file names]}`. Text mode prints one
+tab-separated `date model` line per review on stdout (`-` for no model) and
+each unreadable file on stderr as `unreadable: <name>`. A file that cannot be
+read never fails the query, and no reviews directory gives empty lists. With
+`--check`, `--model`, `--since` or `--transcripts` it exits 2.
 
 ## 5. Graduate — promote on the evidence
 
