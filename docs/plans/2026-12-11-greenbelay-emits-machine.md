@@ -59,7 +59,7 @@ holds.
 
 ## Phases
 
-- [x] Phase 1 — salt, field, tests, docs: `crates/greenbelay-guard/src/beacon.rs`, `tests/beacons.rs`, `tests/fixtures/beacon-contract/PIN`, `tests/fixtures/beacon-contract/harness-beacon.schema.json`, `tests/fixtures/beacon-contract/harness-beacon.conformance.json`, `docs/configuration.md`, `changes/greenbelay-emits-machine.md`
+- [x] Phase 1 — salt, field, tests, docs: `crates/greenbelay-guard/src/beacon.rs`, `tests/beacons.rs`, `tests/fixtures/beacon-contract/PIN`, `tests/fixtures/beacon-contract/harness-beacon.schema.json`, `tests/fixtures/beacon-contract/harness-beacon.conformance.json`, `docs/configuration.md`, `src/hook.rs`, `CHANGELOG.md` (no `changes/` directory here)
 
 ## Verification
 
@@ -74,11 +74,16 @@ holds.
 ### Observed
 
 - Manual (fresh data dir, two hooks): both loads carry `sha256:8b70233e…90ac`; `machine.salt` 32 bytes mode `-rw-------`; `shasum -a 256 machine.salt` gives `8b70233e…90ac`; no temp file left.
-- `cargo test --test beacons`: 32 passed, including the 8-thread race, delete-resets, no-consent, wrong-size and symlink salts, failed randomness, and the v0.3.0 battery's `machine` cases.
+- `cargo test --test beacons`: 33 passed (after review fixes), including the 8-thread race, delete-resets, no-consent, wrong-size (5 and 33 bytes), symlink and FIFO salts, failed randomness, and the v0.3.0 battery's `machine` cases, valid and refused.
+- Full `cargo test` with the beacon variables unset: green (a shell with `GREENBELAY_BEACONS=on` fails two unrelated doctor tests; with them unset `--test doctor` passes 40).
+- Reading the salt now accepts a regular file only (a symlink, FIFO or device is omitted).
 - `cargo clippy --all-targets`: clean.
 
 ## Implementation review
 
-IMPL_REVIEW
+- implementation-review: round 1 approve-with-changes, delta approve-with-changes (low). Fixed: refused battery cases, `machine` as a `load_line` argument, plan file list, Observed counts. deliberate: no deadline on the FIFO test (CI timeout catches a hang).
+- backend: round 1 approve-with-changes; delta approve. Added the 33-byte case and the crash note in the docs.
+- lang:rust: round 1 approve-with-changes; delta approve. deliberate: failures stay `None` (beacons print nothing, ADR-0090); no `O_NOFOLLOW` (no libc dependency).
+- unix: round 1 approve-with-changes (FIFO hang); delta approve. Fixed with a regular-file check and a test.
 
 <!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,unix,tui body-sha=99f5cdcec391 -->
