@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t33-push-preview-names-missing-ticket-plan
 repos: [greenbelay]
 adrs: [ADR-0098]
@@ -70,12 +70,26 @@ An approved preview of the commit still passes the push, as today.
 
 ## Phases
 
-- [ ] Phase 1 — the plan remedy: `crates/greenbelay-process/src/programme.rs`, `crates/greenbelay-process/src/preview.rs`, `crates/greenbelay-process/src/push_preview.rs`, `tests/preview.rs`, `CHANGELOG.md`.
+- [x] Phase 1 — the plan remedy: `crates/greenbelay-process/src/programme.rs`, `crates/greenbelay-process/src/preview.rs`, `crates/greenbelay-process/src/push_preview.rs`, `tests/preview.rs`, `CHANGELOG.md`.
 
 ## Verification
 
 - Phase 1: `cargo test --test preview` passes with three new cases: a `prog/p/t01` branch with no plan gets the plan remedy naming `ticket: app:p/t01` and not `preview register`; a `prog/p/t01` branch whose first plan has no `ticket:` gets the remedy naming that plan; a `prog/p/t01` branch whose plan names its open ticket is covered (journal `programme`, no finding). Both no-ticket cases assert stdout holds the finding, stderr holds `cause:` and `fix:` and no git noise, and neither holds `preview register`. Also: a `prog/` push carrying a picked mockup is denied with the plan remedy; a map absent from the default branch gives the `<repo-holding-the-map>` wording; a `prog/` branch with no remote keeps `preview register`; a unit test returns `None` for `prog/a` and `prog/a/b/c`. A `feat/x` push with no plan still prints `preview register`. `cargo test -p greenbelay-process`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` exit 0.
+  Observed: `cargo test --test preview` 99 passed (six new drive cases: no plan, a plan without `ticket:`, a plan naming its ticket, a picked mockup held at deny, no map, no remote plus `feat/x` keeping `preview register`); `cargo test -p greenbelay-process` 469 passed (unit tests `only_a_two_part_prog_branch_is_a_drive_branch`, `a_path_is_quoted_only_when_the_shell_would_split_it`); clippy `-D warnings` and `fmt --check` exit 0, after the review fixes and after the rebase.
 - Recovery: running each remedy's commands verbatim in a test, with no editor configured and stdin closed, makes the next push covered (journal `programme`); for the existing plan, a `ticket:` added by a later commit stays uncovered.
+  Observed: in `a_drive_branch_with_no_plan_gets_the_plan_remedy_and_following_it_covers` a plan with `ticket: app:p/t01` makes the next push journal `programme`; in `a_drive_branch_whose_plan_names_no_ticket_is_told_to_fix_the_adding_commit` a later `ticket:` commit stays `ticket-plan-missing`, and the printed `git add`, `git commit --fixup`, `GIT_SEQUENCE_EDITOR=true git rebase -i --autosquash` lines run verbatim (no editor, stdin closed) leave a clean tree and a covered push.
 - Piloted: the hook run on a `prog/` push in a scratch repository prints the new remedy.
+  Observed: the debug binary on a scratch `prog/p/t01` push with a plan lacking `ticket:` exited 0 (advise), stderr `cause: No plan on prog/p/t01 names its ticket, so the programme pass cannot cover this push.` then `fix:` naming `ticket: app:p/t01` and the three commands on their own lines; stdout carried the same text, no `preview register`; journal `push-preview advise … ticket-plan-missing prog/p/t01`.
+
+## Outcome
+
+As built, after the implementation review: `Standing::Approval` carries `blocker: Option<Blocker>` (`Ticket` or `MissingPlan`) instead of the Design's `missing_plan: bool`. The remedy differs from Behaviour's one-line text: the no-plan fix is two lines and ends `Then land again: amont land (or git push <remote> prog/<slug>/<id>).` with no `--force-with-lease` (a plan commit fast-forwards); the fixup fix puts `git add <plan>` (shell-quoted when needed), `git commit --fixup=<sha>` and the rebase on their own lines, says to resolve or `git rebase --abort` a stopped rebase, and keeps `--force-with-lease` for a branch already on the remote; the `<repo-holding-the-map>` explanation is a trailing line. `missing_ticket_plan` also returns `None` when the plan cannot be read or names a ticket after all.
+
+## Implementation review
+
+- implementation-review: approve-with-changes, then Delta approve-with-changes. Fixed: no-remote assert, force clause only on rebase. Deliberate: pack refresh (worktree-task Start); untested early `None` (`programme_of` answers first). 115k, 105 s.
+- backend: approve-with-changes, then Delta approve. Fixed: rebase-conflict clause, unreadable plan → `None`, quoted path. 61k, 35 s.
+- lang:rust: approve-with-changes, then Delta approve. Fixed: `Blocker` enum, land text per arm. 75k, 29 s.
+- tui: approve-with-changes, then Delta approve. Fixed: multi-line fix, land line, trailing map line. Deliberate: plan's cause sentence, ADR-0098's "programme pass". 60k, 26 s.
 
 <!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=3b4f4140b5f5 -->
