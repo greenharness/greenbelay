@@ -1519,33 +1519,30 @@ fn run_flagged_sessions(args: &[OsString]) -> ExitCode {
         let word = args[i].to_string_lossy().into_owned();
         // `--name=value` or `--name value`; a separate value stays an OsString,
         // so a non-UTF-8 path survives.
-        let (a, inline): (String, Option<OsString>) =
+        let (flag_name, inline): (String, Option<OsString>) =
             match args[i].to_str().and_then(|w| w.split_once('=')) {
                 Some((name, value)) if name.starts_with("--") => {
                     (name.to_string(), Some(OsString::from(value)))
                 }
                 _ => (word.clone(), None),
             };
-        match a.as_str() {
+        match flag_name.as_str() {
             "--help" | "-h" => {
                 println!("{FLAGGED_SESSIONS_USAGE}");
                 return ExitCode::SUCCESS;
             }
             "--json" if inline.is_none() => json = true,
             "--days" | "--transcripts" => {
-                let value = match inline {
-                    Some(v) => Some(v),
-                    None => {
-                        i += 1;
-                        args.get(i).cloned()
-                    }
-                };
-                let Some(v) = value else {
-                    eprintln!("{BIN}: {a} needs a value\n{FLAGGED_SESSIONS_USAGE}");
+                let flag_value = inline.or_else(|| {
+                    i += 1;
+                    args.get(i).cloned()
+                });
+                let Some(flag_value) = flag_value else {
+                    eprintln!("{BIN}: {flag_name} needs a value\n{FLAGGED_SESSIONS_USAGE}");
                     return ExitCode::from(2);
                 };
-                if a == "--days" {
-                    match flagged_sessions::parse_days(&v.to_string_lossy()) {
+                if flag_name == "--days" {
+                    match flagged_sessions::parse_days(&flag_value.to_string_lossy()) {
                         Ok(n) => days = n,
                         Err(why) => {
                             eprintln!("{BIN}: {why}\n{FLAGGED_SESSIONS_USAGE}");
@@ -1553,7 +1550,7 @@ fn run_flagged_sessions(args: &[OsString]) -> ExitCode {
                         }
                     }
                 } else {
-                    transcripts.push(PathBuf::from(v));
+                    transcripts.push(PathBuf::from(flag_value));
                 }
             }
             other => {
