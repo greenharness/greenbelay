@@ -134,7 +134,7 @@ greenbelay flagged-sessions --transcripts ~/.claude/projects
 ```
 
 - **Window.** Whole UTC days: today and the `n - 1` days before it,
-  `--days` 1 to 35 (default 7).
+  `--days` 1 to 35 (default 7; `--days 14` or `--days=14`).
 - **What counts.** Live records whose outcome is `denied` or `advised` and
   that name a session. A shadow record and a note (`rules-checked`) never
   reached the session, so they do not count.
@@ -430,7 +430,7 @@ which stands in for `model`. `--json` prints one object (`schema` 1):
 `{"schema": 1, "reviews": [{"date", "model"}], "models": [the distinct
 models, sorted], "unreadable": [file names]}`. Text mode prints one
 tab-separated `date model` line per review on stdout (`-` for no model) and
-each unreadable file on stderr as `unreadable: <name>`. A file that cannot be
+each unreadable file on stderr as `unreadable: <name>` (text mode only: `--json` names them in `unreadable`). A reviews directory that exists but cannot be listed exits 1. A file that cannot be
 read never fails the query, and no reviews directory gives empty lists. With
 `--check`, `--model`, `--since` or `--transcripts` it exits 2.
 

@@ -262,3 +262,42 @@ fn reviewed_refuses_the_review_flags_and_tolerates_no_directory() {
     assert_eq!(v["reviews"], serde_json::json!([]));
     assert_eq!(v["models"], serde_json::json!([]));
 }
+
+#[test]
+fn reviewed_exits_1_when_the_directory_cannot_be_listed_and_skips_a_null_model() {
+    let h = Home::new("reviewed-unlistable");
+    std::fs::create_dir_all(&h.0).unwrap();
+    std::fs::write(h.out(), "a file, not a directory").unwrap();
+    let (code, out, err) = h.run_err(&["--reviewed", "--json"]);
+    assert_eq!(code, 1, "{err}");
+    assert_eq!(out, "");
+    assert!(err.contains("cannot list"), "{err}");
+
+    let h = Home::new("reviewed-null-model");
+    std::fs::create_dir_all(h.out()).unwrap();
+    std::fs::write(
+        h.out().join("2026-10-01.json"),
+        r#"{"model":null,"newest_model":"claude-one"}"#,
+    )
+    .unwrap();
+    let (code, json, err) = h.run_err(&["--reviewed", "--json"]);
+    assert_eq!(code, 0, "{err}");
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(v["models"], serde_json::json!(["claude-one"]));
+}
+
+#[test]
+fn reviewed_refuses_any_other_option() {
+    let h = Home::new("reviewed-other");
+    for other in [
+        &["--model=x"][..],
+        &["--since", "2026-01-01"],
+        &["--rule", "r"],
+    ] {
+        let mut args = vec!["--reviewed"];
+        args.extend_from_slice(other);
+        let (code, _, err) = h.run_err(&args);
+        assert_eq!(code, 2, "{other:?}: {err}");
+        assert!(err.contains("--reviewed cannot be combined with"), "{err}");
+    }
+}

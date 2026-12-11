@@ -521,11 +521,10 @@ fn reviewed_model(dir: &Path) -> Result<Option<Option<String>>, String> {
 
 /// The model a review file was made for: `model`, or `newest_model` in files
 /// written by 2.47.0, which carry only that.
-fn model_of(value: &serde_json::Value) -> Option<String> {
-    value
-        .get("model")
-        .or_else(|| value.get("newest_model"))
-        .and_then(|m| m.as_str())
+fn model_of(review: &serde_json::Value) -> Option<String> {
+    ["model", "newest_model"]
+        .iter()
+        .find_map(|key| review.get(key).and_then(|m| m.as_str()))
         .map(str::to_string)
 }
 
@@ -584,40 +583,45 @@ impl ReviewedList {
     }
 }
 
-/// `harness-review --reviewed`: every review file in `dir`, read only. No
-/// directory is no review; a file that cannot be read or parsed is named in
-/// `unreadable` and fails nothing.
-pub fn reviewed(dir: &Path) -> ReviewedList {
+/// `harness-review --reviewed`: every review file in `dir`, read only. A
+/// missing directory is no review; one that cannot be listed is an `Err`. A
+/// file that cannot be read or parsed is named in `unreadable` and fails
+/// nothing.
+pub fn reviewed(dir: &Path) -> std::io::Result<ReviewedList> {
     let mut list = ReviewedList::default();
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return list;
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(list),
+        Err(e) => return Err(e),
     };
-    let mut files: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "json"))
-        .collect();
+    let mut files: Vec<PathBuf> = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().is_some_and(|x| x == "json") {
+            files.push(path);
+        }
+    }
     files.sort();
     for path in files {
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let value = std::fs::read_to_string(&path)
+        let parsed = std::fs::read_to_string(&path)
             .ok()
             .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
-        match value {
-            Some(value) => list.reviews.push(Reviewed {
+        match parsed {
+            Some(review) => list.reviews.push(Reviewed {
                 date: path
                     .file_stem()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default(),
-                model: model_of(&value),
+                model: model_of(&review),
             }),
             None => list.unreadable.push(name),
         }
     }
-    list
+    Ok(list)
 }
 
 /// `harness-review --check`: the one line to print when the default model (the

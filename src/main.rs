@@ -116,7 +116,7 @@ usage: ",
   rollup [--weeks <n>] [--json] [--transcripts <dir>] [-q]
                         firings per week and rule, past the journal's rotation,
                         with each rule's tool calls and the rate per 1,000
-  flagged-sessions [--days <n>] [--json] [--transcripts <dir>]
+  flagged-sessions [--days <1..35>] [--json] [--transcripts <dir>]
                         the sessions of the last n UTC days (default 7) by the
                         deny and advise firings they were shown, with their
                         transcript; counts outlive the journal's rotation
@@ -128,8 +128,9 @@ usage: ",
                         the review is for (default: the model with the most
                         Bash calls in your transcripts, named in the output).
                         --check prints one line and exits 1 when that default
-                        model is not the one the last review was made for;
-                        --reviewed lists the past reviews and their models
+                        model is not the one the last review was made for
+  harness-review --reviewed [--json] [--out <dir>]
+                        the past reviews and the models they covered, read only
   explain <rule>        every match for one rule, for review
   check '<command>'     run the rules over one command, no stdin
                         [--dialect bash|zsh|unknown, default unknown]
@@ -1425,24 +1426,37 @@ fn run_harness_review(args: &[OsString]) -> ExitCode {
 /// `harness-review --reviewed`: the past reviews and the models they covered,
 /// read only (a published query, decisions ADR-0088).
 fn run_harness_reviewed(args: &[OsString]) -> ExitCode {
-    for flag in ["--check", "--model", "--since", "--transcripts"] {
-        if args.iter().any(|a| a == flag) {
-            eprintln!("{BIN}: --reviewed cannot be combined with {flag}");
-            return ExitCode::from(2);
+    // Only `--json` and `--out` mean anything here; `flags()` would accept
+    // and ignore the rest.
+    let mut words = args.iter().map(|a| a.to_string_lossy());
+    while let Some(word) = words.next() {
+        let name = word.split_once('=').map_or(word.as_ref(), |(name, _)| name);
+        match name {
+            "--json" => {}
+            "--out" => {
+                if !word.contains('=') {
+                    words.next(); // its value
+                }
+            }
+            other if other.starts_with('-') => {
+                eprintln!("{BIN}: --reviewed cannot be combined with {other}");
+                return ExitCode::from(2);
+            }
+            _ => {}
         }
     }
-    let f = match flags(args) {
-        Ok(f) => f,
+    let given = match flags(args) {
+        Ok(given) => given,
         Err(why) => {
             eprintln!("{BIN}: {why}");
             return ExitCode::from(2);
         }
     };
-    if let Some(operand) = f.rest.first() {
+    if let Some(operand) = given.rest.first() {
         eprintln!("{BIN}: harness-review takes no operand, got `{operand}`");
         return ExitCode::from(2);
     }
-    let out = match f.out.clone() {
+    let out = match given.out.clone() {
         Some(out) => out,
         None => {
             let Some(journal_dir) = journal::dir() else {
@@ -1455,8 +1469,17 @@ fn run_harness_reviewed(args: &[OsString]) -> ExitCode {
             harness_review::reviews_dir(&journal_dir)
         }
     };
-    let list = harness_review::reviewed(&out);
-    let text = if f.json {
+    let list = match harness_review::reviewed(&out) {
+        Ok(list) => list,
+        Err(err) => {
+            eprintln!(
+                "{BIN}: harness-review --reviewed: cannot list {}: {err}; check its permissions",
+                out.display()
+            );
+            return ExitCode::FAILURE;
+        }
+    };
+    let text = if given.json {
         format!("{}\n", list.to_json())
     } else {
         for name in &list.unreadable {
@@ -1481,7 +1504,7 @@ fn write_stdout_quietly(text: &str) -> ExitCode {
 }
 
 const FLAGGED_SESSIONS_USAGE: &str =
-    "usage: greenbelay flagged-sessions [--days <n>] [--json] [--transcripts <dir>]";
+    "usage: greenbelay flagged-sessions [--days <1..35>] [--json] [--transcripts <dir>]";
 
 /// `greenbelay flagged-sessions`: the sessions of the last days by the deny
 /// and advise firings they were shown (a published query, decisions ADR-0088).
@@ -1493,24 +1516,39 @@ fn run_flagged_sessions(args: &[OsString]) -> ExitCode {
     let mut transcripts: Vec<PathBuf> = Vec::new();
     let mut i = 0;
     while i < args.len() {
-        let a = args[i].to_string_lossy().into_owned();
+        let word = args[i].to_string_lossy().into_owned();
+        // `--name=value` or `--name value`; a separate value stays an OsString,
+        // so a non-UTF-8 path survives.
+        let (a, inline): (String, Option<OsString>) =
+            match args[i].to_str().and_then(|w| w.split_once('=')) {
+                Some((name, value)) if name.starts_with("--") => {
+                    (name.to_string(), Some(OsString::from(value)))
+                }
+                _ => (word.clone(), None),
+            };
         match a.as_str() {
             "--help" | "-h" => {
                 println!("{FLAGGED_SESSIONS_USAGE}");
                 return ExitCode::SUCCESS;
             }
-            "--json" => json = true,
+            "--json" if inline.is_none() => json = true,
             "--days" | "--transcripts" => {
-                i += 1;
-                let Some(v) = args.get(i).map(|v| v.to_string_lossy().into_owned()) else {
-                    eprintln!("{BIN}: {a} needs a value");
+                let value = match inline {
+                    Some(v) => Some(v),
+                    None => {
+                        i += 1;
+                        args.get(i).cloned()
+                    }
+                };
+                let Some(v) = value else {
+                    eprintln!("{BIN}: {a} needs a value\n{FLAGGED_SESSIONS_USAGE}");
                     return ExitCode::from(2);
                 };
                 if a == "--days" {
-                    match flagged_sessions::parse_days(&v) {
+                    match flagged_sessions::parse_days(&v.to_string_lossy()) {
                         Ok(n) => days = n,
                         Err(why) => {
-                            eprintln!("{BIN}: {why}");
+                            eprintln!("{BIN}: {why}\n{FLAGGED_SESSIONS_USAGE}");
                             return ExitCode::from(2);
                         }
                     }
@@ -1542,11 +1580,15 @@ fn run_flagged_sessions(args: &[OsString]) -> ExitCode {
         Err(_) => Vec::new(),
     };
     let journal_paths = journal::paths();
+    // `rollup::load` skips a file it cannot read, so a generation that exists
+    // and cannot be opened is refused here. A read that fails after this open
+    // succeeded is not caught; a generation a fold deletes in between is
+    // already in the roll-up, which is read last.
     for path in &journal_paths {
         if let Err(err) = std::fs::File::open(path) {
             if err.kind() != std::io::ErrorKind::NotFound {
                 eprintln!(
-                    "{BIN}: flagged-sessions: cannot read the journal {}: {err}",
+                    "{BIN}: flagged-sessions: cannot read the journal {}: {err}; check its permissions",
                     path.display()
                 );
                 return ExitCode::FAILURE;
@@ -1557,10 +1599,13 @@ fn run_flagged_sessions(args: &[OsString]) -> ExitCode {
     let counted = rollup::load(&journal_paths, &rollup_path);
     if let Some(problem) = &counted.problem {
         let why = match problem {
-            rollup::Problem::UnknownVersion(version) => {
-                format!("it is `{version}`, this build reads `{}`", rollup::FORMAT)
+            rollup::Problem::UnknownVersion(version) => format!(
+                "it is `{version}`, this build reads `{}`; a newer greenbelay wrote it, so upgrade this one",
+                rollup::FORMAT
+            ),
+            rollup::Problem::Unreadable(failure) => {
+                format!("cannot read it: {}; check its permissions", failure.why())
             }
-            rollup::Problem::Unreadable(failure) => format!("cannot read it: {}", failure.why()),
         };
         eprintln!(
             "{BIN}: flagged-sessions: {}: {why}; no counts printed",

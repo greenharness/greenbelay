@@ -353,3 +353,15 @@ fn the_query_writes_nothing() {
     let (_, _, _) = h.run(&[]);
     assert_eq!(snapshot(&h.state()), before);
 }
+
+#[test]
+fn days_takes_the_equals_form() {
+    let h = Home::new("equals");
+    h.write_generation(
+        1,
+        &[line(now() - 60, "aaaa1111", "deny", "denied", "arm=live")],
+    );
+    let v = h.json(&["--days=3"]);
+    assert_eq!(v["days"], 3);
+    assert_eq!(v["sessions"][0]["session"], "aaaa1111");
+}

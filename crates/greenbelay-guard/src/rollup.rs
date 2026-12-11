@@ -97,9 +97,16 @@ pub const FOLD_FAILED: &str = "rollup-failed";
 /// `D` rows are kept this many days before the newest folded record's day.
 pub const SESSION_DAYS_KEPT: i64 = 35;
 
+/// The outcome of a `D` row for a refused command.
+pub const DENIED: &str = "denied";
+/// The outcome of a `D` row for an advised one.
+pub const ADVISED: &str = "advised";
+
 /// Whether a record is counted into a `D` row: a live firing the session was
-/// shown (denied or advised), with a session prefix.
-fn counts_for_session(row: &journal::Row) -> bool {
+/// shown (denied or advised), with a session prefix. The fold and the
+/// `flagged-sessions` query both count by this, so a record counts the same
+/// folded or not.
+pub fn counts_for_session(row: &journal::Row) -> bool {
     // The journal writes an empty session as `-`.
     row.arm == Arm::Live
         && !row.session.is_empty()
@@ -110,7 +117,8 @@ fn counts_for_session(row: &journal::Row) -> bool {
         )
 }
 
-fn day_of_ts(ts: u64) -> civil::Day {
+/// The UTC day of a Unix timestamp.
+pub fn day_of_ts(ts: u64) -> civil::Day {
     civil::Day::try_from(ts / SECONDS_PER_DAY).unwrap_or(civil::Day::MAX)
 }
 
@@ -279,11 +287,12 @@ impl Rollup {
                 let (Some(day), Ok(count)) = (civil::day_of(day), count.parse::<u64>()) else {
                     return false;
                 };
-                if !matches!(*outcome, "denied" | "advised") {
+                if *outcome != DENIED && *outcome != ADVISED {
                     return false;
                 }
                 let key = (day, (*session).to_string(), (*outcome).to_string());
-                *self.sessions.entry(key).or_default() += count;
+                let total = self.sessions.entry(key).or_default();
+                *total = total.saturating_add(count);
                 true
             }
             ["T", first_day, counted_through] => {
@@ -753,6 +762,31 @@ pub fn load(journal_paths: &[PathBuf], rollup_path: &Path) -> Counted {
         journal: rows.into_iter().filter(|row| row.ts > watermark).collect(),
         rollup,
         problem,
+    }
+}
+
+/// The first UTC day whose session counts are complete, or `None` when nothing
+/// says so (no `T`, nothing folded and an empty journal). The read side of
+/// [`Rollup::cover_sessions`]: a watermark past `counted_through` is a fold
+/// that did not count sessions, and a `rollup-failed` record not yet folded
+/// moves the start past it, as the fold that folds it will.
+pub fn session_counts_start(counted: &Counted) -> Option<civil::Day> {
+    let watermark = counted.rollup.watermark;
+    let loss = counted
+        .journal
+        .iter()
+        .filter(|row| row.outcome == FOLD_FAILED)
+        .map(|row| day_of_ts(row.ts).saturating_add(1))
+        .max();
+    let since = match counted.rollup.session_cover {
+        Some(cover) if cover.counted_through >= watermark => Some(cover.first_day),
+        Some(_) => Some(day_of_ts(watermark).saturating_add(1)),
+        None if watermark == 0 => counted.journal.iter().map(|row| day_of_ts(row.ts)).min(),
+        None => Some(day_of_ts(watermark).saturating_add(1)),
+    };
+    match (since, loss) {
+        (Some(since), Some(loss)) => Some(since.max(loss)),
+        (since, _) => since,
     }
 }
 

@@ -15,8 +15,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::civil::{self, Day};
-use crate::journal::{Arm, Bucket};
-use crate::rollup::{self, Counted};
+use crate::rollup::{self, day_of_ts, Counted};
 
 /// The JSON `schema` of this query's output.
 pub const SCHEMA: u64 = 1;
@@ -25,7 +24,6 @@ pub const DEFAULT_DAYS: i64 = 7;
 /// The widest window: the `D` rows' retention.
 pub const MAX_DAYS: i64 = rollup::SESSION_DAYS_KEPT;
 
-const SECONDS_PER_DAY: u64 = 86_400;
 /// A session id prefix as the journal writes it.
 const PREFIX_LEN: usize = 8;
 
@@ -116,8 +114,11 @@ impl Report {
         )];
         if !self.complete() {
             out.push(match self.covered_since {
-                Some(day) => format!("partial: counts start {}", civil::iso(day)),
-                None => "partial: no session counts yet".to_string(),
+                Some(day) => format!(
+                    "partial: counts start {}; earlier firings are not counted",
+                    civil::iso(day)
+                ),
+                None => "partial: no session counts yet; firings are not counted".to_string(),
             });
         }
         if self.sessions.is_empty() {
@@ -127,44 +128,16 @@ impl Report {
     }
 }
 
-fn day_of_ts(ts: u64) -> Day {
-    Day::try_from(ts / SECONDS_PER_DAY).unwrap_or(Day::MAX)
-}
-
-/// The first day whose session counts are complete, or `None` when nothing
-/// says so (no `T`, nothing folded and an empty journal).
-pub fn covered_since(counted: &Counted) -> Option<Day> {
-    let watermark = counted.rollup.watermark;
-    // A generation deleted unfolded, not yet folded into `T`.
-    let loss = counted
-        .journal
-        .iter()
-        .filter(|row| row.outcome == rollup::FOLD_FAILED)
-        .map(|row| day_of_ts(row.ts).saturating_add(1))
-        .max();
-    let since = match counted.rollup.session_cover {
-        Some(cover) if cover.counted_through >= watermark => Some(cover.first_day),
-        // A fold that does not count sessions ran after the last one that did.
-        Some(_) => Some(day_of_ts(watermark).saturating_add(1)),
-        None if watermark == 0 => counted.journal.iter().map(|row| day_of_ts(row.ts)).min(),
-        None => Some(day_of_ts(watermark).saturating_add(1)),
-    };
-    match (since, loss) {
-        (Some(since), Some(loss)) => Some(since.max(loss)),
-        (since, _) => since,
-    }
-}
-
 /// Firings per session in `from..=to`: the `D` rows plus the live journal
 /// records newer than the watermark (`counted.journal` holds only those).
 pub fn counts(counted: &Counted, from: Day, to: Day) -> BTreeMap<String, (u64, u64)> {
     let mut out: BTreeMap<String, (u64, u64)> = BTreeMap::new();
     let mut add = |session: &str, outcome: &str, n: u64| {
         let entry = out.entry(session.to_string()).or_default();
-        match outcome {
-            "denied" => entry.0 = entry.0.saturating_add(n),
-            "advised" => entry.1 = entry.1.saturating_add(n),
-            _ => {}
+        if outcome == rollup::DENIED {
+            entry.0 = entry.0.saturating_add(n);
+        } else if outcome == rollup::ADVISED {
+            entry.1 = entry.1.saturating_add(n);
         }
     };
     for ((day, session, outcome), n) in &counted.rollup.sessions {
@@ -173,17 +146,7 @@ pub fn counts(counted: &Counted, from: Day, to: Day) -> BTreeMap<String, (u64, u
         }
     }
     for row in &counted.journal {
-        let day = day_of_ts(row.ts);
-        let shown = matches!(
-            Bucket::of(&row.stance, &row.outcome),
-            Some(Bucket::Denied | Bucket::Advised)
-        );
-        if row.arm == Arm::Live
-            && shown
-            && !row.session.is_empty()
-            && row.session != "-"
-            && (from..=to).contains(&day)
-        {
+        if rollup::counts_for_session(row) && (from..=to).contains(&day_of_ts(row.ts)) {
             add(&row.session, &row.outcome, 1);
         }
     }
@@ -255,26 +218,26 @@ pub fn query(
         days,
         from,
         to: today,
-        covered_since: covered_since(counted),
+        covered_since: rollup::session_counts_start(counted),
         sessions,
     }
 }
 
 /// Parse `--days`: an integer in `1..=MAX_DAYS`.
-pub fn parse_days(value: &str) -> Result<i64, String> {
-    match value.parse::<i64>() {
+pub fn parse_days(given: &str) -> Result<i64, String> {
+    match given.parse::<i64>() {
         Ok(n) if (1..=MAX_DAYS).contains(&n) => Ok(n),
-        _ => Err(format!("--days must be 1..{MAX_DAYS}, got {value}")),
+        _ => Err(format!("--days must be 1..{MAX_DAYS}, got {given}")),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::journal::Row;
+    use crate::journal::{Arm, Row};
     use crate::rollup::{Rollup, SessionCover};
 
-    const DAY: u64 = SECONDS_PER_DAY;
+    const DAY: u64 = 86_400;
 
     fn row(ts: u64, session: &str, stance: &str, outcome: &str, arm: Arm) -> Row {
         Row {
@@ -322,12 +285,12 @@ mod tests {
     #[test]
     fn coverage_follows_t_and_reports_a_gap() {
         let mut counted = Counted::default();
-        assert_eq!(covered_since(&counted), None);
+        assert_eq!(rollup::session_counts_start(&counted), None);
         counted.journal = vec![row(50 * DAY + 7, "a", "deny", "denied", Arm::Live)];
-        assert_eq!(covered_since(&counted), Some(day(50)));
+        assert_eq!(rollup::session_counts_start(&counted), Some(day(50)));
         counted.rollup.watermark = 60 * DAY + 5;
         assert_eq!(
-            covered_since(&counted),
+            rollup::session_counts_start(&counted),
             Some(day(61)),
             "no T: the day after W"
         );
@@ -335,10 +298,10 @@ mod tests {
             first_day: day(55),
             counted_through: 60 * DAY + 5,
         });
-        assert_eq!(covered_since(&counted), Some(day(55)));
+        assert_eq!(rollup::session_counts_start(&counted), Some(day(55)));
         counted.rollup.watermark = 63 * DAY;
         assert_eq!(
-            covered_since(&counted),
+            rollup::session_counts_start(&counted),
             Some(day(64)),
             "a gap: the day after W"
         );
@@ -380,7 +343,10 @@ mod tests {
     fn an_empty_partial_window_says_both() {
         let report = query(&Counted::default(), day(10), 7, &BTreeMap::new());
         let notes = report.notes();
-        assert_eq!(notes[1], "partial: no session counts yet");
+        assert_eq!(
+            notes[1],
+            "partial: no session counts yet; firings are not counted"
+        );
         assert_eq!(notes[2], "no firings in window");
         assert_eq!(report.rows(), "");
     }
