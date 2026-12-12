@@ -2749,6 +2749,118 @@ fn a_drive_branch_whose_plan_names_no_ticket_is_told_to_fix_the_adding_commit() 
     assert_drive_covered(&w, "push3");
 }
 
+/// A drive branch whose plan names a ticket the programme pass rejects: the
+/// cause and its own fix, never the person-approval remedy (t35).
+fn assert_rejected_ticket(w: &World, tag: &str, cause: &str, fix: &str) {
+    let (_, out, err) = drive_push(w, "push1");
+    assert!(out.contains("greenbelay/push-preview"), "{out} {err}");
+    assert!(out.contains(cause), "{out}");
+    // The finding is JSON: quotes arrive escaped.
+    assert!(out.contains(&fix.replace('"', "\\\"")), "{out}");
+    for text in [&out, &err] {
+        assert!(!text.contains("preview register"), "{text}");
+        assert!(!text.contains("[preview "), "{text}");
+        assert!(!text.contains("ask the person to approve"), "{text}");
+    }
+    let stderr_cause = err.split("cause: ").nth(1).unwrap_or_default();
+    assert!(
+        stderr_cause
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .contains(cause),
+        "{err}"
+    );
+    let stderr_fix = err.split("fix: ").nth(1).unwrap_or_default();
+    assert!(stderr_fix.starts_with(fix), "{err}");
+    assert!(
+        w.journal()
+            .contains(&format!("ticket-rejected prog/p/t01 {tag}")),
+        "{}",
+        w.journal()
+    );
+}
+
+#[test]
+fn a_drive_branch_whose_ticket_is_closed_gets_the_reopen_remedy() {
+    let w = World::new("drive-closed");
+    let closed = ticket_with("status = \"closed\"\n", "[\"app\"]");
+    drive_branch(
+        &w,
+        &[
+            ("docs/programmes/p/map.md", APPROVED_MAP),
+            ("docs/programmes/p/t01.md", &closed),
+        ],
+    );
+    land_plan_naming(&w, "app:p/t01");
+    assert_rejected_ticket(
+        &w,
+        "closed",
+        "has status `closed`, not open",
+        "HELD ticket closed: push nothing.",
+    );
+}
+
+#[test]
+fn a_drive_branch_whose_map_is_proposed_gets_the_hold_remedy() {
+    let w = World::new("drive-proposed");
+    drive_branch(
+        &w,
+        &[
+            (
+                "docs/programmes/p/map.md",
+                "+++\nstatus = \"proposed\"\n+++\n# Map\n",
+            ),
+            ("docs/programmes/p/t01.md", OPEN_TICKET),
+        ],
+    );
+    land_plan_naming(&w, "app:p/t01");
+    assert_rejected_ticket(
+        &w,
+        "map-unapproved",
+        "has status `proposed`, not approved or standing",
+        "HELD map not approved: push nothing.",
+    );
+}
+
+#[test]
+fn a_drive_branch_whose_ticket_omits_the_repo_gets_the_repos_remedy() {
+    let w = World::new("drive-repos");
+    let other = ticket_with("status = \"open\"\n", "[\"other\"]");
+    drive_branch(
+        &w,
+        &[
+            ("docs/programmes/p/map.md", APPROVED_MAP),
+            ("docs/programmes/p/t01.md", &other),
+        ],
+    );
+    land_plan_naming(&w, "app:p/t01");
+    assert_rejected_ticket(
+        &w,
+        "repos-omits",
+        "not this repository",
+        "Add \"app\" to `repos` in",
+    );
+}
+
+#[test]
+fn a_non_drive_branch_with_a_rejected_ticket_keeps_the_approval_remedy() {
+    let w = World::new("feature-closed");
+    let closed = ticket_with("status = \"closed\"\n", "[\"app\"]");
+    map_on_main(
+        &w,
+        &[
+            ("docs/programmes/p/map.md", APPROVED_MAP),
+            ("docs/programmes/p/t01.md", &closed),
+        ],
+    );
+    land_plan_naming(&w, "app:p/t01");
+    let (out, err) = push_of(&w, "feat/x");
+    assert!(out.contains("preview register"), "{out}");
+    assert!(err.contains("ask the person to approve"), "{err}");
+    assert!(!w.journal().contains("ticket-rejected"), "{}", w.journal());
+}
+
 #[test]
 fn a_drive_branch_whose_plan_names_its_ticket_is_covered() {
     let w = World::new("drive-plan-ticket");

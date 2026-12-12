@@ -24,12 +24,36 @@ use crate::repo_read::{checkout_names, first_plan, git};
 pub(crate) struct Cause {
     pub(crate) cause: String,
     pub(crate) fix: String,
+    /// The fix a drive can follow, for a `prog/<slug>/<id>` branch: the
+    /// person-approval remedy in `fix` is not one it can (t35).
+    pub(crate) drive: Option<DriveFix>,
+}
+
+/// The fix a drive can follow, and the journal's cause word for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DriveFix {
+    /// `closed`, `map-unapproved` or `repos-omits`.
+    pub(crate) tag: &'static str,
+    pub(crate) fix: String,
 }
 
 fn programme_cause(cause: impl Into<String>) -> Cause {
     Cause {
         cause: cause.into(),
+        drive: None,
         fix: "name an open ticket of an approved or standing programme map whose `repos` lists this repository in the plan's `ticket:` front matter, or ask the person to approve the preview".to_string(),
+    }
+}
+
+/// A rejection a drive can follow: the cause, and the fix naming the file to
+/// change on the map repository's default branch.
+fn drive_cause(tag: &'static str, cause: impl Into<String>, drive_fix: impl Into<String>) -> Cause {
+    Cause {
+        drive: Some(DriveFix {
+            tag,
+            fix: drive_fix.into(),
+        }),
+        ..programme_cause(cause)
     }
 }
 
@@ -355,14 +379,20 @@ fn map_status(text: &str, at: &str) -> Result<String, Cause> {
                 )))
             }
         }
-        other => Err(programme_cause(format!(
-            "the programme map {at} has status `{other}`, not approved or standing"
-        ))),
+        other => Err(drive_cause(
+            "map-unapproved",
+            format!("the programme map {at} has status `{other}`, not approved or standing"),
+            format!(
+                "HELD map not approved: push nothing. Only the person approves it, by setting \
+                 `status = \"approved\"` and `approved = \"YYYY-MM-DD\"` in {at} on the map \
+                 repository's default branch."
+            ),
+        )),
     }
 }
 
 /// `prog/<slug>/<id>` from a pushed ref, each part a valid key part.
-fn programme_branch(dst: &str) -> Option<(&str, &str)> {
+pub(crate) fn programme_branch(dst: &str) -> Option<(&str, &str)> {
     let branch = dst.strip_prefix("refs/heads/").unwrap_or(dst);
     let rest = branch.strip_prefix("prog/")?;
     let (slug, id) = rest.split_once('/')?;
@@ -433,7 +463,11 @@ pub(crate) fn missing_ticket_plan(repo: &Path, dst: &str, commit: &str) -> Optio
             )
         }
     };
-    Some(Cause { cause, fix })
+    Some(Cause {
+        cause,
+        fix,
+        drive: None,
+    })
 }
 
 /// `s` as one POSIX shell word: as it is when it holds only safe bytes,
@@ -600,9 +634,15 @@ fn ticket_covers(text: &str, at: &str, names: &[String]) -> Result<(), Cause> {
         match toml_string(raw) {
             Some("open") => {}
             Some(other) => {
-                return Err(programme_cause(format!(
-                    "the ticket {at} has status `{other}`, not open"
-                )));
+                return Err(drive_cause(
+                    "closed",
+                    format!("the ticket {at} has status `{other}`, not open"),
+                    format!(
+                        "HELD ticket closed: push nothing. Check the ticket's Resolution; only if \
+                         the work is unfinished, set `status = \"open\"` in {at} on the map repository's \
+                         default branch, then land again."
+                    ),
+                ));
             }
             None => {
                 return Err(programme_cause(format!(
@@ -617,10 +657,15 @@ fn ticket_covers(text: &str, at: &str, names: &[String]) -> Result<(), Cause> {
     if repos.iter().any(|r| names.iter().any(|n| n == r)) {
         Ok(())
     } else {
-        Err(programme_cause(format!(
-            "the ticket {at} lists repos {repos:?}, not this repository ({})",
-            names.first().map(String::as_str).unwrap_or("?")
-        )))
+        let me = names.first().map(String::as_str).unwrap_or("?");
+        Err(drive_cause(
+            "repos-omits",
+            format!("the ticket {at} lists repos {repos:?}, not this repository ({me})"),
+            format!(
+                "Add \"{me}\" to `repos` in {at} on the map repository's default branch, then \
+                 land again."
+            ),
+        ))
     }
 }
 

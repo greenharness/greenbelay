@@ -36,7 +36,7 @@
 //! whether the call arrived pre-answered; a pre-answered marked question never
 //! approves, and under `deny` it is refused before it runs.
 
-use crate::programme::{missing_ticket_plan, programme_of, Cause};
+use crate::programme::{missing_ticket_plan, programme_branch, programme_of, Cause, DriveFix};
 use crate::repo_read::{checkout_names, first_plan, git};
 use greenbelay_guard::names::BIN;
 use std::path::{Path, PathBuf};
@@ -482,7 +482,9 @@ pub enum Needs {
     /// person's approval, which a drive cannot ask for (t33).
     TicketPlan {
         mockup: bool,
-        branch: String,
+        /// The journal excerpt: `ticket-plan-missing <branch>` or
+        /// `ticket-rejected <branch> <cause>`.
+        excerpt: String,
         reason: String,
         fix: String,
     },
@@ -547,16 +549,38 @@ pub fn needs_preview(
                             };
                             let cause = blocker.cause();
                             eprintln!("cause: {}", cause.cause);
-                            eprintln!("fix: {}", cause.fix);
+                            let drive = programme_branch(&t.dst).is_some();
+                            eprintln!(
+                                "fix: {}",
+                                cause
+                                    .drive
+                                    .as_ref()
+                                    .filter(|_| drive)
+                                    .map_or(&cause.fix, |d| &d.fix)
+                            );
+                            let branch = || {
+                                t.dst
+                                    .strip_prefix("refs/heads/")
+                                    .unwrap_or(&t.dst)
+                                    .to_string()
+                            };
                             return Ok(match blocker {
+                                // A drive's branch whose ticket the pass
+                                // rejects for a cause it can fix (t35).
+                                Blocker::Ticket(Cause {
+                                    cause: reason,
+                                    drive: Some(DriveFix { tag, fix }),
+                                    ..
+                                }) if drive => Needs::TicketPlan {
+                                    mockup,
+                                    excerpt: format!("ticket-rejected {} {tag}", branch()),
+                                    reason,
+                                    fix,
+                                },
                                 Blocker::Ticket(_) => Needs::Unapproved { mockup },
                                 Blocker::MissingPlan(cause) => Needs::TicketPlan {
                                     mockup,
-                                    branch: t
-                                        .dst
-                                        .strip_prefix("refs/heads/")
-                                        .unwrap_or(&t.dst)
-                                        .to_string(),
+                                    excerpt: format!("ticket-plan-missing {}", branch()),
                                     reason: cause.cause,
                                     fix: cause.fix,
                                 },
