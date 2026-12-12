@@ -50,6 +50,15 @@ The retro's change (f224 in skills). Opening or parsing records.
 - [x] Phase 2 — the verb, its wiring and help line, with a subprocess shape test (empty, none, one, several, a directory named `x.jsonl`, a non-jsonl file, unreadable via a file where the directory belongs, bad flag): `src/rulings.rs`, `src/main.rs`, `tests/rulings.rs`
 - [x] Phase 3 — the documentation paragraph and the changelog line: `docs/implementation-review.md`, `CHANGELOG.md`
 
+## Observed (before the push)
+
+- `rulings --json` in an empty config dir: `{"schema":1,"files":[]}`, exit 0.
+- `rulings --bogus`: `greenbelay: rulings: unknown argument '--bogus'`, usage, exit 2.
+- A file where the directory belongs: `greenbelay: rulings: cannot read <dir>: Not a directory (os error 20)`, exit 1.
+- `rulings | head -0`: the process dies of SIGPIPE (141), no output on stderr.
+- On the real config dir, `rulings --json` lists the 39 `<repo>.jsonl` files.
+- The writer-path check is covered by construction: the writer and the query both call `rulings_dir()`. `cargo test --workspace` passed except one hook test that this change then fixed (stdout through a print macro), rerun green.
+
 ## Full reviews (reference)
 
 - backend: round 1 approve-with-changes (Verification, symlink/absolute wording); round 2 approve-with-changes (conditional `adds=contract` rejected; tests for sort, symlinks, writer path carried; merge Phase 3 into 2 not taken).
