@@ -22,7 +22,7 @@
 //! file under `app/`, `src/`, `web/` or a `.tsx/.jsx/.css/.html` whose
 //! nearest `package.json` looks like an interface and whose diff is not
 //! comments only (`crate::preview`; tests and test-tool configs never
-//! count: `*.test.*`, `*.spec.*`, `__tests__/`, and an unrendered file
+//! count: `*.test.*`, `*.spec.*`, `__tests__/`, `__fixtures__/`, `*.fixture.*`, and an unrendered file
 //! under `e2e/`, `tests/`, `test/` or named `vitest.*`, `jest.*`,
 //! `playwright.*`, `cypress.*`), the plan the branch landed does not
 //! declare the preview's evidence (an approved `## Preview` section whose
