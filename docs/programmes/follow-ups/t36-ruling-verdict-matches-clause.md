@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -34,3 +34,9 @@ rather than `fine`?
 
 A merged PR in which greenbelay never writes a `violation` whose clause says
 fine, nor a `fine` for a rule it did not read, with a test for each.
+
+## Resolution
+
+gist: `Reviewed::disposed` skips a ruling whose clause contradicts its verdict, so no record is written for it; the journal excerpt adds `contradicted=N`.
+
+The verdict is derived in `ruling_line` (the first word of the reviewer's line) and written unchecked by `append_rulings`. Now `Ruling::contradicts_clause` drops a `violation` whose clause opens `none`/`n/a` (with `;.,:`) or `no` (with `;` or `.`), and a `fine` whose clause opens `unruled` or holds the whole phrase `not read`; a genuine later ruling for the same id still counts. Tests: `a_verdict_its_clause_contradicts_is_no_ruling`, `a_contradicting_ruling_writes_no_record_and_is_counted`, `a_genuine_ruling_after_a_contradicting_one_for_the_same_id_counts`. A local scan of `~/.claude/greenbelay/rulings/*.jsonl` flags 31 violation and 22 fine records (the ticket: 29 and 19). Gaps: `none - …` and curly quotes slip past; `does not read stdin` is dropped (a missing ruling only). greenpiste and amont-agent write the "unruled" `fine` form too: not changed here. Plan: docs/plans/2026-12-12-ruling-verdict-matches-clause.md.

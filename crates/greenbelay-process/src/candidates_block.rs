@@ -321,15 +321,28 @@ pub struct Ruling {
 
 impl Ruling {
     /// A verdict its own clause contradicts: a `violation` whose clause says
-    /// there is none, or a `fine` for a rule the reviewer did not read.
-    pub fn contradicts_clause(&self) -> bool {
+    /// there is none, or a `fine` for a rule the reviewer did not read. A false
+    /// hit costs one undisposed candidate, counted as `contradicted=` in the
+    /// journal excerpt, never a wrong record.
+    // holds-until: the `Candidates:` grammar has a structured "no finding" or
+    // "not read" form; until then this is a prefix and phrase heuristic over
+    // English clauses, and `none - …`, `none (…)` and curly quotes slip past.
+    pub(crate) fn contradicts_clause(&self) -> bool {
         let clause = self.clause.to_lowercase();
         let clause = clause.trim_start_matches(['`', '"', '\'', '(', '*', ' ']);
         match self.verdict {
-            Verdict::Violation => ["none", "no", "n/a"].iter().any(|word| {
+            Verdict::Violation => [
+                ("none", &[';', '.', ',', ':'][..]),
+                ("n/a", &[';', '.', ',', ':'][..]),
+                // "No, the guard is missing" is a finding: `no` ends only at
+                // `;`, `.` or the end.
+                ("no", &[';', '.'][..]),
+            ]
+            .iter()
+            .any(|(word, ends)| {
                 clause.strip_prefix(word).is_some_and(|rest| {
                     let rest = rest.trim_start_matches(['`', '"', '\'', ')', '*']);
-                    rest.is_empty() || rest.starts_with([';', '.', ',', ':'])
+                    rest.is_empty() || rest.starts_with(*ends)
                 })
             }),
             Verdict::Fine => {
@@ -339,8 +352,9 @@ impl Ruling {
     }
 }
 
+/// A character inside a word, so `not read-only` and `not ready` are no phrase.
 fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric()
+    c.is_alphanumeric() || matches!(c, '-' | '_' | '/' | '\'')
 }
 
 fn starts_with_word(text: &str, word: &str) -> bool {
@@ -509,7 +523,7 @@ impl Reviewed {
                     );
                     let contradicted = self.contradicted();
                     if contradicted > 0 {
-                        excerpt.push_str(&format!(" contradicted={contradicted}"));
+                        excerpt = format!("{excerpt} contradicted={contradicted}");
                     }
                     excerpt
                 }
@@ -808,6 +822,8 @@ mod tests {
             );
         }
         for clause in [
+            "\"No placeholder\"",
+            "No, the guard is missing",
             "none of the paths validate input",
             "nonexistent helper is called",
             "normal flow skips the check",
@@ -831,8 +847,9 @@ mod tests {
             );
         }
         for clause in [
-            "\"No placeholder\"",
             "unruledness",
+            "the flag is not read-only",
+            "not read/written here",
             "cannot read the cache, fine",
             "not ready yet",
             "value is not readable by callers",
