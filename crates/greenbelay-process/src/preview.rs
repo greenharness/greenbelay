@@ -132,11 +132,12 @@ fn has_dev_script(path: &Path) -> bool {
 const UI_EXTENSIONS: [&str; 4] = [".tsx", ".jsx", ".css", ".html"];
 
 /// A path whose change a person could see. Test files and test-tooling
-/// configs are never UI, and neither is a server-only module
-/// (`*.server.ts` and kin: the Remix / React Router convention for files no
-/// browser bundle includes). No setting brings such a file back.
+/// configs are never UI, nor are design documents (`is_design_document`),
+/// nor a server-only module (`*.server.ts` and kin: the Remix / React Router
+/// convention for files no browser bundle includes). No setting brings such
+/// a file back.
 pub fn is_ui_path(path: &str) -> bool {
-    if is_test_path(path) || is_server_only(path) {
+    if is_design_document(path) || is_test_path(path) || is_server_only(path) {
         return false;
     }
     let top = ["app/", "src/", "web/"];
@@ -152,6 +153,17 @@ fn is_server_only(path: &str) -> bool {
         base.strip_suffix(e)
             .is_some_and(|r| r.ends_with(".server."))
     })
+}
+
+/// A design document, never the app's interface: a mockup artboard
+/// (`*.dc.html`, any depth) or anything under a `docs/mockups/` directory
+/// (at the path's start or after a `/`; whole components, case-sensitive).
+/// The directory is fixed here, not the `greenbelay.preview.mockups` key:
+/// this takes a path only. Mockup mode reads its own directory.
+fn is_design_document(path: &str) -> bool {
+    path.ends_with(".dc.html")
+        || path.starts_with("docs/mockups/")
+        || path.contains("/docs/mockups/")
 }
 
 /// A test, or a test tool's config. `*.test.*`, `*.spec.*` and anything
@@ -2296,6 +2308,11 @@ mod tests {
             "src/features/e2e-banner.tsx",
             "src/fixtures/Hero.tsx",
             "src/Fixture.tsx",
+            "docs/mockups-old/a.html",
+            "docs/mockups.html",
+            "mydocs/mockups/a.html",
+            "src/Hero.html",
+            "src/routes/Home.tsx",
         ] {
             assert!(is_ui_path(ui), "{ui}");
         }
@@ -2315,6 +2332,13 @@ mod tests {
             "app/components/__fixtures__/x.json",
             "app/components/__fixtures__/deep/er/Card.tsx",
             "src/board.fixture.ts",
+            "docs/mockups/triage/inbox.dc.html",
+            "docs/mockups/triage/proposal.html",
+            "docs/mockups/x/Card.tsx",
+            "docs/mockups/x/style.css",
+            "web/docs/mockups/a.html",
+            "src/x.dc.html",
+            "a.dc.html",
         ] {
             assert!(!is_ui_path(not), "{not}");
         }
