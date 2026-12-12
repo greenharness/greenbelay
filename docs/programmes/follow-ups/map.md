@@ -81,6 +81,13 @@ amont-agent write the "unruled" `fine` form too; their follow-ups maps are not
 checked out on this machine, so their tickets wait for a session there.
 Open tickets with dates: t21 and t24 are due 2026-12-14, t31 on 2026-12-16.
 
+2026-12-12: t41 closed (#469): the final t36 rules drop 29 `violation` and 19 `fine`
+records from the local ruling files since 2026-11-13, as the greenspotter
+ticket counted. t36's scan line (31 and 22) was a first-rules count; its
+Resolution needs that correction, recorded in t41's Resolution, not in the
+closed t36 file. Nothing new filed: the `unruled` `fine` records of greenpiste
+and amont-agent are still not filed here, as above.
+
 t13 is checked by cross-compiling only, never on a real Windows host.
 
 ## Not yet specified
