@@ -1,0 +1,21 @@
+greengate-provenance-v1
+commit 1997db2fee744bf3a34ebcbe0493f18464698aee
+tree 6f6915736995ccd958e49c533cde299dd3396997
+canon a4bf1715d8ede1d3259b5a779a6a875ebce7d72c
+patch a2fdfb342b2acc260f2d40a882e1c3bcf6d7016f
+plan docs/plans/2026-12-11-retro-store-reads-become-queries.md 93d5a0d1d8ade2ab2b4895600350e8de89f16cdb87c75025f52d603650f6d3b7
+review reviewed 2be3898205ea5a9f742afe89f2228335c1d8505e48037609b09d60dd6b44dc71
+code-review backend carried 899bc7d3322f914d01e2a78d01e046c99675e5ffc9d220dee46962311a16fd18
+code-review lang:rust carried 899bc7d3322f914d01e2a78d01e046c99675e5ffc9d220dee46962311a16fd18
+code-review unix carried 899bc7d3322f914d01e2a78d01e046c99675e5ffc9d220dee46962311a16fd18
+code-review tui carried 899bc7d3322f914d01e2a78d01e046c99675e5ffc9d220dee46962311a16fd18
+code-review architect carried 899bc7d3322f914d01e2a78d01e046c99675e5ffc9d220dee46962311a16fd18
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAf1JW5lbJJJuGD4urytHF/rwbO1U9Db7Xq8mZeNpOAw
+0t4S1sKfCCbZdPXiVxnWS+3B55MJhRZkadDPyTAABqAQ==
+-----END SSH SIGNATURE-----
