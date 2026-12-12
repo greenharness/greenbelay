@@ -246,7 +246,7 @@ test('a handoff line with no next: prompt (a park) never arms', OPTIONS, async (
 
 // The 2026-11-19 miss: the line opened like a handoff and nothing said it did not arm.
 const NEAR_MISSES: [string, string, string][] = [
-  ['a bare prompt', 'safe to /clear; next: resume r s t17-x: go', 'the prompt is not between backticks'],
+  ['a bare prompt', 'safe to /clear; next: resume r s t17-x: go', 'the line is not next: followed by one backticked prompt'],
   ['an empty prompt', 'safe to /clear; next: ` `', 'the prompt is empty'],
   ['an overlong prompt', `safe to /clear; next: \`${'x'.repeat(2_001)}\``, 'the prompt is over 2000 characters'],
 ]

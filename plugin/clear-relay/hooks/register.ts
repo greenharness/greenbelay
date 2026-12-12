@@ -95,10 +95,15 @@ type Relayer = {
   readonly writes: Map<string, Promise<void>>
 }
 
+/** The answer's last non-blank line, trimmed. */
+function lastLine(answer: string): string | undefined {
+  const lines = answer.split('\n').filter(line => line.trim() !== '')
+  return lines[lines.length - 1]?.trim()
+}
+
 /** The handoff prompt, or undefined when the answer's last line is not a handoff line. */
 function handoffPrompt(answer: string): string | undefined {
-  const lines = answer.split('\n').filter(line => line.trim() !== '')
-  const last = lines[lines.length - 1]?.trim()
+  const last = lastLine(answer)
   const prompt = last === undefined ? undefined : HANDOFF.exec(last)?.[1]
 
   return prompt !== undefined &&
@@ -115,8 +120,7 @@ const NEAR_MISS_OPENING = 'safe to /clear; next:'
  * relay; undefined when it is no near miss (a match, or another line).
  */
 function nearMiss(answer: string): string | undefined {
-  const lines = answer.split('\n').filter(line => line.trim() !== '')
-  const last = lines[lines.length - 1]?.trim()
+  const last = lastLine(answer)
   if (last === undefined || !last.startsWith(NEAR_MISS_OPENING) || handoffPrompt(answer) !== undefined) {
     return undefined
   }
@@ -125,7 +129,7 @@ function nearMiss(answer: string): string | undefined {
     const rest = last.slice(NEAR_MISS_OPENING.length).trim()
     return rest === '' || /^`\s*`?$/.test(rest)
       ? 'the prompt is empty'
-      : 'the prompt is not between backticks'
+      : 'the line is not next: followed by one backticked prompt'
   }
   return prompt.trim() === '' ? 'the prompt is empty' : `the prompt is over ${MAX_PROMPT_CHARS} characters`
 }

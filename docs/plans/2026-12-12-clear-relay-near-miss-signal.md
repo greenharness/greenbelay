@@ -25,8 +25,8 @@ line `safe to /clear; parked: …` is not a near miss.
 
 `handoffPrompt` keeps its result; a new `nearMiss(answer)` reads the same last
 line and returns a reason when the line starts `safe to /clear; next:` and the
-matcher failed: `no backticks around the prompt`, `empty prompt`, or
-`prompt over 2000 characters`. The `turn.complete` handler, when the relay is
+matcher failed: `the line is not next: followed by one backticked prompt`,
+`the prompt is empty`, or `the prompt is over 2000 characters`. The `turn.complete` handler, when the relay is
 enabled and idle, logs `{event:'near-miss', reason}` and toasts
 `clear-relay: not armed, <reason>`. Disarm behaviour is unchanged.
 
@@ -39,3 +39,7 @@ enabled and idle, logs `{event:'near-miss', reason}` and toasts
 The plugin's test run passes new tests: a bare (unbackticked) prompt, an empty
 backticked prompt and an overlong one each log one `near-miss` with its reason,
 toast, and arm nothing; the park line logs nothing.
+
+## Observed
+
+`claude plugin test plugin/clear-relay` → 52 pass, 0 fail, including the three new near-miss cases (bare prompt, empty, overlong) and the park-line case (no log entry, no toast).
