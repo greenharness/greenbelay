@@ -17,7 +17,10 @@ const HELP: &str = concat!(
 pub fn run(args: &[OsString]) -> ExitCode {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         return match std::io::stdout().write_all(HELP.as_bytes()) {
-            Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => ExitCode::from(1),
+            Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+                eprintln!(concat!(greenbelay_guard::bin!(), ": rulings: {}"), e);
+                ExitCode::from(1)
+            }
             _ => ExitCode::SUCCESS,
         };
     }
@@ -37,13 +40,14 @@ pub fn run(args: &[OsString]) -> ExitCode {
     let files = match list_rulings() {
         Ok(files) => files,
         Err(e) => {
-            let place = rulings_dir()
-                .map(|dir| format!(" {}:", dir.display()))
-                .unwrap_or_default();
-            eprintln!(
-                concat!(greenbelay_guard::bin!(), ": rulings: cannot read{} {}"),
-                place, e
-            );
+            match rulings_dir() {
+                Ok(dir) => eprintln!(
+                    concat!(greenbelay_guard::bin!(), ": rulings: cannot read {}: {}"),
+                    dir.display(),
+                    e
+                ),
+                Err(_) => eprintln!(concat!(greenbelay_guard::bin!(), ": rulings: {}"), e),
+            }
             return ExitCode::from(1);
         }
     };

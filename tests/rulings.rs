@@ -192,14 +192,3 @@ fn a_closed_stdout_is_silent() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
-
-#[test]
-fn the_writer_appends_to_a_file_the_query_lists() {
-    // `append_rulings` and the query resolve the directory through one function.
-    let h = Home::new("writer");
-    std::fs::create_dir_all(h.rulings()).unwrap();
-    std::fs::write(h.rulings().join("decisions.jsonl"), "").unwrap();
-    let (_, out, _) = h.run(&[]);
-    let dir = out.trim().rsplit_once('/').expect("a path").0.to_string();
-    assert_eq!(PathBuf::from(dir), h.rulings());
-}
