@@ -33,7 +33,7 @@ The retro's change (f224 in skills). Opening or parsing records.
 
 - No rulings directory, or one with no `*.jsonl`: exit 0, no lines (`files: []`).
 - Unreadable directory (exists, cannot be listed, or is not a directory) or no config dir: one stderr line, exit 1, empty stdout.
-- Only regular `*.jsonl` files count; sorted by path; absolute when the config dir is (same resolution as the writer); a symlink to a file counts, a dangling one or a directory does not. `--json` is the lossless form for odd names.
+- Only regular `*.jsonl` files count; sorted by path; absolute when the config dir is (same resolution as the writer); a symlink to a file counts, a dangling one or a directory does not. `--json` is the form for odd names (lossy only for non-UTF-8 ones).
 - Unknown argument: usage on stderr, exit 2. `--help` prints to stdout, exit 0. A closed stdout is silent (no panic).
 - Not adopted from review: a TTY hint and `--null` (beyond f220's decided shape; `--json` covers odd names).
 
@@ -46,9 +46,9 @@ The retro's change (f224 in skills). Opening or parsing records.
 
 ## Phases
 
-- [ ] Phase 1 — `rulings_dir()` and `list_rulings()` shared with the writer: `crates/greenbelay-process/src/candidates_block.rs`
-- [ ] Phase 2 — the verb, its wiring and help line, with a subprocess shape test (empty, none, one, several, a directory named `x.jsonl`, a non-jsonl file, unreadable via a file where the directory belongs, bad flag): `src/rulings.rs`, `src/main.rs`, `tests/rulings.rs`
-- [ ] Phase 3 — the documentation paragraph and the changelog line: `docs/implementation-review.md`, `CHANGELOG.md`
+- [x] Phase 1 — `rulings_dir()` and `list_rulings()` shared with the writer: `crates/greenbelay-process/src/candidates_block.rs`
+- [x] Phase 2 — the verb, its wiring and help line, with a subprocess shape test (empty, none, one, several, a directory named `x.jsonl`, a non-jsonl file, unreadable via a file where the directory belongs, bad flag): `src/rulings.rs`, `src/main.rs`, `tests/rulings.rs`
+- [x] Phase 3 — the documentation paragraph and the changelog line: `docs/implementation-review.md`, `CHANGELOG.md`
 
 ## Full reviews (reference)
 

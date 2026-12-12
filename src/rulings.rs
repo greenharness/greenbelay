@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::process::ExitCode;
 
-use greenbelay_process::candidates_block::list_rulings;
+use greenbelay_process::candidates_block::{list_rulings, rulings_dir};
 
 const HELP: &str = concat!(
     "usage: ",
@@ -16,8 +16,10 @@ const HELP: &str = concat!(
 
 pub fn run(args: &[OsString]) -> ExitCode {
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        let _ = std::io::stdout().write_all(HELP.as_bytes()); // a closed stdout leaves the exit status as the answer
-        return ExitCode::SUCCESS;
+        return match std::io::stdout().write_all(HELP.as_bytes()) {
+            Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => ExitCode::from(1),
+            _ => ExitCode::SUCCESS,
+        };
     }
     let mut json = false;
     for arg in args {
@@ -35,7 +37,13 @@ pub fn run(args: &[OsString]) -> ExitCode {
     let files = match list_rulings() {
         Ok(files) => files,
         Err(e) => {
-            eprintln!(concat!(greenbelay_guard::bin!(), ": rulings: {}"), e);
+            let place = rulings_dir()
+                .map(|dir| format!(" {}:", dir.display()))
+                .unwrap_or_default();
+            eprintln!(
+                concat!(greenbelay_guard::bin!(), ": rulings: cannot read{} {}"),
+                place, e
+            );
             return ExitCode::from(1);
         }
     };
@@ -51,7 +59,12 @@ pub fn run(args: &[OsString]) -> ExitCode {
             .map(|p| format!("{}\n", p.display()))
             .collect::<String>()
     };
-    // A closed pipe is the reader's business, not a failure.
-    let _ = std::io::stdout().write_all(text.as_bytes());
-    ExitCode::SUCCESS
+    // A closed pipe is the reader's business; any other write error is ours.
+    match std::io::stdout().write_all(text.as_bytes()) {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+            eprintln!(concat!(greenbelay_guard::bin!(), ": rulings: {}"), e);
+            ExitCode::from(1)
+        }
+        _ => ExitCode::SUCCESS,
+    }
 }

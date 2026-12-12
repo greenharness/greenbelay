@@ -107,7 +107,10 @@ fn a_file_where_the_directory_belongs_exits_one() {
     let (code, out, err) = h.run(&[]);
     assert_eq!(code, 1);
     assert!(out.is_empty());
-    assert!(err.contains("rulings:"), "{err}");
+    assert!(
+        err.contains("rulings:") && err.contains("greenbelay/rulings"),
+        "{err}"
+    );
 }
 
 #[cfg(unix)]
@@ -133,4 +136,70 @@ fn an_unknown_argument_exits_two() {
     let (code, _, err) = h.run(&["--bogus"]);
     assert_eq!(code, 2);
     assert!(err.contains("--bogus"), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_to_a_file_counts_and_a_dangling_one_does_not() {
+    let h = Home::new("symlink");
+    std::fs::create_dir_all(h.rulings()).unwrap();
+    std::fs::write(h.0.join("real"), "").unwrap();
+    std::os::unix::fs::symlink(h.0.join("real"), h.rulings().join("linked.jsonl")).unwrap();
+    std::os::unix::fs::symlink(h.0.join("absent"), h.rulings().join("dangling.jsonl")).unwrap();
+    let (code, out, _) = h.run(&[]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        out,
+        format!("{}\n", h.rulings().join("linked.jsonl").display())
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_closed_stdout_is_silent() {
+    use std::process::Stdio;
+    let h = Home::new("closed");
+    std::fs::create_dir_all(h.rulings()).unwrap();
+    for n in 0..200 {
+        std::fs::write(
+            h.rulings()
+                .join(format!("r{n:03}-{}.jsonl", "x".repeat(200))),
+            "",
+        )
+        .unwrap();
+    }
+    let mut child = Command::new(env!("CARGO_BIN_EXE_greenbelay"))
+        .arg("rulings")
+        .env("CLAUDE_CONFIG_DIR", &h.0)
+        .env_remove("XDG_STATE_HOME")
+        .env_remove("GREENBELAY_OFF")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn");
+    drop(child.stdout.take()); // the reader goes away before the write
+    let out = child.wait_with_output().expect("wait");
+    use std::os::unix::process::ExitStatusExt;
+    // Either a clean exit or the shell's usual SIGPIPE death; never a panic or an error line.
+    assert!(
+        out.status.code() == Some(0) || out.status.signal() == Some(13),
+        "{:?}",
+        out.status
+    );
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn the_writer_appends_to_a_file_the_query_lists() {
+    // `append_rulings` and the query resolve the directory through one function.
+    let h = Home::new("writer");
+    std::fs::create_dir_all(h.rulings()).unwrap();
+    std::fs::write(h.rulings().join("decisions.jsonl"), "").unwrap();
+    let (_, out, _) = h.run(&[]);
+    let dir = out.trim().rsplit_once('/').expect("a path").0.to_string();
+    assert_eq!(PathBuf::from(dir), h.rulings());
 }
