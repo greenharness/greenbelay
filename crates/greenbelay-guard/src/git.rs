@@ -382,8 +382,10 @@ pub fn bytes_bounded_env(
 pub enum BoundedFailure {
     /// The deadline passed before git answered.
     TimedOut,
-    /// git ran and exited non-zero; `stderr` is the start of what it said.
-    Exited { stderr: String },
+    /// git ran and exited non-zero, or could not start; `stderr` is the
+    /// start of what it said (or why it could not start), `code` its exit
+    /// code, `None` when it could not start or a signal ended it.
+    Exited { stderr: String, code: Option<i32> },
 }
 
 /// How much of git's stderr a [`BoundedFailure::Exited`] keeps.
@@ -426,6 +428,7 @@ pub fn bytes_bounded_detail(
     }
     let mut child = retrying(|| cmd.spawn()).map_err(|error| BoundedFailure::Exited {
         stderr: format!("cannot start git: {error}"),
+        code: None,
     })?;
     let (Some(mut stdout), Some(mut stderr), stdin) =
         (child.stdout.take(), child.stderr.take(), child.stdin.take())
@@ -487,6 +490,7 @@ pub fn bytes_bounded_detail(
         .unwrap_or_default();
     Err(BoundedFailure::Exited {
         stderr: String::from_utf8_lossy(&said).trim().to_string(),
+        code: status.code(),
     })
 }
 
@@ -562,7 +566,7 @@ pub fn checkout_probe(dir: &std::path::Path, deadline: Instant) -> CheckoutProbe
     ];
     let bytes = match bytes_bounded_detail(dir, &args, None, &[("LC_ALL", "C")], deadline) {
         Ok(bytes) => bytes,
-        Err(BoundedFailure::Exited { stderr }) if stderr.contains("not a git repository") => {
+        Err(BoundedFailure::Exited { stderr, .. }) if stderr.contains("not a git repository") => {
             return CheckoutProbe::NotARepo;
         }
         Err(_) => return CheckoutProbe::Failed,

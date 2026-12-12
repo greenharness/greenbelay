@@ -192,6 +192,10 @@ const EMBEDDED: &[(&str, &str)] = &[
         include_str!("../tests/corpus/plan-phases-open.cases"),
     ),
     (
+        "handoff-claims",
+        include_str!("../tests/corpus/handoff-claims.cases"),
+    ),
+    (
         "read-unbounded-large",
         include_str!("../tests/corpus/read-unbounded-large.cases"),
     ),

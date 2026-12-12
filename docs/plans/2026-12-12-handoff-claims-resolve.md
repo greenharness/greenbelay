@@ -150,7 +150,7 @@ only.
 
 ## Phases
 
-- [ ] Phase 1 — Claim extraction, the claims corpus, resolution, the
+- [x] Phase 1 — Claim extraction, the claims corpus, resolution, the
   judgement and the rule:
   `crates/greenbelay-process/src/handoff_claims.rs`,
   `crates/greenbelay-process/src/lib.rs`,
