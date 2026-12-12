@@ -49,6 +49,10 @@ Reached when no ticket here is open.
   `pre-commit cargo-test` declaration, not onto CI's step (greengate's built-in
   gate accepts only `--workspace` and `--all-features`; job `msrv` holds the
   lockfile); `greengate tree-parity` prints nothing (#454).
+- [t35](t35-push-preview-rejected-ticket-plan.md): a `prog/` push whose plan
+  names a ticket the pass rejects prints that cause's own fix (ticket closed,
+  map not approved, or `repos` omits the repository), never the
+  person-approval one; each journals `ticket-rejected` (#457).
 
 ## Handoff
 
