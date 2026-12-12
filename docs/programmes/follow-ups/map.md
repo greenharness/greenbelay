@@ -61,9 +61,17 @@ Reached when no ticket here is open.
 - [t38](t38-live-record-while-registry-lags.md): `cleared` stays for a
   record whose registry file names another session (the lag looks the same as
   a real `/clear`); a test pins both reads (#462); the lag's length is
-  [t39](t39-registry-lag-length.md).
+  [t42](t42-registry-lag-length.md).
+- [t42](t42-registry-lag-length.md): no lag measured; on four `/clear`s
+  the registry named the new session 44 to 642 ms before its first transcript
+  event, so `cleared` stays and no guard is filed (#465). A guard would need
+  `Recorded` to hold a write time and `liveness_in` to read the registry's
+  `sessionSince`.
 
 ## Handoff
+
+2026-12-12: t39-registry-lag-length closed (#465) and was renumbered t42: its
+id clashed with t39-ruling-none-dash-paren-curly, whose session is still open.
 
 2026-12-12: t36 closed (#461): `Reviewed::disposed` drops a ruling whose
 clause contradicts its verdict, so no record is written for it. Filed t39
