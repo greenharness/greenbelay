@@ -20,6 +20,7 @@ pub const RULES: &[Rule] = &[
     crate::push_preview::RULE,
     crate::rules::plan_review_panel::RULE,
     crate::rules::clear_at_boundary::RULE,
+    crate::rules::handoff_claims::RULE,
     crate::rules::plan_phases_open::RULE,
     crate::implementation_review_rule::RULE,
     greenbelay_process::push_browser_check::RULE,

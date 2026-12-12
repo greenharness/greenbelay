@@ -161,6 +161,7 @@ pub const NOT_SHELL: &[&str] = &[
     rules::plan_review_panel::RULE.id,
     rules::plan_names_no_paths::RULE.id,
     rules::clear_at_boundary::RULE.id,
+    rules::handoff_claims::RULE.id,
     rules::plan_phases_open::RULE.id,
     rules::ask_unopened_page::RULE.id,
     rules::persisted_output_dump::RULE.id,

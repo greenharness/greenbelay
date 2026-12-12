@@ -51,6 +51,7 @@ pub mod glob_in_flag_value;
 pub mod glob_no_match;
 pub mod greenspotter_written;
 pub mod gui_open_unbounded;
+pub mod handoff_claims;
 pub mod heavy_build_unqueued;
 pub mod kubectl_gitops;
 pub mod land_detached;

@@ -1,0 +1,53 @@
+# handoff-claims claim corpus. One case per line, fields separated by a tab:
+#   claim	<kind>	<claim>	<handoff line>   the line yields exactly this claim
+#   prose	<handoff line>                    the line yields no claim
+#   prompt-claim	<kind>	<claim>	<next: prompt>
+#   prompt-prose	<next: prompt>
+# Replayed by greenbelay-process handoff_claims tests. A missing path and a
+# missing commit are claims here; whether they exist is the resolution
+# tests' business.
+
+claim	path	crates/greenbelay-process/src/handoff_claims.rs	Phase 1 lives in `crates/greenbelay-process/src/handoff_claims.rs`.
+claim	path	src/hook.rs	The wiring is at `src/hook.rs:121`.
+claim	path	src/hook.rs	The wiring is at `src/hook.rs:121:5`.
+claim	path	/Users/me/Developer/Perso/greenbelay-wt-f96	Worktree: `/Users/me/Developer/Perso/greenbelay-wt-f96`.
+claim	path	~/.claude/greenbelay/journal.log	The journal is `~/.claude/greenbelay/journal.log`.
+claim	path	docs/programmes/follow-ups/	Tickets are under `docs/programmes/follow-ups/`.
+claim	path	.github/workflows/ci.yaml	CI runs `.github/workflows/ci.yaml`.
+claim	path	../greenbelay/Cargo.toml	The sibling manifest is `../greenbelay/Cargo.toml`.
+claim	path	docs/plans/gone-file.md	The plan is `docs/plans/gone-file.md`.
+claim	commit	6f89f65f0	Last commit `6f89f65f0` on the branch.
+claim	commit	c0a26082a1b2c3d4e5f60718293a4b5c6d7e8f90	Full sha `c0a26082a1b2c3d4e5f60718293a4b5c6d7e8f90`.
+claim	commit	0000000a	Unknown commit `0000000a`.
+claim	pr	relais#674	Landed as `relais#674`.
+prose	The digest is `sha256:b18433d4…`.
+prose	Ellipsised `b18433d4…` in the summary.
+prose	Released as `v0.97.0`.
+prose	Never pass `--steal`.
+prose	The plan file is `docs/plans/<date>-<slug>.md`.
+prose	Branch `prog/follow-ups/f96-handoff-claims-resolve`.
+prose	Rebase on `origin/main`.
+prose	See `https://git.example/x/y.md`.
+prose	Timestamp `1794893825` in the fixture name.
+prose	The word `deadbeef` is not a commit.
+prose	A number `1e10000` is not a commit.
+prose	The host path `example.com/x.html` is not a file here.
+prose	Then write `docs/plans/new.md` next.
+prose	The worktree `/tmp/wt-f96` was removed.
+prose	Not yet there: `crates/x/src/later.rs`.
+prose	Run `/clear` yourself.
+prose	Run `git rev-parse HEAD` first.
+prose	The glob `crates/*/src/*.rs` matches.
+prose	Set `GIT_DIR=x`.
+prose	The range `abc1234..def5678` was rebased.
+prose	A bare file `Cargo.toml` names no repository.
+prose	The key `greenbelay.handoff-claims.stance` is advise.
+prose	The ticket `decisions:follow-ups/f96-handoff-claims-resolve` is open.
+prose	Unclosed `docs/plans/x.md backtick
+prompt-claim	path	/missing/wt	resume phase 2: wiring; worktree /missing/wt, plan docs/plans/x.md; read its ## Handoff
+prompt-claim	path	~/Developer/Perso/greenbelay-wt-f96	resume phase 2: wiring; worktree ~/Developer/Perso/greenbelay-wt-f96, plan docs/plans/x.md
+prompt-claim	commit	c0a26082	resume greenbelay follow-ups f96: mid-phase, after c0a26082
+prompt-prose	resume greenbelay follow-ups f96: mid-phase, wiring the hook
+prompt-prose	resume decisions follow-ups drive: f96-handoff-claims-resolve,f97-other
+prompt-prose	resume phase 2: add the new rule; plan docs/plans/new.md
+prompt-prose	resume phase 3: create the worktree /tmp/wt-new next

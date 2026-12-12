@@ -1,0 +1,813 @@
+//! The `handoff-claims` judgement of a `Stop`: a turn that ends with the
+//! handoff marker (`safe to /clear`) hands the next session a `## Handoff`
+//! and a `next:` prompt. Each path they name in backticks must exist and each
+//! commit must resolve, or the next session goes after something that is not
+//! there. `docs/plans/2026-12-12-handoff-claims-resolve.md` is the
+//! specification.
+//!
+//! Reading the claims out of text is pure ([`claims`], [`handoff_section`],
+//! [`marker_prompt`]); [`check`] stats the paths and asks git about the
+//! commits, within the Stop's deadline; [`on_stop`] is the shell around them.
+//! Every failure to establish a fact leaves the claim unchecked, never
+//! failed.
+
+use std::collections::BTreeSet;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use greenbelay_guard::decision::{self, Decision};
+use greenbelay_guard::git::{bytes_bounded_detail, BoundedFailure};
+use greenbelay_guard::journal;
+use greenbelay_guard::payload::Stop;
+use greenbelay_guard::rules::handoff_claims::RULE;
+use greenbelay_guard::rules::Stance;
+use serde_json::Value;
+
+use crate::clear_boundary::{self, MARKER};
+
+/// The most claims one Stop checks, in reading order across its sources.
+pub const MAX_CLAIMS: usize = 40;
+
+/// The most failed claims a note lists; the rest are counted.
+pub const MAX_LISTED: usize = 5;
+
+/// The largest handoff file read; a larger one is read up to this size.
+pub const MAX_FILE_BYTES: u64 = 256 * 1024;
+
+/// The git variables that would point `rev-parse` at another repository
+/// than `-C <top>`. When any is set in the hook's environment, every commit
+/// claim is unchecked.
+const GIT_REPOSITORY_VARIABLES: [&str; 6] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+];
+
+/// Words that say a path on their line is not there yet, or not any more.
+const ABSENCE_WORDS: [&str; 9] = [
+    "create", "write", "add", "new", "will", "removed", "deleted", "gone", "missing",
+];
+
+/// What a claim names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Commit,
+    Path,
+    /// `<name>#<digits>`: recognised, never checked (it needs the forge).
+    Pr,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Commit => "commit",
+            Kind::Path => "path",
+            Kind::Pr => "pr",
+        }
+    }
+}
+
+/// Where a text comes from, which decides what counts as a claim in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// A `## Handoff` section of a file: backticked spans.
+    Handoff,
+    /// The `next:` prompt of the marker line: its words, absolute and `~/`
+    /// paths and commits only, since the prompt's repository is not known.
+    Prompt,
+}
+
+/// One claim, with the line it was read from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Claim {
+    pub text: String,
+    pub kind: Kind,
+    pub line: String,
+}
+
+/// Whether a line opens or closes a fenced code block.
+fn is_fence(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    trimmed.starts_with("```") || trimmed.starts_with("~~~")
+}
+
+/// The body of the first `## Handoff` section outside fenced code blocks:
+/// the lines after the heading, up to the next `#` or `##` heading.
+pub fn handoff_section(markdown: &str) -> Option<String> {
+    let mut fenced = false;
+    let mut body: Option<Vec<&str>> = None;
+    for line in markdown.lines() {
+        if is_fence(line) {
+            fenced = !fenced;
+        }
+        if !fenced && !is_fence(line) {
+            let heading = line.trim_end();
+            if body.is_some() && (heading.starts_with("# ") || heading.starts_with("## ")) {
+                break;
+            }
+            if body.is_none() && heading == "## Handoff" {
+                body = Some(Vec::new());
+                continue;
+            }
+        }
+        if let Some(lines) = body.as_mut() {
+            lines.push(line);
+        }
+    }
+    body.map(|lines| lines.join("\n"))
+}
+
+/// The prompt of the message's marker line, ``safe to /clear; next: `<prompt>` ``,
+/// without its backticks.
+pub fn marker_prompt(message: &str) -> Option<&str> {
+    message.lines().rev().find_map(|line| {
+        let rest = line.trim().strip_prefix(MARKER)?;
+        let rest = rest.trim_start().strip_prefix(';')?.trim_start();
+        let rest = rest.strip_prefix("next:")?.trim();
+        let inner = rest.strip_prefix('`')?.strip_suffix('`')?;
+        (!inner.is_empty()).then_some(inner)
+    })
+}
+
+/// The claims of `text`, in reading order.
+pub fn claims(text: &str, origin: Origin) -> Vec<Claim> {
+    let mut found = Vec::new();
+    let mut fenced = false;
+    // A prompt is one line of `;`-separated clauses: each is read as a line,
+    // so a word in one clause says nothing about a path in another.
+    let lines: Vec<&str> = match origin {
+        Origin::Handoff => text.lines().collect(),
+        Origin::Prompt => text.lines().flat_map(|line| line.split(';')).collect(),
+    };
+    for line in lines {
+        if is_fence(line) {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        let absent = says_absent(line);
+        let spans: Vec<&str> = match origin {
+            Origin::Handoff => backticked(line),
+            Origin::Prompt => line
+                .split_whitespace()
+                .map(|word| word.trim_matches(|c: char| ",;()".contains(c)))
+                .map(|word| word.strip_suffix('.').unwrap_or(word))
+                .collect(),
+        };
+        for span in spans {
+            if let Some(kind) = classify(span, origin) {
+                if kind == Kind::Path && absent {
+                    continue;
+                }
+                found.push(Claim {
+                    text: strip_line_suffix(span).to_string(),
+                    kind,
+                    line: line.to_string(),
+                });
+            }
+        }
+    }
+    found
+}
+
+/// The spans between single backticks on a line; an unmatched last backtick
+/// opens nothing.
+fn backticked(line: &str) -> Vec<&str> {
+    let parts: Vec<&str> = line.split('`').collect();
+    let closed = parts.len() - 1 - (parts.len() - 1) % 2;
+    parts
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| at % 2 == 1 && *at < closed)
+        .map(|(_, span)| *span)
+        .filter(|span| !span.is_empty())
+        .collect()
+}
+
+/// Whether a line says what it names is not there yet or any more: one of
+/// [`ABSENCE_WORDS`], or `not yet`, as whitespace-delimited words with their
+/// punctuation trimmed, so `/missing/wt` is not the word `missing`.
+fn says_absent(line: &str) -> bool {
+    let words: Vec<String> = line
+        .split_whitespace()
+        .map(|word| {
+            word.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+        })
+        .collect();
+    words
+        .iter()
+        .any(|word| ABSENCE_WORDS.contains(&word.as_str()))
+        || words
+            .windows(2)
+            .any(|pair| pair[0] == "not" && pair[1] == "yet")
+}
+
+/// A trailing `:<line>` or `:<line>:<column>` dropped.
+fn strip_line_suffix(span: &str) -> &str {
+    let mut rest = span;
+    for _ in 0..2 {
+        match rest.rsplit_once(':') {
+            Some((head, tail))
+                if !head.is_empty()
+                    && !tail.is_empty()
+                    && tail.chars().all(|c| c.is_ascii_digit()) =>
+            {
+                rest = head;
+            }
+            _ => break,
+        }
+    }
+    rest
+}
+
+/// What a span claims, or `None` for prose.
+fn classify(span: &str, origin: Origin) -> Option<Kind> {
+    if span.is_empty() || span.chars().any(char::is_whitespace) {
+        return None;
+    }
+    if is_pr(span) {
+        return (origin == Origin::Handoff).then_some(Kind::Pr);
+    }
+    let span = strip_line_suffix(span);
+    if is_commit(span) {
+        return Some(Kind::Commit);
+    }
+    if span.starts_with('-')
+        || span.contains("://")
+        || span
+            .chars()
+            .any(|c| "<>{}*?$|;=@…:'\"()[]\\`!&%".contains(c))
+    {
+        return None;
+    }
+    if is_absolute_path(span) {
+        return Some(Kind::Path);
+    }
+    (origin == Origin::Handoff && is_relative_path(span)).then_some(Kind::Path)
+}
+
+fn is_pr(span: &str) -> bool {
+    span.split_once('#').is_some_and(|(name, number)| {
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+            && !number.is_empty()
+            && number.chars().all(|c| c.is_ascii_digit())
+    })
+}
+
+/// 7 to 40 lowercase hex characters with a digit and a letter, and not a
+/// number written with an exponent (`1e10000`).
+fn is_commit(span: &str) -> bool {
+    let hex = (7..=40).contains(&span.len())
+        && span
+            .chars()
+            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c));
+    let digit = span.chars().any(|c| c.is_ascii_digit());
+    let letter = span.chars().any(|c| c.is_ascii_alphabetic());
+    let exponent = span.split_once('e').is_some_and(|(mantissa, power)| {
+        !mantissa.is_empty()
+            && !power.is_empty()
+            && mantissa.chars().all(|c| c.is_ascii_digit())
+            && power.chars().all(|c| c.is_ascii_digit())
+    });
+    hex && digit && letter && !exponent
+}
+
+/// `/a/b…` or `~/…`: an absolute path of at least two segments, so a slash
+/// command (`/clear`) is not one.
+fn is_absolute_path(span: &str) -> bool {
+    if let Some(rest) = span.strip_prefix("~/") {
+        return !rest.is_empty();
+    }
+    span.strip_prefix('/')
+        .is_some_and(|rest| rest.trim_end_matches('/').contains('/'))
+}
+
+/// A relative path with a `/`, whose last segment has a letter-led extension
+/// or which ends with `/`, and whose first segment is not a host name.
+fn is_relative_path(span: &str) -> bool {
+    if span.starts_with('/') || span.starts_with('~') || !span.contains('/') {
+        return false;
+    }
+    let first = span.split('/').next().unwrap_or("");
+    if looks_like_host(first) {
+        return false;
+    }
+    if span.ends_with('/') {
+        return span.trim_end_matches('/').chars().any(|c| c != '.');
+    }
+    let last = span.rsplit('/').next().unwrap_or("");
+    last.rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.starts_with(|c: char| c.is_ascii_alphabetic()))
+}
+
+/// `example.com`: a dotted name that does not start with a dot and ends in
+/// a letter-only label.
+fn looks_like_host(segment: &str) -> bool {
+    !segment.starts_with('.')
+        && segment.contains('.')
+        && segment
+            .rsplit('.')
+            .next()
+            .is_some_and(|label| label.len() >= 2 && label.chars().all(|c| c.is_ascii_alphabetic()))
+        && segment
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+}
+
+/// A text to check, and where its relative paths resolve.
+#[derive(Debug, Clone)]
+pub struct Source {
+    /// How the note names it: the file relative to its repository top, or
+    /// `the next: prompt`.
+    pub label: String,
+    /// The repository top its relative paths resolve against.
+    pub top: Option<PathBuf>,
+    pub text: String,
+    pub origin: Origin,
+}
+
+/// Why a claim failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    NoSuchPath,
+    /// No candidate repository resolves it; the first candidate's name.
+    NoSuchCommit(String),
+}
+
+/// One failed claim.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failed {
+    pub claim: String,
+    pub failure: Failure,
+    pub source: String,
+}
+
+/// What [`check`] found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Report {
+    pub failed: Vec<Failed>,
+    pub checked: usize,
+    pub unchecked: usize,
+    /// Every claim read, PR claims and those past [`MAX_CLAIMS`] included.
+    pub total: usize,
+}
+
+/// The facts [`check`] asks about, so a test can stand in for the
+/// filesystem and git.
+pub trait World {
+    /// Whether `path` exists (a dangling symlink counts); `None` when it
+    /// cannot be told.
+    fn exists(&self, path: &Path) -> Option<bool>;
+    /// Whether `sha` names a commit in the repository at `top`; `None` when
+    /// git could not answer before the deadline.
+    fn resolves(&self, top: &Path, sha: &str) -> Option<bool>;
+    /// Whether `dir` is a git checkout (has a `.git`).
+    fn is_checkout(&self, dir: &Path) -> bool;
+    /// Whether the deadline has passed.
+    fn expired(&self) -> bool;
+}
+
+/// The live world: the filesystem and git, under one deadline.
+pub struct Live {
+    pub deadline: Instant,
+    /// A `GIT_*` repository variable is set: git cannot be asked.
+    pub git_redirected: bool,
+}
+
+impl Live {
+    pub fn new(deadline: Instant) -> Self {
+        Self {
+            deadline,
+            git_redirected: GIT_REPOSITORY_VARIABLES
+                .iter()
+                .any(|name| std::env::var_os(name).is_some()),
+        }
+    }
+}
+
+impl World for Live {
+    fn exists(&self, path: &Path) -> Option<bool> {
+        match std::fs::symlink_metadata(path) {
+            Ok(_) => Some(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
+            Err(_) => None,
+        }
+    }
+
+    fn resolves(&self, top: &Path, sha: &str) -> Option<bool> {
+        if self.git_redirected {
+            return None;
+        }
+        let object = format!("{sha}^{{commit}}");
+        let args = [
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            object.as_str(),
+        ];
+        // `rev-parse --verify --quiet` exits 1 for a name that is no
+        // commit; any other failure says nothing about the commit.
+        match bytes_bounded_detail(top, &args, None, &[], self.deadline) {
+            Ok(_) => Some(true),
+            Err(BoundedFailure::Exited { code: Some(1), .. }) => Some(false),
+            Err(_) => None,
+        }
+    }
+
+    fn is_checkout(&self, dir: &Path) -> bool {
+        dir.join(".git").exists()
+    }
+
+    fn expired(&self) -> bool {
+        Instant::now() >= self.deadline
+    }
+}
+
+/// The checkouts beside `top` a line names: `<name>#<n>`, or a word that is
+/// the name of a checkout there. `Err` when a `<name>#<n>` names one that is
+/// not there: its commits cannot be checked.
+fn siblings(line: &str, top: Option<&Path>, world: &impl World) -> Result<Vec<PathBuf>, ()> {
+    let Some(parent) = top.and_then(Path::parent) else {
+        return Ok(Vec::new());
+    };
+    let mut found = Vec::new();
+    let mut missing = false;
+    for word in line.split(|c: char| !(c.is_ascii_alphanumeric() || "-_.#".contains(c))) {
+        let (name, pr) = match word.split_once('#') {
+            Some((name, number))
+                if !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()) =>
+            {
+                (name, true)
+            }
+            _ => (word, false),
+        };
+        if name.is_empty() || name.starts_with('.') || name.contains('#') {
+            continue;
+        }
+        let dir = parent.join(name);
+        if Some(dir.as_path()) == top {
+            continue;
+        }
+        if world.is_checkout(&dir) {
+            if !found.contains(&dir) {
+                found.push(dir);
+            }
+        } else if pr {
+            missing = true;
+        }
+    }
+    if missing {
+        Err(())
+    } else {
+        Ok(found)
+    }
+}
+
+/// The verdict of one claim: `Some(None)` passes, `Some(Some(_))` fails,
+/// `None` is unchecked.
+fn judge(
+    claim: &Claim,
+    source: &Source,
+    cwd_top: Option<&Path>,
+    home: Option<&Path>,
+    world: &impl World,
+) -> Option<Option<Failure>> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    for top in [source.top.as_deref(), cwd_top].into_iter().flatten() {
+        if !candidates.iter().any(|seen| seen == top) {
+            candidates.push(top.to_path_buf());
+        }
+    }
+    let siblings = siblings(&claim.line, source.top.as_deref().or(cwd_top), world);
+    match claim.kind {
+        Kind::Pr => None,
+        Kind::Path => {
+            let text = claim.text.as_str();
+            if let Some(rest) = text.strip_prefix("~/") {
+                let path = home?.join(rest);
+                return world
+                    .exists(&path)
+                    .map(|there| (!there).then_some(Failure::NoSuchPath));
+            }
+            if text.starts_with('/') {
+                return world
+                    .exists(Path::new(text))
+                    .map(|there| (!there).then_some(Failure::NoSuchPath));
+            }
+            candidates.extend(siblings.unwrap_or_default());
+            if candidates.is_empty() {
+                return None;
+            }
+            let mut unknown = false;
+            for top in &candidates {
+                match world.exists(&top.join(text)) {
+                    Some(true) => return Some(None),
+                    Some(false) => {}
+                    None => unknown = true,
+                }
+            }
+            (!unknown).then_some(Some(Failure::NoSuchPath))
+        }
+        Kind::Commit => {
+            let Ok(siblings) = siblings else {
+                return None;
+            };
+            let first = candidates.first().cloned();
+            candidates.extend(siblings);
+            let first = first.or_else(|| candidates.first().cloned())?;
+            let mut unknown = false;
+            for top in &candidates {
+                match world.resolves(top, &claim.text) {
+                    Some(true) => return Some(None),
+                    Some(false) => {}
+                    None => unknown = true,
+                }
+            }
+            let name = first.file_name().map_or_else(
+                || first.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            );
+            (!unknown).then_some(Some(Failure::NoSuchCommit(name)))
+        }
+    }
+}
+
+/// Check the claims of `sources`, the first [`MAX_CLAIMS`] in reading order.
+pub fn check(
+    sources: &[Source],
+    cwd_top: Option<&Path>,
+    home: Option<&Path>,
+    world: &impl World,
+) -> Report {
+    let mut report = Report::default();
+    let mut taken = 0;
+    for source in sources {
+        for claim in claims(&source.text, source.origin) {
+            report.total += 1;
+            if claim.kind == Kind::Pr {
+                continue;
+            }
+            if taken >= MAX_CLAIMS || world.expired() {
+                report.unchecked += 1;
+                continue;
+            }
+            taken += 1;
+            match judge(&claim, source, cwd_top, home, world) {
+                None => report.unchecked += 1,
+                Some(None) => report.checked += 1,
+                Some(Some(failure)) => {
+                    report.checked += 1;
+                    report.failed.push(Failed {
+                        claim: claim.text.clone(),
+                        failure,
+                        source: source.label.clone(),
+                    });
+                }
+            }
+        }
+    }
+    report
+}
+
+/// The note's text at `stance` (advise or deny).
+pub fn note(report: &Report, stance: Stance) -> String {
+    let mut text = String::from("the handoff names what is not there:\n");
+    for failed in report.failed.iter().take(MAX_LISTED) {
+        let reason = match &failed.failure {
+            Failure::NoSuchPath => "no such path:".to_string(),
+            Failure::NoSuchCommit(repo) => format!("no such commit in {repo}:"),
+        };
+        text.push_str(&format!(
+            "  {reason}\n    {}\n    in {}\n",
+            failed.claim, failed.source
+        ));
+    }
+    if report.failed.len() > MAX_LISTED {
+        text.push_str(&format!(
+            "  and {} more\n",
+            report.failed.len() - MAX_LISTED
+        ));
+    }
+    if report.unchecked > 0 {
+        text.push_str(&format!(
+            "{} claims not checked (time budget or git failure).\n",
+            report.unchecked
+        ));
+    }
+    let sources: BTreeSet<&str> = report.failed.iter().map(|f| f.source.as_str()).collect();
+    let sources = sources.into_iter().collect::<Vec<_>>().join(", ");
+    if stance == Stance::Deny {
+        text.push_str(&format!(
+            "Fix the ## Handoff in {sources}, then end the turn again."
+        ));
+    } else {
+        text.push_str(&format!(
+            "The clear is not blocked: fix the ## Handoff in {sources},\nthen send the next: prompt again."
+        ));
+    }
+    decision::phrase(RULE.id, &text, "")
+}
+
+/// The files the turn's main chain wrote with Edit, Write or NotebookEdit,
+/// in the order first written.
+pub fn written_files(entries: &[Value]) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    for entry in entries {
+        if clear_boundary::entry_type(entry) != "assistant" || clear_boundary::is_sidechain(entry) {
+            continue;
+        }
+        for block in clear_boundary::blocks(entry) {
+            if block["type"].as_str() != Some("tool_use") {
+                continue;
+            }
+            let field = match block["name"].as_str().unwrap_or("") {
+                "Edit" | "Write" => "/input/file_path",
+                "NotebookEdit" => "/input/notebook_path",
+                _ => continue,
+            };
+            if let Some(path) = block.pointer(field).and_then(Value::as_str) {
+                let path = PathBuf::from(path);
+                if path.is_absolute() && !files.contains(&path) {
+                    files.push(path);
+                }
+            }
+        }
+    }
+    files
+}
+
+/// The text of a regular file, at most [`MAX_FILE_BYTES`].
+fn read_regular(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX_FILE_BYTES)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    String::from_utf8(bytes).ok()
+}
+
+fn top_of(dir: &Path, deadline: Instant) -> Option<PathBuf> {
+    let bytes =
+        bytes_bounded_detail(dir, &["rev-parse", "--show-toplevel"], None, &[], deadline).ok()?;
+    let top = String::from_utf8(bytes).ok()?;
+    let top = top.trim();
+    (!top.is_empty()).then(|| PathBuf::from(top))
+}
+
+/// The sources of a marker Stop: the `## Handoff` of each file the turn
+/// wrote, then the marker line's prompt.
+fn sources(stop: &Stop, entries: &[Value], deadline: Instant) -> Vec<Source> {
+    let mut found = Vec::new();
+    if let Some(window) = clear_boundary::turn_window(entries) {
+        for file in written_files(window.entries) {
+            let Some(section) = read_regular(&file).as_deref().and_then(handoff_section) else {
+                continue;
+            };
+            let top = file.parent().and_then(|dir| top_of(dir, deadline));
+            let label = top
+                .as_deref()
+                .and_then(|top| file.strip_prefix(top).ok())
+                .unwrap_or(&file)
+                .display()
+                .to_string();
+            found.push(Source {
+                label,
+                top,
+                text: section,
+                origin: Origin::Handoff,
+            });
+        }
+    }
+    if let Some(prompt) = stop.last_message.as_deref().and_then(marker_prompt) {
+        found.push(Source {
+            label: "the next: prompt".to_string(),
+            top: None,
+            text: prompt.to_string(),
+            origin: Origin::Prompt,
+        });
+    }
+    found
+}
+
+/// The journal line of a report.
+pub fn journal_what(report: &Report) -> String {
+    if report.failed.is_empty() {
+        format!(
+            "handoff-claims ok {}/{}, {} unchecked",
+            report.checked, report.total, report.unchecked
+        )
+    } else {
+        let claims: Vec<String> = report
+            .failed
+            .iter()
+            .map(|failed| match &failed.failure {
+                Failure::NoSuchPath => format!("path {}", failed.claim),
+                Failure::NoSuchCommit(repo) => format!("commit {repo}:{}", failed.claim),
+            })
+            .collect();
+        format!(
+            "handoff-claims failed {}/{}, {} unchecked: {}",
+            report.failed.len(),
+            report.checked,
+            report.unchecked,
+            claims.join(" ")
+        )
+    }
+}
+
+/// The answer to a marker Stop, given the claims' report: silence at
+/// `observe` or when nothing failed, else a note (advise) or a Continue
+/// (deny), with the journal outcome.
+pub fn decide(report: &Report, stance: Stance) -> (Decision, &'static str) {
+    if report.failed.is_empty() {
+        return (Decision::Silent, "watched");
+    }
+    match stance {
+        Stance::Observe => (Decision::Silent, "observed"),
+        Stance::Advise => (Decision::UserNote(note(report, stance)), "advised"),
+        Stance::Deny => (Decision::Continue(note(report, stance)), "denied"),
+    }
+}
+
+/// The stance a Stop is answered at: in a turn a hook already continued
+/// (the handoff a `clear-at-boundary` Continue asked for), at most `advise`,
+/// so this rule never sends a second Continue.
+pub fn capped(stance: Stance, continued: bool) -> Stance {
+    if continued {
+        stance.min(Stance::Advise)
+    } else {
+        stance
+    }
+}
+
+/// A turn ending: when its last message carries the marker, check the
+/// handoff's claims. Silent on a Stop without the marker or a handoff with
+/// no claims; the stance is read only once a claim is
+/// found.
+pub fn on_stop(stop: &Stop, deadline: Instant, stance: impl FnOnce() -> Stance) -> Decision {
+    if !stop
+        .last_message
+        .as_deref()
+        .is_some_and(|m| m.contains(MARKER))
+    {
+        return Decision::Silent;
+    }
+    let Some(transcript) = stop.transcript.as_deref() else {
+        return Decision::Silent;
+    };
+    let Ok(tail) = clear_boundary::read_tail_until(
+        transcript,
+        clear_boundary::TAIL_FIRST_CHUNK,
+        clear_boundary::TAIL_CAP,
+        |entries| clear_boundary::turn_window(entries).is_some(),
+    ) else {
+        return Decision::Silent;
+    };
+    let sources = sources(stop, &tail.entries, deadline);
+    let cwd_top = stop.cwd.as_deref().and_then(|cwd| top_of(cwd, deadline));
+    let home = clear_boundary::home_from(std::env::var_os("HOME"));
+    let report = check(
+        &sources,
+        cwd_top.as_deref(),
+        home.as_deref(),
+        &Live::new(deadline),
+    );
+    if report.total == 0 {
+        return Decision::Silent;
+    }
+    let stance = capped(stance(), stop.stop_hook_active);
+    let (answer, outcome) = decide(&report, stance);
+    let repo = stop.cwd.as_deref().and_then(Path::file_name).map_or_else(
+        || "-".to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    journal::record(&journal::Entry {
+        rule: RULE.id,
+        stance: stance.as_str(),
+        outcome,
+        session: &stop.session,
+        repo: &repo,
+        mode: stop.permission_mode.as_deref().unwrap_or("-"),
+        excerpt: &journal_what(&report),
+    });
+    answer
+}
+
+#[cfg(test)]
+mod tests;
