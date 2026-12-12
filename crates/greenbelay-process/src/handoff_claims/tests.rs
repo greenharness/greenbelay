@@ -288,10 +288,10 @@ fn the_note_lists_five_then_counts_the_rest() {
     assert!(note.contains("  no such path:\n    src/gone0.rs\n    in docs/programmes/p/map.md\n"));
     assert!(note.contains("src/gone4.rs"));
     assert!(!note.contains("src/gone5.rs"));
-    assert!(note.contains("  and 2 more\n"));
-    assert!(note.contains("2 claims not checked"));
+    assert!(note.contains("  and 2 more not listed\n"));
+    assert!(note.contains("2 claims not checked (time, git or the 40-claim limit).\n"));
     assert!(note.ends_with(
-        "The clear is not blocked: fix the ## Handoff in docs/programmes/p/map.md,\nthen send the next: prompt again."
+        "The clear is not blocked.\nFix the ## Handoff in docs/programmes/p/map.md, then send the next: prompt again."
     ));
     assert!(!note.contains('\u{1b}'));
     let (deny, outcome) = decide(&report, Stance::Deny);
@@ -299,7 +299,10 @@ fn the_note_lists_five_then_counts_the_rest() {
     let Decision::Continue(text) = deny else {
         panic!("deny is a Continue");
     };
-    assert!(text.ends_with("then end the turn again."));
+    assert!(
+        text.ends_with("Fix the ## Handoff in docs/programmes/p/map.md, then end the turn again.")
+    );
+    assert!(!text.contains("not blocked"));
     assert!(matches!(
         decide(&report, Stance::Observe),
         (Decision::Silent, "observed")
@@ -307,10 +310,31 @@ fn the_note_lists_five_then_counts_the_rest() {
 }
 
 #[test]
+fn a_failed_prompt_claim_says_to_fix_the_prompt() {
+    let report = Report {
+        failed: vec![Failed {
+            claim: "/missing/wt".to_string(),
+            failure: Failure::NoSuchPath,
+            source: PROMPT_LABEL.to_string(),
+        }],
+        checked: 1,
+        unchecked: 1,
+        total: 2,
+    };
+    let text = note(&report, Stance::Advise);
+    assert!(text.contains("1 claim not checked"), "{text}");
+    assert!(
+        text.ends_with("Fix the next: prompt, then send the next: prompt again."),
+        "{text}"
+    );
+    assert!(!text.contains("## Handoff in the next"), "{text}");
+}
+
+#[test]
 fn a_continued_turn_is_answered_at_most_at_advise() {
-    assert_eq!(capped(Stance::Deny, true), Stance::Advise);
-    assert_eq!(capped(Stance::Deny, false), Stance::Deny);
-    assert_eq!(capped(Stance::Observe, true), Stance::Observe);
+    assert_eq!(capped(Stance::Deny, Turn::Continued), Stance::Advise);
+    assert_eq!(capped(Stance::Deny, Turn::Fresh), Stance::Deny);
+    assert_eq!(capped(Stance::Observe, Turn::Continued), Stance::Observe);
 }
 
 #[test]
@@ -321,7 +345,14 @@ fn the_journal_line_counts_checked_and_unchecked() {
         unchecked: 1,
         total: 5,
     };
-    assert_eq!(journal_what(&report), "handoff-claims ok 3/5, 1 unchecked");
+    assert_eq!(
+        journal_what(&report, Turn::Fresh),
+        "handoff-claims ok 3/5, 1 unchecked"
+    );
+    assert_eq!(
+        journal_what(&report, Turn::Continued),
+        "continued handoff-claims ok 3/5, 1 unchecked"
+    );
 }
 
 #[test]
@@ -337,7 +368,6 @@ fn live_git_tells_a_missing_commit_from_one_it_cannot_ask_about() {
     let head = String::from_utf8_lossy(&head.stdout).trim().to_string();
     let world = Live {
         deadline: Instant::now() + std::time::Duration::from_secs(10),
-        git_redirected: false,
     };
     assert_eq!(world.resolves(repo.path(), &head[..9]), Some(true));
     assert_eq!(world.resolves(repo.path(), "0000000a"), Some(false));
@@ -355,20 +385,32 @@ fn live_git_tells_a_missing_commit_from_one_it_cannot_ask_about() {
         std::env::temp_dir().join(format!("handoff-claims-outside-{}", std::process::id()));
     std::fs::create_dir_all(&outside).expect("outside directory");
     assert_eq!(world.resolves(&outside, &head[..9]), None);
-    let _ = std::fs::remove_dir_all(&outside);
-    // A redirected git is not asked.
-    let redirected = Live {
-        git_redirected: true,
-        ..world
-    };
-    assert_eq!(redirected.resolves(repo.path(), &head[..9]), None);
+    let _ = std::fs::remove_dir_all(&outside); // a leftover temp directory changes no result
+}
+
+#[test]
+fn a_mixed_missing_and_unchecked_pair_is_unchecked() {
+    assert_eq!(
+        across(&[Some(false), None], Failure::NoSuchPath),
+        Verdict::Unchecked
+    );
+    assert_eq!(
+        across(&[Some(false), Some(false)], Failure::NoSuchPath),
+        Verdict::Failed(Failure::NoSuchPath)
+    );
+    assert_eq!(
+        across(&[None, Some(true)], Failure::NoSuchPath),
+        Verdict::Passed
+    );
 }
 
 #[test]
 fn live_paths_exist_and_a_dangling_link_counts() {
     let repo = TestRepo::new();
     repo.write("x/y.md", "y\n");
-    let world = Live::new(Instant::now() + std::time::Duration::from_secs(5));
+    let world = Live {
+        deadline: Instant::now() + std::time::Duration::from_secs(5),
+    };
     assert_eq!(world.exists(&repo.path().join("x/y.md")), Some(true));
     assert_eq!(world.exists(&repo.path().join("x/gone.md")), Some(false));
 }
