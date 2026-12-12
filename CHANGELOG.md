@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+patch: clear-relay says so when an answer's last line opens `safe to /clear; next:` but does not arm (no backticks around the prompt, an empty prompt, or over 2000 characters): one `near-miss` log entry with the reason and a toast, and nothing armed. The line's grammar is unchanged (follow-ups f70).
+
 patch: `plan-apply` and `plan-review record` take the agent's name where it names one role (`plan-review-unix` for `unix`, `plan-review-language` or `language` for the one `lang:<x>` reviewer), and a role they cannot map is refused with the roles that completed; `record` resolves every role before writing a row. A bad `disposition` says the finding is named by its number in `n` (follow-ups f49).
 
 minor: `push-preview` on a drive's `prog/<slug>/<id>` branch whose first plan names no `ticket:` now says so and gives the plan as the fix: add `docs/plans/<date>-<slug>.md` with `ticket: <repo>:<slug>/<id>`, or, when the branch already has a plan, add the line in the commit that added it (`git commit --fixup` and an editor-free `rebase --autosquash`, since the programme pass reads the plan as that commit wrote it), then land again. It no longer prints the person-approval remedy a drive cannot follow; the journal excerpt is `ticket-plan-missing <branch>`. `greenbelay-process`'s `preview::Needs` gains `TicketPlan` and is no longer `Copy` (follow-ups t33).
