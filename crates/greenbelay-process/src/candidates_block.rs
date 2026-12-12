@@ -354,7 +354,7 @@ impl Ruling {
 
 /// A character inside a word, so `not read-only` and `not ready` are no phrase.
 fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '-' | '_' | '/' | '\'')
+    c.is_alphanumeric() || matches!(c, '-' | '_' | '/')
 }
 
 fn starts_with_word(text: &str, word: &str) -> bool {
@@ -840,6 +840,8 @@ mod tests {
             "Unruled: no clause",
             "I did not read the rule",
             "not read.",
+            "'not read'",
+            "'unruled'",
         ] {
             assert!(
                 ruling(Verdict::Fine, clause).contradicts_clause(),
