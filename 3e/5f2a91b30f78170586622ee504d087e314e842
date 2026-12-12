@@ -1,0 +1,20 @@
+greengate-provenance-v1
+commit 4cfe455cf4fd8dc385a5f8f51976f4452b1233bb
+tree 3e5f2a91b30f78170586622ee504d087e314e842
+canon f6d664f596e5f6c9b6767be1d0a47ddaa4a69fa6
+patch 07256b21d1ca5452d95a6152389860c9cbd27b60
+plan docs/plans/2026-12-12-handoff-claims-resolve.md c9f22037950c55a058158db1bd629cc0ed4896c2878499b9b8230ba777e2ee23
+review reviewed 2c93f1ba23481294e0d7db2e9340ba7493587b4ee6d1044588f08feaa3c10e4b
+code-review backend carried ed691fc1b29d02a37cff57509b41af31fad8898340b22d6d30b7b522091858e9
+code-review lang:rust carried ed691fc1b29d02a37cff57509b41af31fad8898340b22d6d30b7b522091858e9
+code-review unix carried ed691fc1b29d02a37cff57509b41af31fad8898340b22d6d30b7b522091858e9
+code-review tui reviewed 2c93f1ba23481294e0d7db2e9340ba7493587b4ee6d1044588f08feaa3c10e4b
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABA+bIk+I996UT/SHFWLDY6Dwj5dwaM6onXnQTF9f7Qu4
+KvPhXYkH2/CI3EqDxG8a6z4SXHWfiQwsjZLCTQ98ReBQ==
+-----END SSH SIGNATURE-----
