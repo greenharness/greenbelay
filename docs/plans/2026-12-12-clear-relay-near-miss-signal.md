@@ -42,4 +42,4 @@ toast, and arm nothing; the park line logs nothing.
 
 ## Observed
 
-`claude plugin test plugin/clear-relay` → 53 pass, 0 fail, including the four new near-miss cases (bare prompt, text after the prompt, empty, overlong) and the park-line case (no log entry, no toast).
+`claude plugin test plugin/clear-relay` → 54 pass, 0 fail on d53c19b6, including the four near-miss cases (bare prompt, text after the prompt, empty, overlong) and the disabled-relay case and the park-line case (no log entry, no toast).
