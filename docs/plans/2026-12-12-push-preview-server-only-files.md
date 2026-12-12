@@ -15,9 +15,10 @@ preview.
 
 ## Non-goals
 
-No prettier-reproduction check; no change to the hold message. A repository
-whose `.server.ts` is rendered some other way can still set
-`greenbelay.push-preview.ui`.
+No prettier-reproduction check; no change to the hold message; no `.server/`
+directory rule (a possible follow-up). No setting brings a `.server.` file
+back: `greenbelay.push-preview.ui` only decides whether the repository is held
+at all.
 
 ## Phase 1
 

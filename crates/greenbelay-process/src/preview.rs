@@ -134,7 +134,7 @@ const UI_EXTENSIONS: [&str; 4] = [".tsx", ".jsx", ".css", ".html"];
 /// A path whose change a person could see. Test files and test-tooling
 /// configs are never UI, and neither is a server-only module
 /// (`*.server.ts` and kin: the Remix / React Router convention for files no
-/// browser bundle includes).
+/// browser bundle includes). No setting brings such a file back.
 pub fn is_ui_path(path: &str) -> bool {
     if is_test_path(path) || is_server_only(path) {
         return false;
@@ -2282,7 +2282,6 @@ mod tests {
             "app/routes/test/index.tsx",
             "app/tests/page.tsx",
             "app/server.tsx",
-            "app/routes/home.tsx",
             "src/e2e/Editor.tsx",
             "src/vitest.tsx",
             // Near misses of the test names.
