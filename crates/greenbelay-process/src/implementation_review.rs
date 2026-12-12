@@ -1774,6 +1774,8 @@ impl ProfileGate<'_> {
         let branch = self.branch();
         let basis = self.basis(&declared, &branch);
         let mut missing: Vec<String> = Vec::new();
+        // The roles `review-brief --profile` takes, one per missing agent.
+        let mut missing_roles: Vec<&str> = Vec::new();
         let mut reworked: Vec<String> = Vec::new();
         let mut passed: Vec<ProfileVerdict> = Vec::new();
         for profile in &declared.profiles {
@@ -1784,6 +1786,7 @@ impl ProfileGate<'_> {
                     content,
                 }),
                 Standing::Missing => {
+                    missing_roles.push(profile);
                     missing.push(match crate::code_review::agent_for(profile) {
                         Some((agent, Some(language))) => format!("{agent} --lang {language}"),
                         Some((agent, None)) => agent,
@@ -1814,6 +1817,24 @@ impl ProfileGate<'_> {
                 missing.join(", "),
                 declared.plan
             ));
+            // Each agent's brief, ready to run: the brief opens with this
+            // tree's TREE block, so no separate `tree-sha --block`.
+            let dir = self
+                .repo
+                .to_str()
+                .filter(|d| !d.contains('\''))
+                .map(|d| format!(" -C '{d}'"))
+                .unwrap_or_default();
+            let briefs: Vec<String> = missing_roles
+                .iter()
+                .map(|role| {
+                    format!(
+                        "`{} review-brief{dir} --profile {role}`",
+                        greenbelay_guard::bin!()
+                    )
+                })
+                .collect();
+            reason.push_str(&format!(" Their briefs: {}.", briefs.join(", ")));
         }
         Err(Judged::Profiles {
             reason,
@@ -2254,6 +2275,119 @@ pub enum Judged {
     Profiles { reason: String, excerpt: String },
     /// The agent the rule needs is not installed: said, never held.
     Gap { reason: String, excerpt: String },
+    /// The push's shape cannot be read, so under deny it is held. Its
+    /// remedy is how to run it readably, never the review steps: nothing is
+    /// known yet to need a review (the 2026-12-11 audit counted 649 such
+    /// refusals in 14 days, each told to launch one).
+    Unreadable {
+        reason: String,
+        excerpt: String,
+        remedy: String,
+    },
+}
+
+/// How to run the push in `cmd` so that this guard can read it: the land
+/// alone in its own call, in the foreground, after one `cd <repo> &&`.
+fn readable_remedy(ctx: &Context, repo: Option<&Path>, cmd: &Simple) -> String {
+    if !greenbelay_guard::land::is_land(cmd) {
+        return "Push a branch by name, in its own command (`git push <remote> <ref>`); \
+                this guard then reads what it publishes."
+            .to_string();
+    }
+    // The program with any wrapper (`timeout`, `env`, `sudo`) peeled off:
+    // the readable land runs bare.
+    let program = cmd.program().unwrap_or("greengate");
+    let cd = match repo.and_then(Path::to_str) {
+        Some(dir) if !dir.contains('\'') => format!("cd '{dir}' && "),
+        _ => String::new(),
+    };
+    let args = cmd.args().get(1..).unwrap_or_default();
+    // A wait publishes nothing: it is read when it runs alone and unwrapped.
+    // Never answer it with a land, which would publish.
+    if let Some(at) = args
+        .iter()
+        .position(|w| w.text == "--wait" || w.text.starts_with("--wait="))
+    {
+        let path = match args[at].text.strip_prefix("--wait=") {
+            Some(p) => Some(p),
+            None => args.get(at + 1).map(|w| w.text.as_str()),
+        }
+        .filter(|p| {
+            !p.is_empty() && !p.contains(['\'', '$', '`']) && !args.iter().any(|w| w.expanded)
+        });
+        let path = path.map_or("<receipt>".to_string(), |p| format!("'{p}'"));
+        return format!(
+            "This follows a detached land and publishes nothing; it is read when it runs alone \
+             in its own call, with no wrapper and no other flag: `{program} land --wait {path}`."
+        );
+    }
+    // The land is named exactly only when every word is one the readable
+    // shape takes: a dropped flag (`--help`, an unknown one) would turn the
+    // suggestion into a different command, maybe one that publishes.
+    let mut flags: Vec<&str> = Vec::new();
+    let mut exact = true;
+    let mut words = args.iter();
+    while let Some(w) = words.next() {
+        if w.quoted || w.expanded {
+            exact = false;
+            break;
+        }
+        match w.text.as_str() {
+            f @ ("--json" | "--detach" | "--force") => flags.push(f),
+            "--tag" => match words.next().filter(|n| !n.quoted && !n.expanded) {
+                Some(name) => {
+                    flags.push("--tag");
+                    flags.push(&name.text);
+                }
+                None => {
+                    exact = false;
+                    break;
+                }
+            },
+            other if other.starts_with("--tag=") => flags.push(other),
+            _ => {
+                exact = false;
+                break;
+            }
+        }
+    }
+    let tagged = flags.iter().any(|f| f.starts_with("--tag"));
+    let detach = ctx.background && !tagged;
+    if !exact {
+        let mut remedy =
+            "Run the land alone in its own call, in the foreground, after at most one \
+                          `cd <dir> &&`, with no flag but `--json`, `--detach`, `--force` or \
+                          `--tag <name>`; this guard then reads what it would push."
+                .to_string();
+        if detach {
+            remedy.push_str(&format!(" {}", detached_note(program)));
+        }
+        return remedy;
+    }
+    if detach && !flags.contains(&"--detach") {
+        flags.insert(0, "--detach");
+    }
+    let land = std::iter::once(program)
+        .chain(std::iter::once("land"))
+        .chain(flags.iter().copied())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut remedy = format!(
+        "Run the land as its own call, in the foreground: `{cd}{land}`. \
+         A command it was chained to goes in an earlier call, and the call's exit code is then the land's."
+    );
+    if flags.contains(&"--detach") {
+        remedy.push_str(&format!(" {}", detached_note(program)));
+    }
+    remedy
+}
+
+/// What a detached land does, said wherever one is suggested.
+fn detached_note(program: &str) -> String {
+    format!(
+        "A detached land exits at once and prints the `{program} land --wait <receipt>` \
+         command that follows it; a long land is waited on that way, never in the background."
+    )
 }
 
 /// Judge the push in `cmd`, whose clause runs in `cwd`.
@@ -2265,11 +2399,27 @@ pub fn judge_push(ctx: &Context, cmd: &Simple, stance: Stance) -> Judged {
         Push::DeleteOnly => return Judged::Decline("delete-only"),
         // amont refuses this land itself: nothing is published.
         Push::Refused(_) => return Judged::Decline("land-refused"),
-        Push::Unresolvable { shape, .. } => {
+        Push::Unresolvable { shape, repo } => {
             // Under `deny` an unreadable shape is held, so `--all` is not the
             // way around the gate; otherwise it is journalled and passes.
             return if stance == Stance::Deny {
-                unknown(None, &format!("the push cannot be read: {shape}"))
+                let Judged::Say { reason, excerpt } =
+                    unknown(None, &format!("the push cannot be read: {shape}"))
+                else {
+                    unreachable!("unknown() always says")
+                };
+                Judged::Unreadable {
+                    reason,
+                    excerpt,
+                    // A variable `cd` names the session's repository, not
+                    // the one the land runs in: never print a `cd` to it.
+                    remedy: readable_remedy(
+                        ctx,
+                        repo.as_deref()
+                            .filter(|_| shape != push_target::VARIABLE_CD),
+                        cmd,
+                    ),
+                }
             } else {
                 Judged::Decline("unresolvable")
             };
@@ -2865,6 +3015,17 @@ pub fn confirm_push(ctx: &Context, cmd: &Simple, stance: Stance) -> Confirmed {
         },
         Judged::Profiles { reason, excerpt } => Confirmed::YesSaying {
             remedy: Some(String::new()),
+            floor: None,
+            ceiling: None,
+            reason,
+            excerpt,
+        },
+        Judged::Unreadable {
+            reason,
+            excerpt,
+            remedy,
+        } => Confirmed::YesSaying {
+            remedy: Some(remedy),
             floor: None,
             ceiling: None,
             reason,

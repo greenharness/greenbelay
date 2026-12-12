@@ -47,8 +47,9 @@ pub const RULE: Rule = Rule {
     confirm: Some(confirm),
 };
 
-const REMEDY: &str = concat!("worktree-task F4b: `", greenbelay_guard::bin!(), " tree-sha --block`, then launch the \
-                      implementation-review agent with the plan, the diff and the active rules; \
+const REMEDY: &str = concat!("worktree-task F4b: `", greenbelay_guard::bin!(), " review-brief` (the brief opens with the \
+                      tree's TREE block: no separate `tree-sha --block`), then launch the \
+                      implementation-review agent with that brief; \
                       a stale or rework review gets ONE delta with the round-1 findings, and a \
                       rework that survives it goes to the person on a marked question \
                       (`[implementation-review <repo>@<sha>]`, options exactly Overrule / Fix / Hold).");
