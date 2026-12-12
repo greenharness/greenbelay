@@ -41,6 +41,11 @@ Reached when no ticket here is open.
   `bounded_run` and returns `RunError`; the holds-until applies to the Slot
   spawn window, and `features_block::Program` is `pub(crate)` (#431).
 
+- [t33](t33-push-preview-names-missing-ticket-plan.md): a
+  `prog/<slug>/<id>` push with no plan naming `ticket:` gets the plan remedy
+  (add the plan, or fix the plan's adding commit), never the person-approval
+  one (#451); a rejected ticket is [t35](t35-push-preview-rejected-ticket-plan.md).
+
 ## Handoff
 
 2026-12-09: a drive closed t30 (#431): `run_bounded_for` moved into
