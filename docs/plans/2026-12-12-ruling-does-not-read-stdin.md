@@ -38,3 +38,7 @@ In `Ruling::contradicts_clause`, a `fine` clause is the reviewer's own non-readi
 - Clippy `-D warnings` and `cargo fmt --check` clean.
 - ADR-0079 target cause: none; this is a fix to the guidance itself (the ruling filter), recorded here.
 - Curly apostrophe (`didn’t read`) slips past, as curly quotes already do (`holds-until` names the gap): `deliberate: lost ruling only`.
+
+## Implementation review
+
+- implementation-review: round 1 approve (two test gaps); Delta approve, both resolved. Optional comment wording ("did not read" also covers `have not read`): `deliberate: left so the reviewed tree stays bound`.
