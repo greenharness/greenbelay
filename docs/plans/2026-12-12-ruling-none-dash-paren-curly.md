@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t39-ruling-none-dash-paren-curly
 repos: [greenbelay]
 ticket: greenbelay:follow-ups/t39-ruling-none-dash-paren-curly
@@ -33,10 +33,23 @@ plan-id: p-01M9M46D1WQ3W49GEG6T52DXGH
 
 ## Phases
 
-- [ ] Phase 1 — `contradicts_clause`, its test and the `holds-until:` comment (it now lists only what still slips past: `no - …` and non-English clauses): `crates/greenbelay-process/src/candidates_block.rs`
+- [x] Phase 1 — `contradicts_clause`, its test and the `holds-until:` comment (it now lists only what still slips past: `no - …` and non-English clauses): `crates/greenbelay-process/src/candidates_block.rs`
 
 ## Verification
 
 `cargo test -p greenbelay-process candidates_block`: for `Violation`, `none - x`, `none (x)`, `n/a - x`, `n/a (x)`, `none – x`, `none — x`, `none  -  x`, `“none”.`, `‘none’`, `”none”`, `“no”.` are dropped (`contradicts_clause()` true); `Fine` with `‘not read’` or `“unruled”` is contradicted (true); kept (false): `none of the paths validate input`, `none-of-the-above`, `none(x)`, `none -1`, `no - the guard is missing`, `no (the guard is missing)`. Clippy `-D warnings` and `cargo fmt --check` clean. In production the `contradicted=` count in the journal excerpt is the signal: a jump after release means over-matching.
+
+## Observed (before the push)
+
+- `cargo test -p greenbelay-process candidates_block` → pass, with every dropped and kept case of Verification in `a_verdict_its_clause_contradicts_is_no_ruling`.
+- Exploratory scan of `~/.claude/greenbelay/rulings/*.jsonl` (all tools, not a gate): 32 `violation` records open `none`/`n/a`; the new rules match all 32, none is left over.
+- `cargo clippy -p greenbelay-process --all-targets -- -D warnings` and `cargo fmt --check` clean.
+
+## Implementation review
+
+- implementation-review: approve, no findings (opus).
+- backend: approve; `deliberate: none (…)` drops what follows the opener, the `contradicted=` count is the signal.
+- lang:rust: approve; `deliberate: three-field tuple and fixed-length arrays kept, local and small`.
+- unix: approve, no findings. tui: approve; `deliberate: U+2018 in CLOSING tolerates mismatched quotes`.
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix body-sha=9fbe6461fbb5 -->
