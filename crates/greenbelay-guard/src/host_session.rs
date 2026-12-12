@@ -339,6 +339,35 @@ mod tests {
     }
 
     #[test]
+    fn a_lagging_registry_reads_cleared_until_it_catches_up() {
+        // t38: after a /clear the claim names the new session while the file
+        // for the same pid and start still names the old one. Pid and start
+        // alone cannot tell this from a real takeover, so it reads cleared.
+        let dir = sandbox();
+        register(&dir, 8, "old", 5000, 1);
+        let lagging = Recorded {
+            uuid: "new".to_owned(),
+            pid: 8,
+            started_at: 5000,
+        };
+        assert_eq!(
+            liveness_in(&dir, &lagging),
+            Liveness::Cleared {
+                now: "old".to_owned(),
+                name: "n-8".to_owned()
+            },
+            "registry lags: record names new, file names old, expected Cleared"
+        );
+        register(&dir, 8, "new", 5000, 1);
+        assert_eq!(
+            liveness_in(&dir, &lagging),
+            Liveness::Live,
+            "registry caught up: file names new, expected Live"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn the_caller_is_the_nearest_registered_ancestor_within_four_levels() {
         let dir = sandbox();
         register(&dir, 20, "far", 1, 1);
