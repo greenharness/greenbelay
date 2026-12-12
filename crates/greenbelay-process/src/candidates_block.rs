@@ -319,6 +319,44 @@ pub struct Ruling {
     pub clause: String,
 }
 
+impl Ruling {
+    /// A verdict its own clause contradicts: a `violation` whose clause says
+    /// there is none, or a `fine` for a rule the reviewer did not read.
+    pub fn contradicts_clause(&self) -> bool {
+        let clause = self.clause.to_lowercase();
+        let clause = clause.trim_start_matches(['`', '"', '\'', '(', '*', ' ']);
+        match self.verdict {
+            Verdict::Violation => ["none", "no", "n/a"].iter().any(|word| {
+                clause.strip_prefix(word).is_some_and(|rest| {
+                    let rest = rest.trim_start_matches(['`', '"', '\'', ')', '*']);
+                    rest.is_empty() || rest.starts_with([';', '.', ',', ':'])
+                })
+            }),
+            Verdict::Fine => {
+                starts_with_word(clause, "unruled") || contains_phrase(clause, "not read")
+            }
+        }
+    }
+}
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric()
+}
+
+fn starts_with_word(text: &str, word: &str) -> bool {
+    text.strip_prefix(word)
+        .is_some_and(|rest| !rest.chars().next().is_some_and(is_word_char))
+}
+
+/// `phrase` in `text` with no word character on either side.
+fn contains_phrase(text: &str, phrase: &str) -> bool {
+    text.match_indices(phrase).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + phrase.len()..].chars().next();
+        !before.is_some_and(is_word_char) && !after.is_some_and(is_word_char)
+    })
+}
+
 fn ruling_line(line: &str) -> Option<Ruling> {
     let line = line.trim().trim_start_matches(['-', '*', '`', ' ']);
     let (id, rest) = line.split_once(' ')?;
@@ -400,8 +438,26 @@ impl Reviewed {
         }
     }
 
-    /// The ruling on each listed candidate that has one. A ruling names its
-    /// candidate by the full id or by a prefix that only one listed id has.
+    /// The rulings that name `entry`: by the full id or by a prefix that only
+    /// one listed id has.
+    fn rulings_for<'a>(
+        &'a self,
+        entry: &'a Listed,
+        listed: &'a [Listed],
+    ) -> impl Iterator<Item = &'a Ruling> {
+        self.rulings.iter().filter(move |ruling| {
+            entry.id.starts_with(&ruling.id)
+                && listed
+                    .iter()
+                    .filter(|other| other.id.starts_with(&ruling.id))
+                    .count()
+                    == 1
+        })
+    }
+
+    /// The ruling on each listed candidate that has one. A ruling whose clause
+    /// contradicts its verdict is no ruling: the candidate stays undisposed,
+    /// and a later genuine ruling for it still counts.
     pub fn disposed(&self) -> Vec<Disposed> {
         let Prompted::Block(listed) = &self.prompted else {
             return Vec::new();
@@ -409,14 +465,9 @@ impl Reviewed {
         listed
             .iter()
             .filter_map(|entry| {
-                let ruling = self.rulings.iter().find(|ruling| {
-                    entry.id.starts_with(&ruling.id)
-                        && listed
-                            .iter()
-                            .filter(|other| other.id.starts_with(&ruling.id))
-                            .count()
-                            == 1
-                })?;
+                let ruling = self
+                    .rulings_for(entry, listed)
+                    .find(|ruling| !ruling.contradicts_clause())?;
                 Some(Disposed {
                     listed: entry.clone(),
                     verdict: ruling.verdict,
@@ -424,6 +475,21 @@ impl Reviewed {
                 })
             })
             .collect()
+    }
+
+    /// How many listed candidates have rulings and every one contradicts its
+    /// clause.
+    fn contradicted(&self) -> usize {
+        let Prompted::Block(listed) = &self.prompted else {
+            return 0;
+        };
+        listed
+            .iter()
+            .filter(|entry| {
+                let mut rulings = self.rulings_for(entry, listed).peekable();
+                rulings.peek().is_some() && rulings.all(Ruling::contradicts_clause)
+            })
+            .count()
     }
 
     /// The journal excerpt for how the reviewer disposed of the listed ids.
@@ -437,10 +503,15 @@ impl Reviewed {
                 if undisposed == 0 {
                     format!("review=candidates-ruled n={}", listed.len())
                 } else {
-                    format!(
+                    let mut excerpt = format!(
                         "review=candidates-undisposed n={undisposed}/{}",
                         listed.len()
-                    )
+                    );
+                    let contradicted = self.contradicted();
+                    if contradicted > 0 {
+                        excerpt.push_str(&format!(" contradicted={contradicted}"));
+                    }
+                    excerpt
                 }
             }
         }
@@ -710,6 +781,95 @@ mod tests {
             parse_prompt(&format!("x\n{UNAVAILABLE}\n")),
             Prompted::Unavailable
         );
+    }
+
+    fn ruling(verdict: Verdict, clause: &str) -> Ruling {
+        Ruling {
+            id: ID_A.to_string(),
+            verdict,
+            clause: clause.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_verdict_its_clause_contradicts_is_no_ruling() {
+        for clause in [
+            "none.",
+            "No;",
+            "`none`.",
+            "(none)",
+            "n/a",
+            "None, the guard holds",
+            "no",
+        ] {
+            assert!(
+                ruling(Verdict::Violation, clause).contradicts_clause(),
+                "{clause}"
+            );
+        }
+        for clause in [
+            "none of the paths validate input",
+            "nonexistent helper is called",
+            "normal flow skips the check",
+            "no leak found",
+            "bad name",
+        ] {
+            assert!(
+                !ruling(Verdict::Violation, clause).contradicts_clause(),
+                "{clause}"
+            );
+        }
+        for clause in [
+            "unruled",
+            "Unruled: no clause",
+            "I did not read the rule",
+            "not read.",
+        ] {
+            assert!(
+                ruling(Verdict::Fine, clause).contradicts_clause(),
+                "{clause}"
+            );
+        }
+        for clause in [
+            "\"No placeholder\"",
+            "unruledness",
+            "cannot read the cache, fine",
+            "not ready yet",
+            "value is not readable by callers",
+        ] {
+            assert!(
+                !ruling(Verdict::Fine, clause).contradicts_clause(),
+                "{clause}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_contradicting_ruling_writes_no_record_and_is_counted() {
+        let reviewed = Reviewed::read(
+            Some("a1"),
+            &prompt(&[ID_A, ID_C]),
+            &format!("Candidates:\n{ID_A} violation: none.\nbbbbbbbbbbbb fine: unruled\n"),
+        );
+        assert!(reviewed.disposed().is_empty());
+        assert_eq!(
+            reviewed.excerpt(),
+            "review=candidates-undisposed n=2/2 contradicted=2"
+        );
+        assert_eq!(append_rulings("repo", "tree", &reviewed).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_genuine_ruling_after_a_contradicting_one_for_the_same_id_counts() {
+        let reviewed = Reviewed::read(
+            Some("a1"),
+            &prompt(&[ID_A]),
+            &format!("Candidates:\n{ID_A} violation: none.\n{ID_A} violation: bad name\n"),
+        );
+        let disposed = reviewed.disposed();
+        assert_eq!(disposed.len(), 1);
+        assert_eq!(disposed[0].clause, "bad name");
+        assert_eq!(reviewed.excerpt(), "review=candidates-ruled n=1");
     }
 
     #[test]
