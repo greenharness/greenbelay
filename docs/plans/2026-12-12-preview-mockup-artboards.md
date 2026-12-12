@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f79-greenbelay-preview-mockup-artboards
 repos: [greenbelay]
 ticket: decisions:follow-ups/f79-greenbelay-preview-mockup-artboards
@@ -33,4 +33,15 @@ No change to mockup mode (`mockups_dir`, the per-screen picked-mockup check): it
 ## Code review
 
 - greenbelay: backend, lang:rust
+## Observed
+
+- `cargo test -p greenbelay-process preview`: 21 passed; clippy `-D warnings` and `cargo fmt --check` clean. With the `is_design_document` call removed from `is_ui_path`, `ui_paths_are_recognised_and_docs_are_not` fails at `docs/mockups/triage/inbox.dc.html` (red proof), then the call was restored.
+- Decision log: unix finding on git's quoted non-ASCII paths not fixed (pre-existing, every path rule); `file_types.rs` review-seat UI list not touched (out of scope).
+
+## Implementation review
+
+- implementation-review: approve-with-changes, then delta; Verification observed result added (this section).
+- code-review backend: approve (round 1; `docs/mockups.html` case added; `.bak` case dropped, never UI).
+- code-review lang:rust: approve; doc names design documents; const extraction `deliberate: one private three-line fn, directory stated in its doc`.
+
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix body-sha=3ade4a403a3f -->
