@@ -77,6 +77,51 @@ pub struct CheckKey {
     pub arm: Arm,
 }
 
+/// One `D` bucket: (UTC day, eight-character session prefix, outcome).
+pub type SessionKey = (civil::Day, String, String);
+
+/// The `T` row: the first UTC day whose session counts are complete, and the
+/// watermark the last session-counting fold reached. A roll-up watermark above
+/// `counted_through` means a fold that does not count sessions (an older
+/// binary) ran since.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionCover {
+    pub first_day: civil::Day,
+    pub counted_through: u64,
+}
+
+/// The journal outcome of a record that says a generation was deleted
+/// before it was folded.
+pub const FOLD_FAILED: &str = "rollup-failed";
+
+/// `D` rows are kept this many days before the newest folded record's day.
+pub const SESSION_DAYS_KEPT: i64 = 35;
+
+/// The outcome of a `D` row for a refused command.
+pub const DENIED: &str = "denied";
+/// The outcome of a `D` row for an advised one.
+pub const ADVISED: &str = "advised";
+
+/// Whether a record is counted into a `D` row: a live firing the session was
+/// shown (denied or advised), with a session prefix. The fold and the
+/// `flagged-sessions` query both count by this, so a record counts the same
+/// folded or not.
+pub fn counts_for_session(row: &journal::Row) -> bool {
+    // The journal writes an empty session as `-`.
+    row.arm == Arm::Live
+        && !row.session.is_empty()
+        && row.session != "-"
+        && matches!(
+            Bucket::of(&row.stance, &row.outcome),
+            Some(Bucket::Denied | Bucket::Advised)
+        )
+}
+
+/// The UTC day of a Unix timestamp.
+pub fn day_of_ts(ts: u64) -> civil::Day {
+    civil::Day::try_from(ts / SECONDS_PER_DAY).unwrap_or(civil::Day::MAX)
+}
+
 /// The `check=` a record is counted under, if any.
 fn check_of<'a>(stance: &str, outcome: &str, check: &'a Option<String>) -> Option<&'a str> {
     if stance == "advise" && outcome == "advised" {
@@ -98,6 +143,11 @@ pub struct Rollup {
     pub calls: BTreeMap<(civil::Day, String), u64>,
     /// `K` rows: advised firings by `check=`, per week, rule and arm.
     pub checks: BTreeMap<CheckKey, u64>,
+    /// `D` rows: live firings per UTC day, session prefix and outcome
+    /// (`denied` or `advised`).
+    pub sessions: BTreeMap<SessionKey, u64>,
+    /// `T`: where the session counts are complete, and how far they reach.
+    pub session_cover: Option<SessionCover>,
     /// Lines of a kind this version does not know, kept in order.
     pub carried: Vec<String>,
     /// Records the last [`Rollup::fold_text`] left out for a timestamp past its
@@ -233,6 +283,30 @@ impl Rollup {
                 *self.checks.entry(key).or_default() += count;
                 true
             }
+            ["D", day, session, outcome, count] => {
+                let (Some(day), Ok(count)) = (civil::day_of(day), count.parse::<u64>()) else {
+                    return false;
+                };
+                if *outcome != DENIED && *outcome != ADVISED {
+                    return false;
+                }
+                let key = (day, (*session).to_string(), (*outcome).to_string());
+                let total = self.sessions.entry(key).or_default();
+                *total = total.saturating_add(count);
+                true
+            }
+            ["T", first_day, counted_through] => {
+                let (Some(first_day), Ok(counted_through)) =
+                    (civil::day_of(first_day), counted_through.parse::<u64>())
+                else {
+                    return false;
+                };
+                self.session_cover = Some(SessionCover {
+                    first_day,
+                    counted_through,
+                });
+                true
+            }
             ["C", week, tool, count] => {
                 let (Some(week), Ok(count)) = (civil::day_of(week), count.parse::<u64>()) else {
                     return false;
@@ -272,6 +346,19 @@ impl Rollup {
         for ((week, tool), count) in &self.calls {
             out.push_str(&format!("C {} {tool} {count}\n", civil::iso(*week)));
         }
+        if let Some(cover) = self.session_cover {
+            out.push_str(&format!(
+                "T {} {}\n",
+                civil::iso(cover.first_day),
+                cover.counted_through
+            ));
+        }
+        for ((day, session, outcome), count) in &self.sessions {
+            out.push_str(&format!(
+                "D {} {session} {outcome} {count}\n",
+                civil::iso(*day)
+            ));
+        }
         for line in &self.carried {
             out.push_str(line);
             out.push('\n');
@@ -288,6 +375,8 @@ impl Rollup {
         let floor = self.watermark;
         let mut newest = None::<u64>;
         let mut oldest = None::<u64>;
+        let mut oldest_above = None::<u64>;
+        let mut newest_loss = None::<u64>;
         self.dropped_future = 0;
         for row in text.lines().filter_map(journal::fixed_fields) {
             if row.ts > ceiling {
@@ -298,6 +387,14 @@ impl Rollup {
             oldest = Some(oldest.map_or(row.ts, |o| o.min(row.ts)));
             if row.ts <= floor {
                 continue;
+            }
+            oldest_above = Some(oldest_above.map_or(row.ts, |o: u64| o.min(row.ts)));
+            if row.outcome == FOLD_FAILED {
+                newest_loss = newest_loss.max(Some(row.ts));
+            }
+            if counts_for_session(&row) {
+                let key = (day_of_ts(row.ts), row.session.clone(), row.outcome.clone());
+                *self.sessions.entry(key).or_default() += 1;
             }
             if Bucket::of(&row.stance, &row.outcome).is_none() {
                 continue;
@@ -326,8 +423,48 @@ impl Rollup {
         };
         self.watermark = self.watermark.max(newest);
         self.covered_since.get_or_insert(oldest);
+        self.cover_sessions(floor, oldest_above.unwrap_or(oldest), newest_loss);
         self.prune();
+        self.prune_sessions();
         true
+    }
+
+    /// Update `T` after a fold that counted sessions above `floor`, the
+    /// watermark the fold began from. The first such fold starts the counts
+    /// the day after `floor`'s day (that day was folded without sessions), or
+    /// at the oldest counted record's day when nothing was folded before. A
+    /// fold that finds the watermark past `counted_through` (a fold that did
+    /// not count sessions ran in between) restarts them the same way.
+    ///
+    /// A `rollup-failed` record at `loss` (a generation deleted unfolded)
+    /// moves the first day to at least the day after it.
+    fn cover_sessions(&mut self, floor: u64, oldest_counted: u64, loss: Option<u64>) {
+        let restart = || {
+            if floor == 0 {
+                day_of_ts(oldest_counted)
+            } else {
+                day_of_ts(floor).saturating_add(1)
+            }
+        };
+        let first_day = match self.session_cover {
+            Some(cover) if cover.counted_through >= floor => cover.first_day,
+            _ => restart(),
+        };
+        let first_day = loss.map_or(first_day, |ts| {
+            first_day.max(day_of_ts(ts).saturating_add(1))
+        });
+        self.session_cover = Some(SessionCover {
+            first_day,
+            counted_through: self.watermark,
+        });
+    }
+
+    /// Drop `D` rows older than [`SESSION_DAYS_KEPT`] days before the
+    /// watermark's day: the newest record folded, which a fold reaches on the
+    /// day it runs.
+    fn prune_sessions(&mut self) {
+        let cutoff = day_of_ts(self.watermark).saturating_sub(SESSION_DAYS_KEPT);
+        self.sessions.retain(|(day, _, _), _| *day >= cutoff);
     }
 
     /// Drop `R` rows older than [`WEEKS_KEPT`] weeks before the newest one.
@@ -625,6 +762,31 @@ pub fn load(journal_paths: &[PathBuf], rollup_path: &Path) -> Counted {
         journal: rows.into_iter().filter(|row| row.ts > watermark).collect(),
         rollup,
         problem,
+    }
+}
+
+/// The first UTC day whose session counts are complete, or `None` when nothing
+/// says so (no `T`, nothing folded and an empty journal). The read side of
+/// [`Rollup::cover_sessions`]: a watermark past `counted_through` is a fold
+/// that did not count sessions, and a `rollup-failed` record not yet folded
+/// moves the start past it, as the fold that folds it will.
+pub fn session_counts_start(counted: &Counted) -> Option<civil::Day> {
+    let watermark = counted.rollup.watermark;
+    let loss = counted
+        .journal
+        .iter()
+        .filter(|row| row.outcome == FOLD_FAILED)
+        .map(|row| day_of_ts(row.ts).saturating_add(1))
+        .max();
+    let since = match counted.rollup.session_cover {
+        Some(cover) if cover.counted_through >= watermark => Some(cover.first_day),
+        Some(_) => Some(day_of_ts(watermark).saturating_add(1)),
+        None if watermark == 0 => counted.journal.iter().map(|row| day_of_ts(row.ts)).min(),
+        None => Some(day_of_ts(watermark).saturating_add(1)),
+    };
+    match (since, loss) {
+        (Some(since), Some(loss)) => Some(since.max(loss)),
+        (since, _) => since,
     }
 }
 
@@ -1567,5 +1729,170 @@ mod tests {
         assert_eq!(after.calls[&(MONDAY_DAY, "Bash".to_string())], 7);
         assert!(!lock_path(&rollup).exists(), "the lock is released");
         let _ = fs::remove_dir_all(&dir); // scratch cleanup
+    }
+
+    const DAY: u64 = SECONDS_PER_DAY;
+
+    fn session_line(ts: u64, session: &str, stance: &str, outcome: &str, arm: &str) -> String {
+        format!("F {ts} r {stance} {outcome} {session} repo default {arm} x\n")
+    }
+
+    fn session_total(rollup: &Rollup, session: &str, outcome: &str) -> u64 {
+        rollup
+            .sessions
+            .iter()
+            .filter(|((_, s, o), _)| s == session && o == outcome)
+            .map(|(_, n)| n)
+            .sum()
+    }
+
+    #[test]
+    fn a_fold_counts_live_shown_firings_per_session_day() {
+        let mut text = format!("{}\n", journal::FORMAT);
+        text.push_str(&session_line(
+            TUESDAY, "aaaa1111", "deny", "denied", "arm=live",
+        ));
+        text.push_str(&session_line(
+            TUESDAY + 60,
+            "aaaa1111",
+            "advise",
+            "advised",
+            "arm=live",
+        ));
+        text.push_str(&session_line(
+            TUESDAY + DAY,
+            "aaaa1111",
+            "advise",
+            "advised",
+            "arm=live",
+        ));
+        text.push_str(&session_line(
+            TUESDAY,
+            "aaaa1111",
+            "deny",
+            "denied",
+            "arm=shadow",
+        ));
+        text.push_str(&session_line(
+            TUESDAY,
+            "bbbb2222",
+            "advise",
+            "rules-checked",
+            "arm=live",
+        ));
+        text.push_str(&session_line(TUESDAY, "-", "deny", "denied", "arm=live"));
+        text.push_str(&session_line(
+            TUESDAY, "cccc3333", "observe", "watched", "arm=live",
+        ));
+        let mut rollup = Rollup::default();
+        assert!(rollup.fold_text(&text, u64::MAX));
+        assert_eq!(session_total(&rollup, "aaaa1111", "denied"), 1);
+        assert_eq!(session_total(&rollup, "aaaa1111", "advised"), 2);
+        assert_eq!(rollup.sessions.len(), 3, "{:?}", rollup.sessions);
+        let cover = rollup.session_cover.expect("T after the first fold");
+        assert_eq!(
+            cover.first_day,
+            day_of_ts(TUESDAY),
+            "nothing folded before: the oldest record's day"
+        );
+        assert_eq!(cover.counted_through, TUESDAY + DAY);
+    }
+
+    #[test]
+    fn the_first_session_fold_after_older_folds_starts_the_day_after() {
+        let mut rollup = Rollup {
+            watermark: TUESDAY,
+            ..Rollup::default()
+        };
+        let text = generation_text(&[(TUESDAY + 2 * DAY, "r", "arm=live")]);
+        rollup.fold_text(&text, u64::MAX);
+        let cover = rollup.session_cover.unwrap();
+        assert_eq!(cover.first_day, day_of_ts(TUESDAY) + 1);
+        assert_eq!(cover.counted_through, TUESDAY + 2 * DAY);
+    }
+
+    #[test]
+    fn a_fold_that_did_not_count_sessions_restarts_the_first_day() {
+        let mut rollup = Rollup::default();
+        rollup.fold_text(&generation_text(&[(TUESDAY, "r", "arm=live")]), u64::MAX);
+        assert_eq!(rollup.session_cover.unwrap().first_day, day_of_ts(TUESDAY));
+        // An older binary folds a generation: W moves, T does not.
+        rollup.watermark = TUESDAY + 3 * DAY;
+        rollup.fold_text(
+            &generation_text(&[(TUESDAY + 5 * DAY, "r", "arm=live")]),
+            u64::MAX,
+        );
+        let cover = rollup.session_cover.unwrap();
+        assert_eq!(cover.first_day, day_of_ts(TUESDAY) + 4);
+        assert_eq!(cover.counted_through, TUESDAY + 5 * DAY);
+    }
+
+    #[test]
+    fn a_rollup_failed_record_moves_the_first_day_past_it() {
+        let mut rollup = Rollup::default();
+        rollup.fold_text(&generation_text(&[(TUESDAY, "r", "arm=live")]), u64::MAX);
+        let mut text = generation_text(&[(TUESDAY + 6 * DAY, "r", "arm=live")]);
+        text.push_str(&format!(
+            "F {} - - rollup-failed - - - lock-busy\n",
+            TUESDAY + 2 * DAY
+        ));
+        rollup.fold_text(&text, u64::MAX);
+        assert_eq!(
+            rollup.session_cover.unwrap().first_day,
+            day_of_ts(TUESDAY) + 3
+        );
+    }
+
+    #[test]
+    fn session_rows_round_trip_prune_and_carry_a_malformed_line_once() {
+        let day = civil::iso(MONDAY_DAY);
+        let text = format!(
+            "{FORMAT}\nW {TUESDAY}\nT {day} {TUESDAY}\nD {day} aaaa1111 denied 3\nD {day} aaaa1111 bogus 1\n"
+        );
+        let Loaded::Rollup(mut rollup) = parse(&text) else {
+            panic!("known version")
+        };
+        assert_eq!(rollup.sessions.len(), 1);
+        assert_eq!(rollup.carried, vec![format!("D {day} aaaa1111 bogus 1")]);
+        let rendered = rollup.render();
+        assert_eq!(rendered.matches("bogus").count(), 1, "{rendered}");
+        let Loaded::Rollup(again) = parse(&rendered) else {
+            panic!("known version")
+        };
+        assert_eq!(again, rollup);
+        // A fold 36 days on prunes the old D row.
+        rollup.fold_text(
+            &generation_text(&[(TUESDAY + 36 * DAY, "r", "arm=live")]),
+            u64::MAX,
+        );
+        assert_eq!(rollup.sessions.len(), 1, "{:?}", rollup.sessions);
+        assert!(rollup.sessions.keys().all(|(d, _, _)| *d > MONDAY_DAY));
+    }
+
+    #[test]
+    fn folding_one_or_several_generations_gives_the_same_session_rows() {
+        let lines: Vec<String> = (0..9)
+            .map(|i| {
+                session_line(
+                    TUESDAY + i * 3_600 * 7,
+                    &format!("s{}", i % 3),
+                    "deny",
+                    "denied",
+                    "arm=live",
+                )
+            })
+            .collect();
+        let whole = format!("{}\n{}", journal::FORMAT, lines.concat());
+        let mut one = Rollup::default();
+        one.fold_text(&whole, u64::MAX);
+        let mut three = Rollup::default();
+        for chunk in lines.chunks(3) {
+            three.fold_text(
+                &format!("{}\n{}", journal::FORMAT, chunk.concat()),
+                u64::MAX,
+            );
+        }
+        assert_eq!(one.sessions, three.sessions);
+        assert_eq!(one.session_cover, three.session_cover);
     }
 }

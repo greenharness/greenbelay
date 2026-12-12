@@ -516,14 +516,112 @@ fn reviewed_model(dir: &Path) -> Result<Option<Option<String>>, String> {
         .map_err(|e| format!("cannot read the review file {shown}: {e}"))?;
     let value: serde_json::Value = serde_json::from_str(&text)
         .map_err(|e| format!("cannot parse the review file {shown}: {e}"))?;
-    // Files written by 2.47.0 carry only `newest_model`.
-    Ok(Some(
-        value
-            .get("model")
-            .or_else(|| value.get("newest_model"))
-            .and_then(|m| m.as_str())
-            .map(str::to_string),
-    ))
+    Ok(Some(model_of(&value)))
+}
+
+/// The model a review file was made for: `model`, or `newest_model` in files
+/// written by 2.47.0, which carry only that.
+fn model_of(review: &serde_json::Value) -> Option<String> {
+    ["model", "newest_model"]
+        .iter()
+        .find_map(|key| review.get(key).and_then(|m| m.as_str()))
+        .map(str::to_string)
+}
+
+/// The JSON `schema` of `harness-review --reviewed`.
+pub const REVIEWED_SCHEMA: u64 = 1;
+
+/// One past review, as `--reviewed` lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reviewed {
+    /// The file stem, the review's date.
+    pub date: String,
+    pub model: Option<String>,
+}
+
+/// What `--reviewed` found in the reviews directory.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReviewedList {
+    /// Oldest first.
+    pub reviews: Vec<Reviewed>,
+    /// Files that could not be read or parsed, by name.
+    pub unreadable: Vec<String>,
+}
+
+impl ReviewedList {
+    /// The distinct models the reviews covered, sorted.
+    pub fn models(&self) -> Vec<String> {
+        let set: std::collections::BTreeSet<&String> = self
+            .reviews
+            .iter()
+            .filter_map(|r| r.model.as_ref())
+            .collect();
+        set.into_iter().cloned().collect()
+    }
+
+    pub fn to_json(&self) -> String {
+        let reviews: Vec<_> = self
+            .reviews
+            .iter()
+            .map(|r| serde_json::json!({"date": r.date, "model": r.model}))
+            .collect();
+        serde_json::json!({
+            "schema": REVIEWED_SCHEMA,
+            "reviews": reviews,
+            "models": self.models(),
+            "unreadable": self.unreadable,
+        })
+        .to_string()
+    }
+
+    /// One tab-separated `date model` line per review, `-` for no model.
+    pub fn rows(&self) -> String {
+        self.reviews
+            .iter()
+            .map(|r| format!("{}\t{}\n", r.date, r.model.as_deref().unwrap_or("-")))
+            .collect()
+    }
+}
+
+/// `harness-review --reviewed`: every review file in `dir`, read only. A
+/// missing directory is no review; one that cannot be listed is an `Err`. A
+/// file that cannot be read or parsed is named in `unreadable` and fails
+/// nothing.
+pub fn reviewed(dir: &Path) -> std::io::Result<ReviewedList> {
+    let mut list = ReviewedList::default();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(list),
+        Err(e) => return Err(e),
+    };
+    let mut files: Vec<PathBuf> = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().is_some_and(|x| x == "json") {
+            files.push(path);
+        }
+    }
+    files.sort();
+    for path in files {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let parsed = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+        match parsed {
+            Some(review) => list.reviews.push(Reviewed {
+                date: path
+                    .file_stem()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                model: model_of(&review),
+            }),
+            None => list.unreadable.push(name),
+        }
+    }
+    Ok(list)
 }
 
 /// `harness-review --check`: the one line to print when the default model (the
