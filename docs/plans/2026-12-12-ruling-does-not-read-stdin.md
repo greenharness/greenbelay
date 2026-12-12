@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t40-ruling-does-not-read-stdin
 repos: [greenbelay]
 ticket: greenbelay:follow-ups/t40-ruling-does-not-read-stdin
@@ -25,8 +25,14 @@ In `Ruling::contradicts_clause`, a `fine` clause is the reviewer's own non-readi
 
 ## Phases
 
-- [ ] Phase 1: narrow the match and extend the test in `crates/greenbelay-process/src/candidates_block.rs`
+- [x] Phase 1: narrow the match and extend the test in `crates/greenbelay-process/src/candidates_block.rs`
 
 ## Verification
 
 `cargo test -p greenbelay-process candidates_block` passes with `does not read stdin` kept and `I did not read` / `unruled` dropped. The local corpus (`~/.claude/greenbelay/rulings/*.jsonl`) holds no `fine` record with `does not read`; every `I did not read …` clause stays dropped. Clippy and fmt clean.
+
+## Observed (before the push)
+
+- `cargo test -p greenbelay-process candidates_block` passes: `does not read stdin` and `the parser does not read the file` kept; `I did not read the rule`, `I didn't read the rule`, `not read.`, `'not read'`, `unruled` dropped.
+- Corpus scan: 0 `fine` records with `does not read`; the `I did not read …` clauses (12) all stay dropped.
+- Clippy `-D warnings` and `cargo fmt --check` clean.

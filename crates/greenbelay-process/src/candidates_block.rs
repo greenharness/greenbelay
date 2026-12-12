@@ -347,7 +347,19 @@ impl Ruling {
                 })
             }),
             Verdict::Fine => {
-                starts_with_word(clause, "unruled") || contains_phrase(clause, "not read")
+                // The reviewer's own non-reading: `not read` opens the clause, or
+                // a first-person `did not read`. `does not read stdin` describes
+                // the code under review and is kept.
+                starts_with_word(clause, "unruled")
+                    || starts_with_word(clause, "not read")
+                    || [
+                        "did not read",
+                        "didn't read",
+                        "have not read",
+                        "haven't read",
+                    ]
+                    .iter()
+                    .any(|phrase| contains_phrase(clause, phrase))
             }
         }
     }
@@ -877,6 +889,7 @@ mod tests {
             "unruled",
             "Unruled: no clause",
             "I did not read the rule",
+            "I didn't read the rule",
             "not read.",
             "'not read'",
             "'unruled'",
@@ -893,6 +906,8 @@ mod tests {
             "the flag is not read-only",
             "not read/written here",
             "cannot read the cache, fine",
+            "does not read stdin",
+            "the parser does not read the file",
             "not ready yet",
             "value is not readable by callers",
         ] {
