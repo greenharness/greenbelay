@@ -45,6 +45,10 @@ Reached when no ticket here is open.
   `prog/<slug>/<id>` push with no plan naming `ticket:` gets the plan remedy
   (add the plan, or fix the plan's adding commit), never the person-approval
   one (#451); a rejected ticket is [t35](t35-push-preview-rejected-ticket-plan.md).
+- [t34](t34-cargo-test-locked-parity.md): `--locked` came off the
+  `pre-commit cargo-test` declaration, not onto CI's step (greengate's built-in
+  gate accepts only `--workspace` and `--all-features`; job `msrv` holds the
+  lockfile); `greengate tree-parity` prints nothing (#454).
 
 ## Handoff
 
