@@ -265,6 +265,13 @@ for (const [name, line, reason] of NEAR_MISSES) {
   })
 }
 
+test('enabled false: a near-miss line says nothing', { options: { stateDir: STATE_DIR, enabled: false } }, async ($, on) => {
+  const world = stage($, on)
+  await answer($, 'safe to /clear; next: resume r s t1: go')
+  expect(world.toasts).toEqual([])
+  expect(events(world, 's1')).toEqual([])
+})
+
 test('a keystroke disarms', OPTIONS, async ($, on) => {
   const world = stage($, on)
   await answer($, LINE)

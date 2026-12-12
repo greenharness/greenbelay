@@ -194,7 +194,7 @@ async function logFile($: Engine, relayer: Relayer, sessionId: string): Promise<
   return base === undefined ? undefined : `${base}/clear-relay/${sessionId}.jsonl`
 }
 
-async function log($: Engine, relayer: Relayer, relay: Relay, entry: LogEntry): Promise<void> {
+async function log($: Engine, relayer: Relayer, relay: Pick<Relay, 'sessionId' | 'cwd'>, entry: LogEntry): Promise<void> {
   const file = await logFile($, relayer, relay.sessionId)
   if (file === undefined) {
     // The log is a record: with nowhere to keep it, say so and go on.
@@ -229,8 +229,8 @@ async function disarm($: Engine, relayer: Relayer, cause: DisarmCause): Promise<
 }
 
 async function reportNearMiss($: Engine, relayer: Relayer, reason: string): Promise<void> {
-  const relay: Relay = { prompt: '', sessionId: await $.session.id(), cwd: await $.session.cwd() }
   $.ui.toast(`clear-relay: not armed, ${reason}`, { timeoutMs: FAILURE_TOAST_MS })
+  const relay = { sessionId: await $.session.id(), cwd: await $.session.cwd() }
   await log($, relayer, relay, { event: 'near-miss', reason })
 }
 
