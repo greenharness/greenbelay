@@ -144,7 +144,8 @@ pub fn is_ui_path(path: &str) -> bool {
 }
 
 /// A test, or a test tool's config. `*.test.*`, `*.spec.*` and anything
-/// under `__tests__/` always are. Under a `test/`, `tests/` or `e2e/`
+/// under `__tests__/` or `__fixtures__/` (any depth), and `*.fixture.*`,
+/// always are: a fixture is data a test reads, never rendered. Under a `test/`, `tests/` or `e2e/`
 /// directory, and named `vitest.*`, `jest.*`, `playwright.*` or `cypress.*`,
 /// only a file that is not rendered is: `app/routes/test/index.tsx` is a
 /// route a person can open. A component named `*.spec.tsx` is misread as a
@@ -152,7 +153,12 @@ pub fn is_ui_path(path: &str) -> bool {
 fn is_test_path(path: &str) -> bool {
     let mut segments: Vec<&str> = path.split('/').collect();
     let base = segments.pop().unwrap_or("");
-    if segments.contains(&"__tests__") || base.contains(".test.") || base.contains(".spec.") {
+    if segments.contains(&"__tests__")
+        || segments.contains(&"__fixtures__")
+        || base.contains(".test.")
+        || base.contains(".spec.")
+        || base.contains(".fixture.")
+    {
         return true;
     }
     if UI_EXTENSIONS.iter().any(|e| base.ends_with(e)) {
@@ -2276,6 +2282,8 @@ mod tests {
             "src/testimonials/a.tsx",
             "src/latest.ts",
             "src/features/e2e-banner.tsx",
+            "src/fixtures/Hero.tsx",
+            "src/Fixture.tsx",
         ] {
             assert!(is_ui_path(ui), "{ui}");
         }
@@ -2290,6 +2298,9 @@ mod tests {
             "src/a.spec.ts",
             "web/e2e/login.ts",
             "src/__tests__/x.tsx",
+            "app/components/__fixtures__/x.json",
+            "app/components/__fixtures__/deep/er/Card.tsx",
+            "src/board.fixture.ts",
         ] {
             assert!(!is_ui_path(not), "{not}");
         }
