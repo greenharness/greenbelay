@@ -289,9 +289,11 @@ fn the_note_lists_five_then_counts_the_rest() {
     assert!(note.contains("src/gone4.rs"));
     assert!(!note.contains("src/gone5.rs"));
     assert!(note.contains("  and 2 more not listed\n"));
-    assert!(note.contains("2 claims not checked (time, git or the 40-claim limit).\n"));
+    assert!(note.contains(
+        "2 claims not checked (no time, no answer from git, nowhere to look, or past 40).\n"
+    ));
     assert!(note.ends_with(
-        "The clear is not blocked.\nFix the ## Handoff in docs/programmes/p/map.md, then send the next: prompt again."
+        "The clear is not blocked.\nFix the ## Handoff in docs/programmes/p/map.md,\nthen send the next: prompt again."
     ));
     assert!(!note.contains('\u{1b}'));
     let (deny, outcome) = decide(&report, Stance::Deny);
@@ -300,7 +302,7 @@ fn the_note_lists_five_then_counts_the_rest() {
         panic!("deny is a Continue");
     };
     assert!(
-        text.ends_with("Fix the ## Handoff in docs/programmes/p/map.md, then end the turn again.")
+        text.ends_with("Fix the ## Handoff in docs/programmes/p/map.md,\nthen end the turn again.")
     );
     assert!(!text.contains("not blocked"));
     assert!(matches!(
@@ -324,7 +326,7 @@ fn a_failed_prompt_claim_says_to_fix_the_prompt() {
     let text = note(&report, Stance::Advise);
     assert!(text.contains("1 claim not checked"), "{text}");
     assert!(
-        text.ends_with("Fix the next: prompt, then send the next: prompt again."),
+        text.ends_with("Fix the next: prompt,\nthen send the next: prompt again."),
         "{text}"
     );
     assert!(!text.contains("## Handoff in the next"), "{text}");

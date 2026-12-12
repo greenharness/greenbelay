@@ -338,6 +338,15 @@ fn plan_phases_opens_continue_wins_over_the_note() {
 fn an_inherited_git_dir_points_nowhere_else() {
     let world = World::new("gitdir");
     let other = World::new("gitdir-other");
+    // Its own commit, so the two heads differ even when both repositories
+    // were made within the same second.
+    std::fs::write(other.repo.join("other.txt"), "other\n").unwrap();
+    git(&other.repo, &["add", "other.txt"]);
+    git(&other.repo, &["commit", "-qm", "other"]);
+    assert_ne!(
+        git(&other.repo, &["rev-parse", "--short=9", "HEAD"]),
+        world.head
+    );
     let transcript = world.ticket(&format!(
         "At `{}`, not `0000000a1`; `src/a.rs` holds it.",
         world.head
