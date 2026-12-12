@@ -53,6 +53,11 @@ Reached when no ticket here is open.
   names a ticket the pass rejects prints that cause's own fix (ticket closed,
   map not approved, or `repos` omits the repository), never the
   person-approval one; each journals `ticket-rejected` (#457).
+- [t32](t32-ticket-only-owner-claim.md): the `relais programme claim`
+  observer is deleted (relais 0.108.0 carries #785); `owner claim --ticket`
+  from a main checkout claims the ticket alone, and claim and release name
+  the session by `CLAUDE_CODE_SESSION_ID` (#452); a record read while the
+  registry lags is [t38](t38-live-record-while-registry-lags.md).
 
 ## Handoff
 
