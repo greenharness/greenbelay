@@ -164,7 +164,7 @@ only.
   `crates/greenbelay-guard/src/rollup.rs`,
   `crates/greenbelay-guard/tests/corpus/handoff-claims.cases`,
   `tests/rules_json.rs`
-- [ ] Phase 2 — Hook wiring, docs and changelog: `src/hook.rs`,
+- [x] Phase 2 — Hook wiring, docs and changelog: `src/hook.rs`,
   `docs/rules.md`, `CHANGELOG.md`
 
 ## Verification
@@ -198,6 +198,33 @@ only.
 - Recount before any `deny`: on or after 2026-12-26, count the journal's
   `handoff-claims` records (`advised` against `watched`) and read each
   `advised` against its handoff; `deny` needs at most 10% false reports.
+
+## Pilot (2026-12-12)
+
+The branch binary was fed marker Stops whose turn "wrote" nine real handoff
+files of decisions, greenbelay and relais (`/tmp/f96-pilot/run.py`, not
+kept: real SHAs rot, so the kept end-to-end evidence is
+`tests/hook_handoff_claims.rs`, which builds its own repository). The first
+run reported 21 of 29 claims in decisions' follow-ups map; reading each one
+found four look-alike classes the plan did not name, now prose or resolved,
+each with corpus lines and tests:
+
+- hex after `tree`, `preview`, `digest` and the like, or on a line about
+  previews, is an id of another kind (`greenbelay tree-sha` trees, preview
+  ids);
+- a worktree name (`homelab-wt-f135`) names its checkout by its longest
+  hyphen prefix;
+- a relative path led by a checkout's name (`greentopo/relais.toml`) also
+  resolves from the directory the checkouts share;
+- markdown wraps, so the repository a claim is in is read from its whole
+  paragraph or list item, not its physical line; `no` joins the absence
+  words and a one-segment directory (`app/`) is a notion, not a claim.
+
+After: decisions' follow-ups map 2 of 12 claims reported, both imprecise
+handoff text (`scripts/ci/pytest-services.sh` with no repository named,
+`verify/heavy.rs` a partial path); relais t19's `~/.config/relais/discord-sessions-webhook`
+is a file the person has still to create (its line says "needs"). Three
+other maps report nothing. Each journal line was written with its counts.
 
 ## Full reviews (reference)
 

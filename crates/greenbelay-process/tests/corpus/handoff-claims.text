@@ -51,3 +51,13 @@ prompt-prose	resume greenbelay follow-ups f96: mid-phase, wiring the hook
 prompt-prose	resume decisions follow-ups drive: f96-handoff-claims-resolve,f97-other
 prompt-prose	resume phase 2: add the new rule; plan docs/plans/new.md
 prompt-prose	resume phase 3: create the worktree /tmp/wt-new next
+# Found by the pilot on real handoffs (2026-12-12): ids of other kinds.
+prose	before/after in it, tree `d416f828f567`, unpushed.
+prose	unchanged: preview `a51d2cdb0af735`, guide in place.
+prose	The digest `0123abcd4567` was pinned.
+prompt-prose	resume p: the preview f80da07b0b506d waits on the person
+claim	commit	8ce1cdd21	commits in `homelab-wt-f135` (tip `8ce1cdd21`), unpushed.
+prose	The three previews held: f122 `a51d2cdb0af735`, f124 `f80da07b0b506d`.
+claim	commit	c0a26082	The previews wait; the plan commit `c0a26082` is pushed.
+prose	The guard counts all of `app/` as interface.
+prose	greenrack's live checkout has no `dist/theme.js` (stale build).

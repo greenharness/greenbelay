@@ -226,13 +226,14 @@ mod tests {
         }
     }
 
-    /// The table holds every rule, in its place: 62 rules, which are the 46
+    /// The table holds every rule, in its place: 63 rules, which are the 46
     /// left after the workspace split and the observe-rule retirements, plus
     /// `relais-run-forks`, `screenshot-in-main-session`, `work-overlap`,
     /// `ask-unopened-page`, `suppressions-override`, `plan-names-no-paths`,
     /// `chain-with-and`, `block-reinstate`, `land-detached`, `secret-read`,
     /// `push-browser-check`, `agent-preferred-model`,
-    /// `pkill-option-after-pattern`, `bot-token-reach` and `features-unsynced`, with `push-preview`
+    /// `pkill-option-after-pattern`, `bot-token-reach`, `features-unsynced` and
+    /// `handoff-claims` (after `clear-at-boundary`), with `push-preview`
     /// between `push-preflight` and `plan-review-panel`,
     /// `implementation-review` after `plan-phases-open`,
     /// `push-browser-check` after that, and `features-unsynced` after it.
@@ -241,7 +242,7 @@ mod tests {
     #[test]
     fn the_table_holds_every_rule_in_its_place() {
         let ids: Vec<&str> = RULES.iter().map(|r| r.id).collect();
-        assert_eq!(ids.len(), 62, "{ids:?}");
+        assert_eq!(ids.len(), 63, "{ids:?}");
         let at = |id: &str| {
             ids.iter()
                 .position(|x| *x == id)
@@ -252,5 +253,6 @@ mod tests {
         assert_eq!(at("implementation-review"), at("plan-phases-open") + 1);
         assert_eq!(at("push-browser-check"), at("implementation-review") + 1);
         assert_eq!(at("features-unsynced"), at("push-browser-check") + 1);
+        assert_eq!(at("handoff-claims"), at("clear-at-boundary") + 1);
     }
 }

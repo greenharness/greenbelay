@@ -399,3 +399,56 @@ fn the_written_files_are_the_main_chains_edits_in_order() {
         ]
     );
 }
+
+#[test]
+fn a_worktree_name_names_its_checkout() {
+    let mut world = Table::default();
+    world.checkouts.insert(PathBuf::from("/r/homelab"));
+    world.commits.insert(
+        (PathBuf::from("/r/homelab"), "8ce1cdd21".to_string()),
+        Some(true),
+    );
+    let report = check(
+        &[handoff(
+            "/r/decisions",
+            "commits in `homelab-wt-f135` (tip `8ce1cdd21`), unpushed",
+        )],
+        None,
+        None,
+        &world,
+    );
+    // The bare worktree name has no `/`: it is no path claim of its own.
+    assert_eq!((report.checked, report.failed.len()), (1, 0));
+}
+
+#[test]
+fn a_path_led_by_a_checkout_name_resolves_beside() {
+    let mut world = Table::default();
+    world.checkouts.insert(PathBuf::from("/r/greentopo"));
+    world
+        .paths
+        .insert(PathBuf::from("/r/greentopo/relais.toml"));
+    let report = check(
+        &[handoff(
+            "/r/decisions",
+            "`greentopo/relais.toml` shows a key",
+        )],
+        None,
+        None,
+        &world,
+    );
+    assert_eq!((report.checked, report.failed.len()), (1, 0));
+}
+
+#[test]
+fn a_repository_named_on_the_line_above_counts() {
+    let mut world = Table::default();
+    world.checkouts.insert(PathBuf::from("/r/greenrack"));
+    world
+        .paths
+        .insert(PathBuf::from("/r/greenrack/dist/theme.js"));
+    let text = "- Lesson (f101): greenrack's live checkout\n  builds `dist/theme.js` first.\n- Next: `dist/theme.js` again.";
+    let report = check(&[handoff("/r/decisions", text)], None, None, &world);
+    // The first item names greenrack; the second does not.
+    assert_eq!((report.checked, report.failed.len()), (2, 1));
+}
