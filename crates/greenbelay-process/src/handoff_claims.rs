@@ -509,7 +509,7 @@ enum Siblings {
     Found(Vec<PathBuf>),
     /// A `<name>#<n>` names a repository with no checkout beside: the
     /// paragraph's commits may be there, so they cannot be checked.
-    Unseen(String),
+    Unseen,
 }
 
 /// The checkouts beside `top` a paragraph names: `<name>#<n>`, or a word
@@ -519,7 +519,7 @@ fn siblings(line: &str, top: Option<&Path>, world: &impl World) -> Siblings {
         return Siblings::Found(Vec::new());
     };
     let mut found = Vec::new();
-    let mut unseen: Option<String> = None;
+    let mut unseen = false;
     for word in line.split(|c: char| !(c.is_ascii_alphanumeric() || "-_.#".contains(c))) {
         let (name, pr) = match word.split_once('#') {
             Some((name, number))
@@ -547,13 +547,14 @@ fn siblings(line: &str, top: Option<&Path>, world: &impl World) -> Siblings {
                     found.push(dir);
                 }
             }
-            None if pr => unseen = unseen.or_else(|| Some(word.to_string())),
+            None if pr => unseen = true,
             None => {}
         }
     }
-    match unseen {
-        Some(word) => Siblings::Unseen(word),
-        None => Siblings::Found(found),
+    if unseen {
+        Siblings::Unseen
+    } else {
+        Siblings::Found(found)
     }
 }
 
@@ -629,7 +630,7 @@ fn judge(
         Kind::Commit => {
             let found = match siblings {
                 Siblings::Found(found) => found,
-                Siblings::Unseen(_) => return Verdict::Unchecked,
+                Siblings::Unseen => return Verdict::Unchecked,
             };
             let Some(first) = candidates.first().or(found.first()).cloned() else {
                 return Verdict::Unchecked;
@@ -723,14 +724,16 @@ pub(crate) fn note(report: &Report, stance: Stance) -> String {
             report.failed.len() - MAX_LISTED
         ); // writing to a String cannot fail
     }
+    // Why a claim went unchecked: the deadline, git, no repository or home
+    // to look in, or the cap; the journal line keeps the counts.
+    let why = format!("no time, no answer from git, nowhere to look, or past {MAX_CLAIMS}");
     match report.unchecked {
         0 => {}
-        1 => text.push_str("1 claim not checked (time, git or the 40-claim limit).\n"),
+        1 => {
+            let _ = writeln!(text, "1 claim not checked ({why})."); // writing to a String cannot fail
+        }
         n => {
-            let _ = writeln!(
-                text,
-                "{n} claims not checked (time, git or the 40-claim limit)."
-            ); // writing to a String cannot fail
+            let _ = writeln!(text, "{n} claims not checked ({why})."); // writing to a String cannot fail
         }
     }
     if stance == Stance::Advise {
@@ -738,14 +741,17 @@ pub(crate) fn note(report: &Report, stance: Stance) -> String {
     }
     let sources: BTreeSet<&str> = report.failed.iter().map(|f| f.source.as_str()).collect();
     for source in sources {
+        // The action on one line and what follows on the next, so a long
+        // path does not push the second half past the terminal's edge.
         if source == PROMPT_LABEL {
-            text.push_str("Fix the next: prompt");
+            text.push_str("Fix the next: prompt,\n");
         } else {
-            let _ = write!(text, "Fix the ## Handoff in {source}"); // writing to a String cannot fail
+            let _ = writeln!(text, "Fix the ## Handoff in {source},"); // writing to a String cannot fail
         }
         text.push_str(match stance {
-            Stance::Deny => ", then end the turn again.\n",
-            Stance::Advise | Stance::Observe => ", then send the next: prompt again.\n",
+            Stance::Deny => "then end the turn again.\n",
+            // `decide` is silent at observe: this arm is never shown.
+            Stance::Advise | Stance::Observe => "then send the next: prompt again.\n",
         });
     }
     decision::phrase(RULE.id, text.trim_end(), "")
