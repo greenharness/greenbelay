@@ -26,17 +26,21 @@ pub(crate) struct Cause {
     pub(crate) fix: String,
     /// The fix a drive can follow, for a `prog/<slug>/<id>` branch: the
     /// person-approval remedy in `fix` is not one it can (t35).
-    pub(crate) drive_fix: Option<String>,
-    /// The journal's cause word for a `drive_fix` (`closed`, `map-unapproved`,
-    /// `repos-omits`); empty without one.
+    pub(crate) drive: Option<DriveFix>,
+}
+
+/// The fix a drive can follow, and the journal's cause word for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DriveFix {
+    /// `closed`, `map-unapproved` or `repos-omits`.
     pub(crate) tag: &'static str,
+    pub(crate) fix: String,
 }
 
 fn programme_cause(cause: impl Into<String>) -> Cause {
     Cause {
         cause: cause.into(),
-        drive_fix: None,
-        tag: "",
+        drive: None,
         fix: "name an open ticket of an approved or standing programme map whose `repos` lists this repository in the plan's `ticket:` front matter, or ask the person to approve the preview".to_string(),
     }
 }
@@ -45,8 +49,10 @@ fn programme_cause(cause: impl Into<String>) -> Cause {
 /// change on the map repository's default branch.
 fn drive_cause(tag: &'static str, cause: impl Into<String>, drive_fix: impl Into<String>) -> Cause {
     Cause {
-        tag,
-        drive_fix: Some(drive_fix.into()),
+        drive: Some(DriveFix {
+            tag,
+            fix: drive_fix.into(),
+        }),
         ..programme_cause(cause)
     }
 }
@@ -377,9 +383,9 @@ fn map_status(text: &str, at: &str) -> Result<String, Cause> {
             "map-unapproved",
             format!("the programme map {at} has status `{other}`, not approved or standing"),
             format!(
-                "Only the person approves a map: set `status = \"approved\"` and \
-                 `approved = \"YYYY-MM-DD\"` in {at} on the map repository's default branch. \
-                 Until that merges, report `HELD map not approved` and push nothing."
+                "HELD map not approved: push nothing. Only the person approves it, by setting \
+                 `status = \"approved\"` and `approved = \"YYYY-MM-DD\"` in {at} on the map \
+                 repository's default branch."
             ),
         )),
     }
@@ -460,8 +466,7 @@ pub(crate) fn missing_ticket_plan(repo: &Path, dst: &str, commit: &str) -> Optio
     Some(Cause {
         cause,
         fix,
-        drive_fix: None,
-        tag: "",
+        drive: None,
     })
 }
 
@@ -633,8 +638,8 @@ fn ticket_covers(text: &str, at: &str, names: &[String]) -> Result<(), Cause> {
                     "closed",
                     format!("the ticket {at} has status `{other}`, not open"),
                     format!(
-                        "HELD ticket closed: push nothing. Only if the ticket shows the work is \
-                         unfinished, set `status = \"open\"` in {at} on the map repository's \
+                        "HELD ticket closed: push nothing. Check the ticket's Resolution; only if \
+                         the work is unfinished, set `status = \"open\"` in {at} on the map repository's \
                          default branch, then land again."
                     ),
                 ));

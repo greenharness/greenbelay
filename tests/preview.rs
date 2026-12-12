@@ -2755,6 +2755,8 @@ fn assert_rejected_ticket(w: &World, tag: &str, cause: &str, fix: &str) {
     let (_, out, err) = drive_push(w, "push1");
     assert!(out.contains("greenbelay/push-preview"), "{out} {err}");
     assert!(out.contains(cause), "{out}");
+    // The finding is JSON: quotes arrive escaped.
+    assert!(out.contains(&fix.replace('"', "\\\"")), "{out}");
     for text in [&out, &err] {
         assert!(!text.contains("preview register"), "{text}");
         assert!(!text.contains("[preview "), "{text}");
@@ -2817,7 +2819,7 @@ fn a_drive_branch_whose_map_is_proposed_gets_the_hold_remedy() {
         &w,
         "map-unapproved",
         "has status `proposed`, not approved or standing",
-        "Only the person approves a map",
+        "HELD map not approved: push nothing.",
     );
 }
 
@@ -2853,8 +2855,9 @@ fn a_non_drive_branch_with_a_rejected_ticket_keeps_the_approval_remedy() {
         ],
     );
     land_plan_naming(&w, "app:p/t01");
-    let (out, _) = push_of(&w, "feat/x");
+    let (out, err) = push_of(&w, "feat/x");
     assert!(out.contains("preview register"), "{out}");
+    assert!(err.contains("ask the person to approve"), "{err}");
     assert!(!w.journal().contains("ticket-rejected"), "{}", w.journal());
 }
 

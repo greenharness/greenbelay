@@ -36,7 +36,7 @@
 //! whether the call arrived pre-answered; a pre-answered marked question never
 //! approves, and under `deny` it is refused before it runs.
 
-use crate::programme::{missing_ticket_plan, programme_branch, programme_of, Cause};
+use crate::programme::{missing_ticket_plan, programme_branch, programme_of, Cause, DriveFix};
 use crate::repo_read::{checkout_names, first_plan, git};
 use greenbelay_guard::names::BIN;
 use std::path::{Path, PathBuf};
@@ -553,10 +553,10 @@ pub fn needs_preview(
                             eprintln!(
                                 "fix: {}",
                                 cause
-                                    .drive_fix
+                                    .drive
                                     .as_ref()
                                     .filter(|_| drive)
-                                    .unwrap_or(&cause.fix)
+                                    .map_or(&cause.fix, |d| &d.fix)
                             );
                             let branch = || {
                                 t.dst
@@ -568,14 +568,13 @@ pub fn needs_preview(
                                 // A drive's branch whose ticket the pass
                                 // rejects for a cause it can fix (t35).
                                 Blocker::Ticket(Cause {
-                                    cause,
-                                    drive_fix: Some(fix),
-                                    tag,
+                                    cause: reason,
+                                    drive: Some(DriveFix { tag, fix }),
                                     ..
-                                }) if programme_branch(&t.dst).is_some() => Needs::TicketPlan {
+                                }) if drive => Needs::TicketPlan {
                                     mockup,
                                     excerpt: format!("ticket-rejected {} {tag}", branch()),
-                                    reason: cause,
+                                    reason,
                                     fix,
                                 },
                                 Blocker::Ticket(_) => Needs::Unapproved { mockup },
