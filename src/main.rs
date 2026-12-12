@@ -63,6 +63,7 @@ use greenbelay_process::push_preview;
 use greenbelay_process::review_brief;
 use greenbelay_process::review_outcomes;
 mod rule_table;
+mod rulings;
 mod suppressions;
 use greenbelay_guard::rules;
 use greenbelay_guard::session_state;
@@ -147,6 +148,8 @@ usage: ",
                         and render its guide to a page
   suppressions --staged judge the staged change: a lint suppression it adds
                         without a reason blocks (exit 1); the pre-commit gate
+  rulings [--json]      the ruling files the reviewers' rulings are kept in, one
+                        path per line; --json is {\"schema\": 1, \"files\": [...]}
   open <url|path>       open a page for the person, through the opener in
                         `git config --global greenbelay.opener`
   plan-sha [--short] [--block [--lang <l>]] [--legacy] [--] <file|->
@@ -280,10 +283,11 @@ enum Sub {
     WhoPushed,
     Open,
     Suppressions,
+    Rulings,
     Migrate,
 }
 
-const SUBCOMMANDS: [(&str, Sub); 39] = [
+const SUBCOMMANDS: [(&str, Sub); 40] = [
     ("hook", Sub::Hook),
     ("install", Sub::Install),
     ("uninstall", Sub::Uninstall),
@@ -322,6 +326,7 @@ const SUBCOMMANDS: [(&str, Sub); 39] = [
     ("who-pushed", Sub::WhoPushed),
     ("open", Sub::Open),
     ("suppressions", Sub::Suppressions),
+    ("rulings", Sub::Rulings),
     ("migrate", Sub::Migrate),
 ];
 
@@ -863,6 +868,7 @@ fn main() -> ExitCode {
             Sub::PlanSha => run_plan_sha(&args),
             Sub::Shipped => shipped::run(&args),
             Sub::Board => board::run(&args),
+            Sub::Rulings => rulings::run(&args),
             Sub::Owner => {
                 let words: Vec<String> = args
                     .iter()

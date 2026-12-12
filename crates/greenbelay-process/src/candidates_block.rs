@@ -413,6 +413,40 @@ fn ruling_line(line: &str) -> Option<Ruling> {
     })
 }
 
+/// The directory the ruling files live in, whether or not it exists yet.
+pub fn rulings_dir() -> std::io::Result<std::path::PathBuf> {
+    journal::dir()
+        .map(|dir| dir.join(RULINGS_DIR))
+        .ok_or_else(|| {
+            std::io::Error::other(concat!(
+                "no ",
+                greenbelay_guard::bin!(),
+                " config directory"
+            ))
+        })
+}
+
+/// The ruling files that exist (`<repo>.jsonl`, regular files), sorted by
+/// path. A missing directory is none; a directory that cannot be listed is an
+/// error. No file is opened: the record format is greenspotter's.
+pub fn list_rulings() -> std::io::Result<Vec<std::path::PathBuf>> {
+    let dir = rulings_dir()?;
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == "jsonl") && path.is_file() {
+            files.push(path);
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
 /// The rulings of the `Candidates:` block of a result: the consecutive
 /// ruling lines after the header, blank lines between them allowed.
 pub fn parse_rulings(result: &str) -> Vec<Ruling> {
@@ -732,15 +766,7 @@ pub fn append_rulings(repo: &str, tree: &str, reviewed: &Reviewed) -> std::io::R
             format!("`{repo}` is not a name for a rulings file"),
         ));
     }
-    let dir = journal::dir()
-        .ok_or_else(|| {
-            std::io::Error::other(concat!(
-                "no ",
-                greenbelay_guard::bin!(),
-                " config directory"
-            ))
-        })?
-        .join(RULINGS_DIR);
+    let dir = rulings_dir()?;
     std::fs::create_dir_all(&dir)?;
     journal::private(&dir, 0o700);
     let file = dir.join(format!("{repo}.jsonl"));
