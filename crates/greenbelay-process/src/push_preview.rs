@@ -114,14 +114,14 @@ fn confirm(ctx: &Context, _finding: &Finding) -> Confirmed {
         // (t33: greenrack f22 held on it).
         Ok(Needs::TicketPlan {
             mockup,
-            branch,
+            excerpt,
             reason,
             fix,
         }) => Confirmed::YesSaying {
             floor: mockup.then_some(Stance::Deny),
             ceiling: None,
             reason,
-            excerpt: format!("ticket-plan-missing {branch}"),
+            excerpt,
             remedy: Some(fix),
         },
         // Held for not being read, and said so: "no approved preview

@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -29,3 +29,11 @@ fix?
 A merged PR in which a `prog/` push whose plan names a rejected ticket prints
 the remedy for that cause, never the person-approval one, with a test for
 each of the three causes.
+
+## Resolution
+
+gist: a `prog/` push whose plan names a ticket the pass rejects prints that cause's own fix, never the person-approval one.
+
+- Three causes carry a drive fix: ticket not `open` (`HELD ticket closed`), map `status` neither approved nor standing (`HELD map not approved`), ticket `repos` omitting the repository (add it). Each journals `ticket-rejected <branch> <closed|map-unapproved|repos-omits>`.
+- Any other rejection, and any non-`prog/` branch, keeps today's text.
+- Plan: `docs/plans/2026-12-12-push-preview-rejected-ticket-plan.md`; tests: four `*drive*` cases in `tests/preview.rs`.
