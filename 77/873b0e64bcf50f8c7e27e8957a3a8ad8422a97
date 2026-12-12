@@ -1,0 +1,13 @@
+greensummit-v2
+tree 0bb31d1748246b8043c5267460f291d9005ce6e3
+gates pre-push-branch-protect pre-push-branch-pattern pre-push-secrets pre-push-pull-rebase pre-push-audit-rust
+platform x86_64-macos
+canon df6df3b98fe3d1a6f20f1c693b03c5b4a19e3d98
+greengate 6.16.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAALZ3JlZW5zdW1taXQAAAAAAAAABnNoYTUxMgAAAFMAAAALc3No
+LWVkMjU1MTkAAABABU8tRszOtWV878U4LVlriQNeOwYXEU7wkQTNpn5pRvdk6YRXzMydNg
+WiKwPScIvSlhsGtpuluIQC8AyNSK1GBw==
+-----END SSH SIGNATURE-----
