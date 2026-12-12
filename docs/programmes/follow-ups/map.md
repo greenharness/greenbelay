@@ -58,6 +58,10 @@ Reached when no ticket here is open.
   from a main checkout claims the ticket alone, and claim and release name
   the session by `CLAUDE_CODE_SESSION_ID` (#452); a record read while the
   registry lags is [t38](t38-live-record-while-registry-lags.md).
+- [t38](t38-live-record-while-registry-lags.md): `cleared` stays for a
+  record whose registry file names another session (the lag looks the same as
+  a real `/clear`); a test pins both reads (#462); the lag's length is
+  [t39](t39-registry-lag-length.md).
 
 ## Handoff
 
