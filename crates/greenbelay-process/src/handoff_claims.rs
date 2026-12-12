@@ -48,8 +48,14 @@ const GIT_REPOSITORY_VARIABLES: [&str; 6] = [
 ];
 
 /// Words that say a path on their line is not there yet, or not any more.
-const ABSENCE_WORDS: [&str; 9] = [
-    "create", "write", "add", "new", "will", "removed", "deleted", "gone", "missing",
+const ABSENCE_WORDS: [&str; 10] = [
+    "create", "write", "add", "new", "will", "removed", "deleted", "gone", "missing", "no",
+];
+
+/// Words that, right before a hex span, say it is another kind of id than a
+/// commit: a `greenbelay tree-sha` tree, a preview, a digest, a run.
+const OTHER_IDS: [&str; 11] = [
+    "tree", "preview", "digest", "body", "blob", "id", "sha256", "run", "session", "plan-id", "key",
 ];
 
 /// What a claim names.
@@ -81,13 +87,64 @@ pub enum Origin {
     Prompt,
 }
 
-/// One claim, with the line it was read from.
+/// One claim, with the paragraph it was read from: a markdown line wraps,
+/// so the repository a claim is in may be named a line above it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Claim {
     pub text: String,
     pub kind: Kind,
     pub line: String,
 }
+
+/// Whether a line starts a new paragraph: a list item or a heading.
+fn opens_paragraph(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    trimmed.starts_with("- ")
+        || trimmed.starts_with("* ")
+        || trimmed.starts_with('#')
+        || trimmed.split_once(". ").is_some_and(|(number, _)| {
+            !number.is_empty() && number.chars().all(|c| c.is_ascii_digit())
+        })
+}
+
+/// The paragraph each line belongs to, joined with spaces: blank lines,
+/// fences, list items and headings start a new one.
+fn paragraphs<'a>(lines: &[&'a str]) -> Vec<String> {
+    let mut of_line = vec![0usize; lines.len()];
+    let mut texts: Vec<Vec<&'a str>> = Vec::new();
+    let mut open = false;
+    for (at, line) in lines.iter().enumerate() {
+        if line.trim().is_empty() || is_fence(line) {
+            open = false;
+            texts.push(vec![line]);
+            of_line[at] = texts.len() - 1;
+            continue;
+        }
+        if !open || opens_paragraph(line) {
+            texts.push(Vec::new());
+            open = true;
+        }
+        let last = texts.len() - 1;
+        texts[last].push(line.trim());
+        of_line[at] = last;
+    }
+    let joined: Vec<String> = texts.iter().map(|lines| lines.join(" ")).collect();
+    of_line.into_iter().map(|at| joined[at].clone()).collect()
+}
+
+/// A line that speaks of previews: its hex spans are preview ids unless the
+/// word before one says it is a commit.
+fn speaks_of_previews(line: &str) -> bool {
+    line.split_whitespace().any(|word| {
+        let word = word
+            .trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase();
+        word == "preview" || word == "previews"
+    })
+}
+
+/// Words that, right before a hex span, say it is a commit.
+const COMMIT_WORDS: [&str; 5] = ["commit", "tip", "sha", "head", "at"];
 
 /// Whether a line opens or closes a fenced code block.
 fn is_fence(line: &str) -> bool {
@@ -143,7 +200,11 @@ pub fn claims(text: &str, origin: Origin) -> Vec<Claim> {
         Origin::Handoff => text.lines().collect(),
         Origin::Prompt => text.lines().flat_map(|line| line.split(';')).collect(),
     };
-    for line in lines {
+    let contexts = match origin {
+        Origin::Handoff => paragraphs(&lines),
+        Origin::Prompt => lines.iter().map(|line| line.to_string()).collect(),
+    };
+    for (line, context) in lines.iter().copied().zip(contexts) {
         if is_fence(line) {
             fenced = !fenced;
             continue;
@@ -152,23 +213,41 @@ pub fn claims(text: &str, origin: Origin) -> Vec<Claim> {
             continue;
         }
         let absent = says_absent(line);
-        let spans: Vec<&str> = match origin {
+        let spans: Vec<(String, &str)> = match origin {
             Origin::Handoff => backticked(line),
-            Origin::Prompt => line
-                .split_whitespace()
-                .map(|word| word.trim_matches(|c: char| ",;()".contains(c)))
-                .map(|word| word.strip_suffix('.').unwrap_or(word))
-                .collect(),
+            Origin::Prompt => {
+                let words: Vec<&str> = line
+                    .split_whitespace()
+                    .map(|word| word.trim_matches(|c: char| ",;()".contains(c)))
+                    .map(|word| word.strip_suffix('.').unwrap_or(word))
+                    .collect();
+                words
+                    .iter()
+                    .enumerate()
+                    .map(|(at, word)| {
+                        let before = at
+                            .checked_sub(1)
+                            .map_or_else(String::new, |prior| last_word(words[prior]));
+                        (before, *word)
+                    })
+                    .collect()
+            }
         };
-        for span in spans {
+        for (before, span) in spans {
             if let Some(kind) = classify(span, origin) {
                 if kind == Kind::Path && absent {
+                    continue;
+                }
+                if kind == Kind::Commit
+                    && (OTHER_IDS.contains(&before.as_str())
+                        || (speaks_of_previews(line) && !COMMIT_WORDS.contains(&before.as_str())))
+                {
                     continue;
                 }
                 found.push(Claim {
                     text: strip_line_suffix(span).to_string(),
                     kind,
-                    line: line.to_string(),
+                    line: context.clone(),
                 });
             }
         }
@@ -176,18 +255,27 @@ pub fn claims(text: &str, origin: Origin) -> Vec<Claim> {
     found
 }
 
-/// The spans between single backticks on a line; an unmatched last backtick
-/// opens nothing.
-fn backticked(line: &str) -> Vec<&str> {
+/// The spans between single backticks on a line, each with the word right
+/// before it; an unmatched last backtick opens nothing.
+fn backticked(line: &str) -> Vec<(String, &str)> {
     let parts: Vec<&str> = line.split('`').collect();
     let closed = parts.len() - 1 - (parts.len() - 1) % 2;
     parts
         .iter()
         .enumerate()
-        .filter(|(at, _)| at % 2 == 1 && *at < closed)
-        .map(|(_, span)| *span)
-        .filter(|span| !span.is_empty())
+        .filter(|(at, span)| at % 2 == 1 && *at < closed && !span.is_empty())
+        .map(|(at, span)| (last_word(parts[at - 1]), *span))
         .collect()
+}
+
+/// The last whitespace-delimited word of `text`, lowercased, its punctuation
+/// trimmed but for `-`.
+fn last_word(text: &str) -> String {
+    text.split_whitespace()
+        .next_back()
+        .unwrap_or("")
+        .trim_matches(|c: char| !(c.is_alphanumeric() || c == '-'))
+        .to_lowercase()
 }
 
 /// Whether a line says what it names is not there yet or any more: one of
@@ -303,7 +391,9 @@ fn is_relative_path(span: &str) -> bool {
         return false;
     }
     if span.ends_with('/') {
-        return span.trim_end_matches('/').chars().any(|c| c != '.');
+        // `app/` alone is a notion (every repository's `app/`), not a claim.
+        let dir = span.trim_end_matches('/');
+        return dir.contains('/') && dir.chars().any(|c| c != '.');
     }
     let last = span.rsplit('/').next().unwrap_or("");
     last.rsplit_once('.')
@@ -455,16 +545,23 @@ fn siblings(line: &str, top: Option<&Path>, world: &impl World) -> Result<Vec<Pa
         if name.is_empty() || name.starts_with('.') || name.contains('#') {
             continue;
         }
-        let dir = parent.join(name);
-        if Some(dir.as_path()) == top {
-            continue;
-        }
-        if world.is_checkout(&dir) {
-            if !found.contains(&dir) {
-                found.push(dir);
+        // `homelab-wt-f135`, a worktree since removed, names `homelab`: the
+        // longest hyphen prefix that is a checkout beside.
+        let checkout = std::iter::successors(Some(name), |rest| {
+            rest.rsplit_once('-').map(|(head, _)| head)
+        })
+        .filter(|candidate| !candidate.is_empty())
+        .map(|candidate| parent.join(candidate))
+        .find(|dir| Some(dir.as_path()) == top || world.is_checkout(dir));
+        match checkout {
+            Some(dir) if Some(dir.as_path()) == top => {}
+            Some(dir) => {
+                if !found.contains(&dir) {
+                    found.push(dir);
+                }
             }
-        } else if pr {
-            missing = true;
+            None if pr => missing = true,
+            None => {}
         }
     }
     if missing {
@@ -506,6 +603,14 @@ fn judge(
                     .map(|there| (!there).then_some(Failure::NoSuchPath));
             }
             candidates.extend(siblings.unwrap_or_default());
+            // `greentopo/relais.toml` names a file of the checkout beside
+            // whose name is its first segment.
+            if let Some(parent) = source.top.as_deref().or(cwd_top).and_then(Path::parent) {
+                let first = text.split('/').next().unwrap_or("");
+                if !first.starts_with('.') && world.is_checkout(&parent.join(first)) {
+                    candidates.push(parent.to_path_buf());
+                }
+            }
             if candidates.is_empty() {
                 return None;
             }
@@ -680,9 +785,13 @@ fn sources(stop: &Stop, entries: &[Value], deadline: Instant) -> Vec<Source> {
                 continue;
             };
             let top = file.parent().and_then(|dir| top_of(dir, deadline));
+            // git prints the top with symlinks resolved (`/private/var` for
+            // `/var` on macOS), so the file is resolved too before the top
+            // is taken off it.
+            let resolved = std::fs::canonicalize(&file).unwrap_or_else(|_| file.clone());
             let label = top
                 .as_deref()
-                .and_then(|top| file.strip_prefix(top).ok())
+                .and_then(|top| resolved.strip_prefix(top).ok())
                 .unwrap_or(&file)
                 .display()
                 .to_string();

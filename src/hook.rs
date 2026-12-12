@@ -114,6 +114,9 @@ fn ask_unopened_page(ask: &payload::Ask) -> Decision {
 /// `plan-phases-open` stays silent for the rest of the turn. Past the size
 /// boundary (ADR-0083) the size kind judges at any phase fact, `Working`
 /// included, and its Continue silences `plan-phases-open` at any phase fact.
+/// `handoff-claims` judges last, within the same deadline: on a Stop whose
+/// last message carries the handoff marker, it answers only when
+/// `plan-phases-open` stayed silent, a turn either rule continued included.
 fn on_stop(stop: &payload::Stop) -> Decision {
     use crate::clear_boundary;
     use crate::plan_phases::PhaseFact;
@@ -135,14 +138,21 @@ fn on_stop(stop: &payload::Stop) -> Decision {
     // phase fact; no git), or when the command kind's Continue spoke at
     // `PlanOnly`. The state file is read first: only a turn the rule spoke
     // in pays for the git calls of `open_phase`.
-    if clear_boundary::size_fire_active(stop)
+    let phases = if clear_boundary::size_fire_active(stop)
         || (clear_boundary::spoke_this_turn(stop)
             && crate::plan_phases::open_phase(stop, deadline) == PhaseFact::PlanOnly)
     {
-        return Decision::Silent;
+        Decision::Silent
+    } else {
+        crate::plan_phases::on_stop(stop, || {
+            crate::stance::resolve(&rules::plan_phases_open::RULE)
+        })
+    };
+    if !matches!(phases, Decision::Silent) {
+        return phases;
     }
-    crate::plan_phases::on_stop(stop, || {
-        crate::stance::resolve(&rules::plan_phases_open::RULE)
+    greenbelay_process::handoff_claims::on_stop(stop, deadline, || {
+        crate::stance::resolve(&rules::handoff_claims::RULE)
     })
 }
 
