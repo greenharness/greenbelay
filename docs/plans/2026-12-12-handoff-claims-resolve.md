@@ -241,6 +241,7 @@ other maps report nothing. Each journal line was written with its counts.
 - Delta 2 (`a5407c4f`): all approve but tui, whose low (the unchecked line wraps at 10+ claims) is fixed by moving the reason to its own line.
 - Delta 3: all five approve.
 - Delta 4: Windows CI showed the label absolute (git's top spelling); both sides are canonicalized and the label is `/`-joined. All approve; backend and rust lows (fallbacks keep the OS spelling) carried.
+- Delta 5: Windows CI then failed a unit test whose `/r` root is relative there; the test root is per-OS. All five approve.
 - Kept deliberate: claims are not truncated in the note; paragraph clones stay.
 
 ## Full reviews (reference)
