@@ -190,7 +190,8 @@ only.
   on `a5407c4f` the 23 unit tests and 9 hook tests pass.
 - `greenbelay corpus check` passes; `cargo clippy --workspace -- -D warnings`
   is clean. **Observed:** corpus check passes (handoff-claims 4 reviewed,
-  4 negative); clippy `--all-targets -D warnings` is clean on `a5407c4f`.
+  4 negative); clippy `--all-targets -D warnings` is clean on `a5407c4f`
+  and again, with the unit and hook tests, after the last fix.
 - Pilot: `greenbelay` built from the branch, fed a marker Stop payload built
   from a real handoff of this repository's programme (kept as a test
   fixture under `tests/fixtures/`), reports nothing; with one SHA altered,
@@ -237,7 +238,8 @@ other maps report nothing. Each journal line was written with its counts.
 
 - Round 1 (`ccaf4e88`): implementation-review, backend, rust, tui approve-with-changes, unix approve; all fixed in `aa40ff15` (GIT_* removed, continued tag, flag args, names).
 - Delta 1: four lows (vacuous GIT_DIR test, unread `Unseen` payload, unchecked reason, 80 columns) fixed in `a5407c4f`.
-- Delta 2 (`a5407c4f`): all approve but tui approve-with-changes; its low (the unchecked line is 81 columns at 10+ claims) is carried.
+- Delta 2 (`a5407c4f`): all approve but tui, whose low (the unchecked line wraps at 10+ claims) is fixed by moving the reason to its own line.
+- Delta 3: all five approve.
 - Kept deliberate: claims are not truncated in the note; paragraph clones stay.
 
 ## Full reviews (reference)
