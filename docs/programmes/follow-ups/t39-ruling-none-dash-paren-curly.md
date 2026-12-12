@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -29,3 +29,9 @@ treat curly quotes?
 A merged PR in which a `violation` whose clause opens `none -` or `none (`
 is dropped, with a test for each, and in which `none of the paths validate
 input` and the other kept clauses stay kept.
+
+## Resolution
+
+gist: `contradicts_clause` drops a `violation` whose clause opens `none`/`n/a` followed by ` - …`, ` – …`, ` — …` or ` (…)`, and treats curly quotes like straight ones; `no` keeps its narrow form.
+
+`none-of-the-above`, `none(x)`, `none -1` and `none of the paths validate input` stay kept; a test covers each form. See `docs/plans/2026-12-12-ruling-none-dash-paren-curly.md`.

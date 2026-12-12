@@ -326,29 +326,51 @@ impl Ruling {
     /// journal excerpt, never a wrong record.
     // holds-until: the `Candidates:` grammar has a structured "no finding" or
     // "not read" form; until then this is a prefix and phrase heuristic over
-    // English clauses, and `none - …`, `none (…)` and curly quotes slip past.
+    // English clauses, and `no - …` and clauses in other languages slip past.
     pub(crate) fn contradicts_clause(&self) -> bool {
         let clause = self.clause.to_lowercase();
-        let clause = clause.trim_start_matches(['`', '"', '\'', '(', '*', ' ']);
+        let clause = clause.trim_start_matches(OPENING);
         match self.verdict {
             Verdict::Violation => [
-                ("none", &[';', '.', ',', ':'][..]),
-                ("n/a", &[';', '.', ',', ':'][..]),
+                // (word, ends, whether ` - …` and ` (…)` also say none)
+                ("none", &[';', '.', ',', ':'][..], true),
+                ("n/a", &[';', '.', ',', ':'][..], true),
                 // "No, the guard is missing" is a finding: `no` ends only at
                 // `;`, `.` or the end.
-                ("no", &[';', '.'][..]),
+                ("no", &[';', '.'][..], false),
             ]
             .iter()
-            .any(|(word, ends)| {
+            .any(|(word, ends, aside)| {
                 clause.strip_prefix(word).is_some_and(|rest| {
-                    let rest = rest.trim_start_matches(['`', '"', '\'', ')', '*']);
-                    rest.is_empty() || rest.starts_with(*ends)
+                    let rest = rest.trim_start_matches(CLOSING);
+                    rest.is_empty() || rest.starts_with(*ends) || (*aside && opens_aside(rest))
                 })
             }),
             Verdict::Fine => {
                 starts_with_word(clause, "unruled") || contains_phrase(clause, "not read")
             }
         }
+    }
+}
+
+/// What may open a clause before its first word: markup and quotes, curly too.
+const OPENING: [char; 10] = [
+    '`', '"', '\'', '(', '*', ' ', '\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}',
+];
+/// What may close a quoted word before what follows it.
+const CLOSING: [char; 8] = ['`', '"', '\'', ')', '*', '\u{2019}', '\u{201d}', '\u{2018}'];
+
+/// `rest` opens, after whitespace, with `(` or with a dash set apart by
+/// whitespace (`none - …`, `none (…)`); `none-of-the-above`, `none(x)` and
+/// `none -1` do not. What follows is not read.
+fn opens_aside(rest: &str) -> bool {
+    let after = rest.trim_start();
+    if after.len() == rest.len() {
+        return false;
+    }
+    match after.strip_prefix(['-', '\u{2013}', '\u{2014}']) {
+        Some(tail) => tail.is_empty() || tail.starts_with(char::is_whitespace),
+        None => after.starts_with('('),
     }
 }
 
@@ -815,6 +837,17 @@ mod tests {
             "n/a",
             "None, the guard holds",
             "no",
+            "none - x",
+            "none (x)",
+            "n/a - x",
+            "n/a (x)",
+            "none \u{2013} x",
+            "none \u{2014} x",
+            "none  -  x",
+            "\u{201c}none\u{201d}.",
+            "\u{2018}none\u{2019}",
+            "\u{201d}none\u{201d}",
+            "\u{201c}no\u{201d}.",
         ] {
             assert!(
                 ruling(Verdict::Violation, clause).contradicts_clause(),
@@ -829,6 +862,11 @@ mod tests {
             "normal flow skips the check",
             "no leak found",
             "bad name",
+            "none-of-the-above",
+            "none(x)",
+            "none -1",
+            "no - the guard is missing",
+            "no (the guard is missing)",
         ] {
             assert!(
                 !ruling(Verdict::Violation, clause).contradicts_clause(),
@@ -842,6 +880,8 @@ mod tests {
             "not read.",
             "'not read'",
             "'unruled'",
+            "\u{2018}not read\u{2019}",
+            "\u{201c}unruled\u{201d}",
         ] {
             assert!(
                 ruling(Verdict::Fine, clause).contradicts_clause(),
