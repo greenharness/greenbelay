@@ -233,8 +233,8 @@ test('a mid-phase size handoff outside a programme arms and names nothing', OPTI
   expect(logLines(world, 's1')[2]).toMatchObject({ event: 'submit', named: null })
 })
 
-// A regression guard, not this change's evidence: the park line of ADR-0078
-// keeps `safe to /clear` and must never match the relay's `next:` pattern.
+// The park line of ADR-0078 keeps `safe to /clear` and is no near miss: it
+// never matches the relay's `next:` pattern and says nothing.
 test('a handoff line with no next: prompt (a park) never arms', OPTIONS, async ($, on) => {
   const world = stage($, on)
   await answer($, 'Done.\n\nsafe to /clear; parked: next due 2026-11-24\n')
@@ -242,11 +242,13 @@ test('a handoff line with no next: prompt (a park) never arms', OPTIONS, async (
   expect(world.commands).toEqual([])
   expect(world.submitted).toEqual([])
   expect(events(world, 's1')).toEqual([])
+  expect(world.toasts).toEqual([])
 })
 
 // The 2026-11-19 miss: the line opened like a handoff and nothing said it did not arm.
 const NEAR_MISSES: [string, string, string][] = [
   ['a bare prompt', 'safe to /clear; next: resume r s t17-x: go', 'the line is not next: followed by one backticked prompt'],
+  ['text after the prompt', 'safe to /clear; next: `go` and more', 'the line is not next: followed by one backticked prompt'],
   ['an empty prompt', 'safe to /clear; next: ` `', 'the prompt is empty'],
   ['an overlong prompt', `safe to /clear; next: \`${'x'.repeat(2_001)}\``, 'the prompt is over 2000 characters'],
 ]
