@@ -132,15 +132,26 @@ fn has_dev_script(path: &Path) -> bool {
 const UI_EXTENSIONS: [&str; 4] = [".tsx", ".jsx", ".css", ".html"];
 
 /// A path whose change a person could see. Test files and test-tooling
-/// configs are never UI.
+/// configs are never UI, and neither is a server-only module
+/// (`*.server.ts` and kin: the Remix / React Router convention for files no
+/// browser bundle includes).
 pub fn is_ui_path(path: &str) -> bool {
-    if is_test_path(path) {
+    if is_test_path(path) || is_server_only(path) {
         return false;
     }
     let top = ["app/", "src/", "web/"];
     top.iter()
         .any(|t| path.starts_with(t) || path.contains(&format!("/{t}")))
         || UI_EXTENSIONS.iter().any(|e| path.ends_with(e))
+}
+
+/// A module named `*.server.<script ext>`: never sent to a browser.
+fn is_server_only(path: &str) -> bool {
+    let base = path.rsplit('/').next().unwrap_or(path);
+    ["ts", "tsx", "js", "jsx", "mts", "mjs"].iter().any(|e| {
+        base.strip_suffix(e)
+            .is_some_and(|r| r.ends_with(".server."))
+    })
 }
 
 /// A test, or a test tool's config. `*.test.*`, `*.spec.*` and anything
@@ -2270,6 +2281,8 @@ mod tests {
             // Rendered files under a test-named directory are routes.
             "app/routes/test/index.tsx",
             "app/tests/page.tsx",
+            "app/server.tsx",
+            "app/routes/home.tsx",
             "src/e2e/Editor.tsx",
             "src/vitest.tsx",
             // Near misses of the test names.
@@ -2286,6 +2299,8 @@ mod tests {
             "Cargo.toml",
             "package.json",
             "apps/web/vitest.core.config.ts",
+            "app/lib/db.server.ts",
+            "app/routes/x.server.tsx",
             "app/routes/home.test.tsx",
             "src/a.spec.ts",
             "web/e2e/login.ts",
