@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -27,3 +27,13 @@ session as `live`, until the registry catches up?
 A merged change in which a record whose pid and start match a registry file
 reads `live` while the registry lags, or a Resolution that explains why
 `cleared` stays, with a test for the lagging case.
+
+## Resolution
+
+gist: `cleared` stays: pid and start time cannot tell a lagging registry from a real `/clear`, and reading both as `live` would block a reclaim.
+
+- Plan: [2026-12-12-live-record-while-registry-lags](../../plans/2026-12-12-live-record-while-registry-lags.md).
+- A registry file carries a session id, a pid and a start time, with no update time. A record naming B beside a file naming A (lag after `/clear`) has the same shape as a record naming A beside a file naming B (a real `/clear`). Reading the first as `live` reads the second as `live`, and a `cleared` record is the one another session may reclaim (`Verdict::Reclaim`).
+- Cost, accepted: while the registry lags, the live owner reads `cleared`, so another session may reclaim its claim (a concurrent-writer window). Its length is not measured.
+- Test: `a_lagging_registry_reads_cleared_until_it_catches_up` in `crates/greenbelay-guard/src/host_session.rs` pins `Cleared { now: "old" }` while the file names the old session, and `Live` once it names the new one.
+- decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/t38-live-record-while-registry-lags.md
