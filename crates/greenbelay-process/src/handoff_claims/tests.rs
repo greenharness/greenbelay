@@ -430,27 +430,30 @@ fn live_paths_exist_and_a_dangling_link_counts() {
 
 #[test]
 fn the_written_files_are_the_main_chains_edits_in_order() {
+    // An absolute root on this system: `/r` is relative on Windows.
+    let root = if cfg!(windows) { "C:/r" } else { "/r" };
+    let at = |name: &str| format!("{root}/{name}");
     let entries: Vec<Value> = vec![
         serde_json::json!({"type": "assistant", "message": {"content": [
-            {"type": "tool_use", "name": "Write", "input": {"file_path": "/r/a.md"}},
-            {"type": "tool_use", "name": "Edit", "input": {"file_path": "/r/b.md"}},
-            {"type": "tool_use", "name": "Edit", "input": {"file_path": "/r/a.md"}},
+            {"type": "tool_use", "name": "Write", "input": {"file_path": at("a.md")}},
+            {"type": "tool_use", "name": "Edit", "input": {"file_path": at("b.md")}},
+            {"type": "tool_use", "name": "Edit", "input": {"file_path": at("a.md")}},
             {"type": "tool_use", "name": "Bash", "input": {"command": "cat > /r/c.md"}},
         ]}}),
         serde_json::json!({"type": "assistant", "isSidechain": true, "message": {"content": [
-            {"type": "tool_use", "name": "Write", "input": {"file_path": "/r/side.md"}},
+            {"type": "tool_use", "name": "Write", "input": {"file_path": at("side.md")}},
         ]}}),
         serde_json::json!({"type": "assistant", "message": {"content": [
-            {"type": "tool_use", "name": "NotebookEdit", "input": {"notebook_path": "/r/n.ipynb"}},
+            {"type": "tool_use", "name": "NotebookEdit", "input": {"notebook_path": at("n.ipynb")}},
             {"type": "tool_use", "name": "Write", "input": {"file_path": "relative.md"}},
         ]}}),
     ];
     assert_eq!(
         written_files(&entries),
         [
-            PathBuf::from("/r/a.md"),
-            PathBuf::from("/r/b.md"),
-            PathBuf::from("/r/n.ipynb")
+            PathBuf::from(at("a.md")),
+            PathBuf::from(at("b.md")),
+            PathBuf::from(at("n.ipynb"))
         ]
     );
 }
