@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+minor: a new rule, `handoff-claims`, checks a handoff before `/clear`. On a Stop whose last message carries `safe to /clear`, the `## Handoff` of each file the turn wrote and the `next:` prompt are read for claims (a backticked path, an absolute path, a commit); a path that does not exist or a commit that `git rev-parse --verify --quiet --end-of-options <sha>^{commit}` does not resolve (exit 1) is named in a note to the person, with the file to fix. It ships at `advise` (ceiling `deny`, capped at `advise` in a continued turn) and journals every checked handoff, so a dated count can decide `deny`. `BoundedFailure::Exited` in `greenbelay-guard` gains `code: Option<i32>`, git's exit code (`None` when git could not start or a signal ended it) (follow-ups f96).
+
 patch: clear-relay says so when an answer's last line opens `safe to /clear; next:` but does not arm (no backticks around the prompt, an empty prompt, or over 2000 characters): one `near-miss` log entry with the reason and a toast, and nothing armed. The line's grammar is unchanged (follow-ups f70).
 
 minor: `greenbelay rulings [--json]` names the ruling files (`<config dir>/greenbelay/rulings/<repo>.jsonl`), one path per line, or `{"schema": 1, "files": [...]}`, sorted; read only (no file is opened), none and exit 0 when there are none, exit 1 when the directory cannot be listed. It is the published query the weekly retro reads instead of globbing the directory (decisions ADR-0088, follow-ups f220/f223). Documented in `docs/implementation-review.md`.

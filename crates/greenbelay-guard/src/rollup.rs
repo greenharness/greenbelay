@@ -542,6 +542,7 @@ const RULE_TOOLS: &[(&str, Tool)] = &[
     ("plan-review-panel", Tool::Named("ExitPlanMode")),
     ("clear-at-boundary", Tool::None),
     ("plan-phases-open", Tool::None),
+    ("handoff-claims", Tool::None),
     ("implementation-review", Tool::Bash),
     ("push-browser-check", Tool::Bash),
     ("features-unsynced", Tool::Bash),

@@ -382,8 +382,10 @@ pub fn bytes_bounded_env(
 pub enum BoundedFailure {
     /// The deadline passed before git answered.
     TimedOut,
-    /// git ran and exited non-zero; `stderr` is the start of what it said.
-    Exited { stderr: String },
+    /// git ran and exited non-zero, or could not start; `stderr` is the
+    /// start of what it said (or why it could not start), `code` its exit
+    /// code, `None` when it could not start or a signal ended it.
+    Exited { stderr: String, code: Option<i32> },
 }
 
 /// How much of git's stderr a [`BoundedFailure::Exited`] keeps.
@@ -401,6 +403,29 @@ pub fn bytes_bounded_detail(
     environment: &[(&str, &str)],
     deadline: Instant,
 ) -> Result<Vec<u8>, BoundedFailure> {
+    bounded(dir, args, input, environment, &[], deadline)
+}
+
+/// [`bytes_bounded_detail`] with `removed` taken out of git's environment:
+/// a `GIT_DIR` the caller inherited would point `-C <dir>` at another
+/// repository.
+pub fn bytes_bounded_without(
+    dir: &std::path::Path,
+    args: &[&str],
+    removed: &[&str],
+    deadline: Instant,
+) -> Result<Vec<u8>, BoundedFailure> {
+    bounded(dir, args, None, &[], removed, deadline)
+}
+
+fn bounded(
+    dir: &std::path::Path,
+    args: &[&str],
+    input: Option<&[u8]>,
+    environment: &[(&str, &str)],
+    removed: &[&str],
+    deadline: Instant,
+) -> Result<Vec<u8>, BoundedFailure> {
     use std::io::{Read, Write};
     if Instant::now() >= deadline {
         return Err(BoundedFailure::TimedOut);
@@ -411,14 +436,17 @@ pub fn bytes_bounded_detail(
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
-        .envs(environment.iter().copied())
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .envs(environment.iter().copied());
+    for name in removed {
+        cmd.env_remove(name);
+    }
+    cmd.stdin(if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    })
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -426,6 +454,7 @@ pub fn bytes_bounded_detail(
     }
     let mut child = retrying(|| cmd.spawn()).map_err(|error| BoundedFailure::Exited {
         stderr: format!("cannot start git: {error}"),
+        code: None,
     })?;
     let (Some(mut stdout), Some(mut stderr), stdin) =
         (child.stdout.take(), child.stderr.take(), child.stdin.take())
@@ -487,6 +516,7 @@ pub fn bytes_bounded_detail(
         .unwrap_or_default();
     Err(BoundedFailure::Exited {
         stderr: String::from_utf8_lossy(&said).trim().to_string(),
+        code: status.code(),
     })
 }
 
@@ -562,7 +592,7 @@ pub fn checkout_probe(dir: &std::path::Path, deadline: Instant) -> CheckoutProbe
     ];
     let bytes = match bytes_bounded_detail(dir, &args, None, &[("LC_ALL", "C")], deadline) {
         Ok(bytes) => bytes,
-        Err(BoundedFailure::Exited { stderr }) if stderr.contains("not a git repository") => {
+        Err(BoundedFailure::Exited { stderr, .. }) if stderr.contains("not a git repository") => {
             return CheckoutProbe::NotARepo;
         }
         Err(_) => return CheckoutProbe::Failed,
