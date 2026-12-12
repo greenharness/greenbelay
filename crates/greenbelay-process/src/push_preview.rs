@@ -24,7 +24,8 @@
 //! comments only (`crate::preview`; tests and test-tool configs never
 //! count: `*.test.*`, `*.spec.*`, `__tests__/`, `__fixtures__/`, `*.fixture.*`, and an unrendered file
 //! under `e2e/`, `tests/`, `test/` or named `vitest.*`, `jest.*`,
-//! `playwright.*`, `cypress.*`), the plan the branch landed does not
+//! `playwright.*`, `cypress.*`; nor do design documents: `*.dc.html` and
+//! `docs/mockups/`, a fixed path, not the `greenbelay.preview.mockups` key), the plan the branch landed does not
 //! declare the preview's evidence (an approved `## Preview` section whose
 //! first line is `evidence:`; never for a picked mockup), and that commit
 //! has no approval. A push this guard cannot read is journalled with
