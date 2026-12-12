@@ -725,15 +725,16 @@ pub(crate) fn note(report: &Report, stance: Stance) -> String {
         ); // writing to a String cannot fail
     }
     // Why a claim went unchecked: the deadline, git, no repository or home
-    // to look in, or the cap; the journal line keeps the counts.
+    // to look in, or the cap; the journal line keeps the counts. The reason
+    // has its own line, so a three-digit count still fits 80 columns.
     let why = format!("no time, no answer from git, nowhere to look, or past {MAX_CLAIMS}");
     match report.unchecked {
         0 => {}
         1 => {
-            let _ = writeln!(text, "1 claim not checked ({why})."); // writing to a String cannot fail
+            let _ = writeln!(text, "1 claim not checked\n  ({why})."); // writing to a String cannot fail
         }
         n => {
-            let _ = writeln!(text, "{n} claims not checked ({why})."); // writing to a String cannot fail
+            let _ = writeln!(text, "{n} claims not checked\n  ({why})."); // writing to a String cannot fail
         }
     }
     if stance == Stance::Advise {

@@ -290,12 +290,23 @@ fn the_note_lists_five_then_counts_the_rest() {
     assert!(!note.contains("src/gone5.rs"));
     assert!(note.contains("  and 2 more not listed\n"));
     assert!(note.contains(
-        "2 claims not checked (no time, no answer from git, nowhere to look, or past 40).\n"
+        "2 claims not checked\n  (no time, no answer from git, nowhere to look, or past 40).\n"
     ));
     assert!(note.ends_with(
         "The clear is not blocked.\nFix the ## Handoff in docs/programmes/p/map.md,\nthen send the next: prompt again."
     ));
     assert!(!note.contains('\u{1b}'));
+    report.unchecked = 120;
+    let (Decision::UserNote(many), _) = decide(&report, Stance::Advise) else {
+        panic!("advise is a note to the person");
+    };
+    let unchecked: Vec<&str> = many
+        .lines()
+        .skip_while(|line| !line.contains("not checked"))
+        .take(2)
+        .collect();
+    assert_eq!(unchecked[0], "120 claims not checked");
+    assert!(unchecked.iter().all(|line| line.chars().count() <= 80));
     let (deny, outcome) = decide(&report, Stance::Deny);
     assert_eq!(outcome, "denied");
     let Decision::Continue(text) = deny else {
