@@ -67,6 +67,10 @@ Reached when no ticket here is open.
   event, so `cleared` stays and no guard is filed (#465). A guard would need
   `Recorded` to hold a write time and `liveness_in` to read the registry's
   `sessionSince`.
+- [t40](t40-ruling-does-not-read-stdin.md): a `fine` clause is dropped only
+  for the reviewer's own non-reading (`not read` first, or `did not read`,
+  `didn't read`, `have not read`, `haven't read`); `does not read stdin` is
+  kept, and the local corpus holds no such `fine` record (#470).
 
 ## Handoff
 
