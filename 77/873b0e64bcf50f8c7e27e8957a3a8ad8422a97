@@ -1,0 +1,17 @@
+greengate-provenance-v1
+commit 77873b0e64bcf50f8c7e27e8957a3a8ad8422a97
+tree 0bb31d1748246b8043c5267460f291d9005ce6e3
+canon df6df3b98fe3d1a6f20f1c693b03c5b4a19e3d98
+patch 8b46fe56325ef787212f0d1cde1b45c7a4f27e6a
+plan docs/plans/2026-12-12-clear-relay-near-miss-signal.md 86b5f0f01eb826587f8cc242783b3beb2fe0abe84a0e976bbe4186fc56af38d6
+review reviewed d53c19b60cbde4bc0c7c50e550ebd55f900f3011c283d74be4ccd9fe14fa0ac8
+code-review lang:typescript reviewed d53c19b60cbde4bc0c7c50e550ebd55f900f3011c283d74be4ccd9fe14fa0ac8
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABA/yE3wTeLfcmilsVO0MAExiegMcnClGYjzTKHMsuBzt
++WXHmlLWHvaZh45QRHnsvvWrxAYyA/QddIrDJ4oRtBBA==
+-----END SSH SIGNATURE-----
