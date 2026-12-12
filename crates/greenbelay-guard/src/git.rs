@@ -403,6 +403,29 @@ pub fn bytes_bounded_detail(
     environment: &[(&str, &str)],
     deadline: Instant,
 ) -> Result<Vec<u8>, BoundedFailure> {
+    bounded(dir, args, input, environment, &[], deadline)
+}
+
+/// [`bytes_bounded_detail`] with `removed` taken out of git's environment:
+/// a `GIT_DIR` the caller inherited would point `-C <dir>` at another
+/// repository.
+pub fn bytes_bounded_without(
+    dir: &std::path::Path,
+    args: &[&str],
+    removed: &[&str],
+    deadline: Instant,
+) -> Result<Vec<u8>, BoundedFailure> {
+    bounded(dir, args, None, &[], removed, deadline)
+}
+
+fn bounded(
+    dir: &std::path::Path,
+    args: &[&str],
+    input: Option<&[u8]>,
+    environment: &[(&str, &str)],
+    removed: &[&str],
+    deadline: Instant,
+) -> Result<Vec<u8>, BoundedFailure> {
     use std::io::{Read, Write};
     if Instant::now() >= deadline {
         return Err(BoundedFailure::TimedOut);
@@ -413,14 +436,17 @@ pub fn bytes_bounded_detail(
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
-        .envs(environment.iter().copied())
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .envs(environment.iter().copied());
+    for name in removed {
+        cmd.env_remove(name);
+    }
+    cmd.stdin(if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    })
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

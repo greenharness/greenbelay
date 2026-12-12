@@ -191,7 +191,11 @@ only.
 - Pilot: `greenbelay` built from the branch, fed a marker Stop payload built
   from a real handoff of this repository's programme (kept as a test
   fixture under `tests/fixtures/`), reports nothing; with one SHA altered,
-  reports that SHA.
+  reports that SHA. **Observed:** no fixture is kept (real SHAs rot; the
+  end-to-end evidence is `tests/hook_handoff_claims.rs` on its own
+  repository). Live, decisions' `code-size-signals/map.md` reported
+  nothing (`ok 5/5`); a copy with `962c6e1` changed to `962c6e0` reported
+  exactly that commit. The wider pilot is under Pilot below.
 
 ## Follow-ups
 

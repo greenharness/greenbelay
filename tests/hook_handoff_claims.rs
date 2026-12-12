@@ -35,7 +35,7 @@ struct World {
 
 impl Drop for World {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
+        let _ = std::fs::remove_dir_all(&self.root); // a leftover temp directory fails no test
     }
 }
 
@@ -68,12 +68,12 @@ impl World {
             "greenbelay-handoff-claims-{name}-{}",
             std::process::id()
         ));
-        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&root); // absent on a first run
         let repo = root.join("repo");
         let remote = root.join("origin.git");
         let claude = root.join("claude");
-        for d in [&repo, &claude] {
-            std::fs::create_dir_all(d).unwrap();
+        for dir in [&repo, &claude] {
+            std::fs::create_dir_all(dir).unwrap();
         }
         let global = root.join("global");
         std::fs::write(&global, "").unwrap();
@@ -139,15 +139,30 @@ impl World {
         transcript
     }
 
-    fn stop(&self, transcript: &Path, message: &str, continued: bool) -> Reply {
-        let payload = serde_json::json!({
+    fn payload(&self, transcript: &Path, message: &str) -> serde_json::Value {
+        serde_json::json!({
             "hook_event_name": "Stop",
             "session_id": "sess-handoff-1",
             "cwd": self.repo,
             "transcript_path": transcript,
             "last_assistant_message": message,
-            "stop_hook_active": continued,
-        });
+            "stop_hook_active": false,
+        })
+    }
+
+    /// A Stop of a turn no hook continued.
+    fn stop(&self, transcript: &Path, message: &str) -> Reply {
+        self.send(&self.payload(transcript, message), &[])
+    }
+
+    /// A Stop of a turn a hook already continued.
+    fn stop_continued(&self, transcript: &Path, message: &str) -> Reply {
+        let mut payload = self.payload(transcript, message);
+        payload["stop_hook_active"] = serde_json::json!(true);
+        self.send(&payload, &[])
+    }
+
+    fn send(&self, payload: &serde_json::Value, environment: &[(&str, &Path)]) -> Reply {
         let mut child = Command::new(env!("CARGO_BIN_EXE_greenbelay"))
             .arg("hook")
             .env("CLAUDE_CONFIG_DIR", &self.claude)
@@ -160,6 +175,7 @@ impl World {
             .env_remove("GIT_INDEX_FILE")
             // Long, so a jammed host cannot turn a Stop into a timeout.
             .env("GREENBELAY_STOP_DEADLINE_MS", "60000")
+            .envs(environment.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -190,19 +206,19 @@ impl World {
 
 #[test]
 fn a_missing_path_in_the_handoff_gets_a_note() {
-    let w = World::new("missing");
-    let transcript = w.ticket(&format!(
+    let world = World::new("missing");
+    let transcript = world.ticket(&format!(
         "Edited `src/a.rs` at `{}`; next `src/gone.rs`... is the file to fix.",
-        w.head
+        world.head
     ));
-    let reply = w.stop(&transcript, &w.marker("resume repo p t1: mid-phase"), false);
+    let reply = world.stop(&transcript, &world.marker("resume repo p t1: mid-phase"));
     let note = reply.note().expect("a note to the person");
     assert!(
         note.contains("no such path:\n    src/gone.rs\n    in docs/programmes/p/t1.md\n"),
         "{note}"
     );
     assert!(!note.contains("src/a.rs"), "{note}");
-    assert!(!note.contains(&w.head), "{note}");
+    assert!(!note.contains(&world.head), "{note}");
     assert!(
         !note.contains("src/never"),
         "only the Handoff is read: {note}"
@@ -212,21 +228,21 @@ fn a_missing_path_in_the_handoff_gets_a_note() {
 
 #[test]
 fn every_claim_present_is_silent() {
-    let w = World::new("present");
-    let transcript = w.ticket(&format!(
+    let world = World::new("present");
+    let transcript = world.ticket(&format!(
         "Edited `src/a.rs` at `{}`, worktree `{}`.",
-        w.head,
-        w.repo.display()
+        world.head,
+        world.repo.display()
     ));
-    let reply = w.stop(&transcript, &w.marker("resume repo p t1: mid-phase"), false);
+    let reply = world.stop(&transcript, &world.marker("resume repo p t1: mid-phase"));
     assert!(reply.silent(), "{}", reply.stdout);
 }
 
 #[test]
 fn an_unknown_commit_is_named_with_its_repository() {
-    let w = World::new("commit");
-    let transcript = w.ticket("Last commit `0000000a1`.");
-    let reply = w.stop(&transcript, &w.marker("resume repo p t1: mid-phase"), false);
+    let world = World::new("commit");
+    let transcript = world.ticket("Last commit `0000000a1`.");
+    let reply = world.stop(&transcript, &world.marker("resume repo p t1: mid-phase"));
     let note = reply.note().expect("a note");
     assert!(
         note.contains("no such commit in repo:\n    0000000a1\n"),
@@ -236,23 +252,21 @@ fn an_unknown_commit_is_named_with_its_repository() {
 
 #[test]
 fn a_stop_without_the_marker_is_silent() {
-    let w = World::new("nomarker");
-    let transcript = w.ticket("next `src/gone.rs`... is the file to fix.");
-    let reply = w.stop(&transcript, "Handed off. Nothing else.", false);
+    let world = World::new("nomarker");
+    let transcript = world.ticket("next `src/gone.rs`... is the file to fix.");
+    let reply = world.stop(&transcript, "Handed off. Nothing else.");
     assert!(reply.silent(), "{}", reply.stdout);
 }
 
 #[test]
 fn the_prompts_missing_worktree_is_reported_and_its_plan_path_ignored() {
-    let w = World::new("prompt");
-    let transcript = w.ticket("Edited `src/a.rs`.");
-    let reply = w.stop(
+    let world = World::new("prompt");
+    let transcript = world.ticket("Edited `src/a.rs`.");
+    let reply = world.stop(
         &transcript,
-        &w.marker(
+        &world.marker(
             "resume phase 2: wiring; worktree /missing/wt-f96, plan docs/plans/x.md; read its ## Handoff",
-        ),
-        false,
-    );
+        ));
     let note = reply.note().expect("a note");
     assert!(
         note.contains("no such path:\n    /missing/wt-f96\n    in the next: prompt\n"),
@@ -263,29 +277,35 @@ fn the_prompts_missing_worktree_is_reported_and_its_plan_path_ignored() {
 
 #[test]
 fn deny_continues_the_turn_but_a_continued_turn_gets_a_note() {
-    let w = World::new("deny");
-    w.stance("deny");
-    let transcript = w.ticket("next `src/gone.rs`... is the file to fix.");
-    let message = w.marker("resume repo p t1: mid-phase");
-    let first = w.stop(&transcript, &message, false);
+    let world = World::new("deny");
+    world.stance("deny");
+    let transcript = world.ticket("next `src/gone.rs`... is the file to fix.");
+    let message = world.marker("resume repo p t1: mid-phase");
+    let first = world.stop(&transcript, &message);
     assert!(first.blocks(), "{}", first.stdout);
     assert!(first.json()["reason"]
         .as_str()
         .unwrap()
         .ends_with("then end the turn again."));
-    let continued = w.stop(&transcript, &message, true);
+    let continued = world.stop_continued(&transcript, &message);
     assert!(!continued.blocks(), "{}", continued.stdout);
     assert!(continued.note().expect("a note").contains("src/gone.rs"));
+    let journal = std::fs::read_to_string(world.claude.join("greenbelay/journal.log"))
+        .expect("the journal is written");
+    assert!(
+        journal.contains("continued handoff-claims failed"),
+        "a continued turn's record is tagged: {journal}"
+    );
 }
 
 #[test]
 fn observe_journals_and_says_nothing() {
-    let w = World::new("observe");
-    w.stance("observe");
-    let transcript = w.ticket("next `src/gone.rs`... is the file to fix.");
-    let reply = w.stop(&transcript, &w.marker("resume repo p t1: mid-phase"), false);
+    let world = World::new("observe");
+    world.stance("observe");
+    let transcript = world.ticket("next `src/gone.rs`... is the file to fix.");
+    let reply = world.stop(&transcript, &world.marker("resume repo p t1: mid-phase"));
     assert!(reply.silent(), "{}", reply.stdout);
-    let journal = std::fs::read_to_string(w.claude.join("greenbelay/journal.log"))
+    let journal = std::fs::read_to_string(world.claude.join("greenbelay/journal.log"))
         .expect("the journal is written");
     assert!(
         journal.contains("handoff-claims") && journal.contains("path src/gone.rs"),
@@ -295,21 +315,41 @@ fn observe_journals_and_says_nothing() {
 
 #[test]
 fn plan_phases_opens_continue_wins_over_the_note() {
-    let w = World::new("phases");
-    std::fs::create_dir_all(w.repo.join("docs/plans")).unwrap();
+    let world = World::new("phases");
+    std::fs::create_dir_all(world.repo.join("docs/plans")).unwrap();
     std::fs::write(
-        w.repo.join("docs/plans/2026-12-12-x.md"),
+        world.repo.join("docs/plans/2026-12-12-x.md"),
         "---\nstatus: active\nbranch: feat/x\n---\n# Plan\n\n## Phases\n- [x] Phase 1 — a\n- [ ] Phase 2 — b\n",
     )
     .unwrap();
-    git(&w.repo, &["add", "docs/plans"]);
-    git(&w.repo, &["commit", "-qm", "docs(plan): x"]);
-    let transcript = w.ticket("next `src/gone.rs`... is the file to fix.");
-    let reply = w.stop(&transcript, &w.marker("resume repo p t1: mid-phase"), false);
+    git(&world.repo, &["add", "docs/plans"]);
+    git(&world.repo, &["commit", "-qm", "docs(plan): x"]);
+    let transcript = world.ticket("next `src/gone.rs`... is the file to fix.");
+    let reply = world.stop(&transcript, &world.marker("resume repo p t1: mid-phase"));
     assert!(reply.blocks(), "{}", reply.stdout);
     assert!(
         !reply.stdout.contains("handoff-claims"),
         "the note waits: {}",
         reply.stdout
     );
+}
+
+#[test]
+fn an_inherited_git_dir_points_nowhere_else() {
+    let world = World::new("gitdir");
+    let other = World::new("gitdir-other");
+    let transcript = world.ticket(&format!(
+        "At `{}`, not `0000000a1`; `src/a.rs` holds it.",
+        world.head
+    ));
+    let payload = world.payload(&transcript, &world.marker("resume repo p t1: mid-phase"));
+    let git_dir = other.repo.join(".git");
+    let reply = world.send(&payload, &[("GIT_DIR", git_dir.as_path())]);
+    let note = reply.note().expect("a note");
+    assert!(
+        note.contains("no such commit in repo:\n    0000000a1\n"),
+        "{note}"
+    );
+    assert!(!note.contains(&world.head), "{note}");
+    assert!(!note.contains("src/a.rs"), "{note}");
 }
