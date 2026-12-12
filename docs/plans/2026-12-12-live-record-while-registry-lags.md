@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t38-live-record-while-registry-lags
 repos: [greenbelay]
 adrs: []
@@ -49,6 +49,11 @@ Answer t38: a record whose pid and start time match a registry file that names a
 ## Verification
 
 `cargo test -p greenbelay-guard host_session`: record `new`, file (same pid and start) naming `old` -> `Liveness::Cleared { now: "old" }`; rewrite the file to name `new` -> `Liveness::Live`; the new test reads `ok`.
+
+## Implementation review
+
+- implementation-review (opus): approve; one low finding, the `t38:` comment prefix, kept as `deliberate: the ticket id says where the lag case was decided`; candidate ruled fine.
+- Observed: `greenbelay quiet -- cargo test -p greenbelay-guard --lib host_session` ok; the new test passes (before its assertion messages were added).
 
 ## Full reviews (reference)
 
