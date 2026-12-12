@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -29,3 +29,9 @@ what does it keep?
 A merged PR, or a research Resolution with the reason to keep the current
 match, showing which clauses a narrower match keeps, with a test for
 `does not read stdin` and for `I did not read` / `unruled`.
+
+## Resolution
+
+gist: a `fine` clause is dropped only for the reviewer's own non-reading (`not read` first, or `did not read`, `didn't read`, `have not read`, `haven't read`); `does not read stdin` is kept.
+
+The match narrowed in `Ruling::contradicts_clause`; tests pin `does not read stdin` and `the rule was not read` kept, `I did not read` and `unruled` dropped. The local corpus holds no `fine` record with `does not read`. Plan: `docs/plans/2026-12-12-ruling-does-not-read-stdin.md`.
