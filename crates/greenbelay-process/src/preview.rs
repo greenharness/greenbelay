@@ -132,9 +132,10 @@ fn has_dev_script(path: &Path) -> bool {
 const UI_EXTENSIONS: [&str; 4] = [".tsx", ".jsx", ".css", ".html"];
 
 /// A path whose change a person could see. Test files and test-tooling
-/// configs are never UI, and neither is a server-only module
-/// (`*.server.ts` and kin: the Remix / React Router convention for files no
-/// browser bundle includes). No setting brings such a file back.
+/// configs are never UI, nor are design documents (`is_design_document`),
+/// nor a server-only module (`*.server.ts` and kin: the Remix / React Router
+/// convention for files no browser bundle includes). No setting brings such
+/// a file back.
 pub fn is_ui_path(path: &str) -> bool {
     if is_design_document(path) || is_test_path(path) || is_server_only(path) {
         return false;
@@ -2308,6 +2309,7 @@ mod tests {
             "src/fixtures/Hero.tsx",
             "src/Fixture.tsx",
             "docs/mockups-old/a.html",
+            "docs/mockups.html",
             "mydocs/mockups/a.html",
             "src/Hero.html",
             "src/routes/Home.tsx",
