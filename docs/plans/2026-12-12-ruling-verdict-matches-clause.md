@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t36-ruling-verdict-matches-clause
 repos: [greenbelay]
 ticket: greenbelay:follow-ups/t36-ruling-verdict-matches-clause
@@ -40,10 +40,21 @@ The journal excerpt keeps its prefix and gains a trailing ` contradicted=N` toke
 
 ## Phases
 
-- [ ] Phase 1 — `Ruling::contradicts_clause` and its use in `Reviewed::disposed`, with tests: `crates/greenbelay-process/src/candidates_block.rs`
+- [x] Phase 1 — `Ruling::contradicts_clause` and its use in `Reviewed::disposed`, with tests: `crates/greenbelay-process/src/candidates_block.rs`
 
 ## Verification
 
 `cargo test -p greenbelay-process candidates_block` passes new tests: a `violation`/`none.` and a `fine`/`unruled` ruling each write no record via `append_rulings` and count as undisposed with `contradicted=1`; a contradicting first ruling followed by a genuine one for the same id records the genuine one; genuine `violation`/`fine` rulings, `none of the paths validate input`, `nonexistent …`, `normal`, `no leak found`, `cannot read the cache`, `not ready` are kept. Run over the existing `~/.claude/greenbelay/rulings/greenbelay.jsonl` the matcher flags the records the ticket counts (29 violation, 19 fine across tools, greenbelay's share only); extra hits are read by hand. Clippy and fmt clean.
+
+## Observed (before the push)
+
+- `cargo test -p greenbelay-process candidates_block` → the new tests pass: `a_verdict_its_clause_contradicts_is_no_ruling` (dropped: `none.`, `No;`, `unruled`, `'not read'`; kept: `none of the paths…`, `No, the guard is missing`, `not read-only`, `not ready`), `a_contradicting_ruling_writes_no_record_and_is_counted` (`append_rulings` → 0, excerpt `…n=2/2 contradicted=2`), `a_genuine_ruling_after_a_contradicting_one_for_the_same_id_counts`.
+- Clippy `-D warnings` and `cargo fmt --check` clean.
+- Exploratory Python scan with the first rules over `~/.claude/greenbelay/rulings/*.jsonl` (local, all tools): 31 violation and 22 fine records, against the ticket's 29 and 19. Not a gate; not rerun after the `no` narrowing.
+
+## Implementation review
+
+- implementation-review: round 1 approve-with-changes (holds-until; tick; record; test placement), Delta approve-with-changes: closing quote counted as a word char, fixed and tested afterwards.
+- backend: approve-with-changes, then Delta approve (`not read-only`, `no,` fixed). lang:rust: approve-with-changes, then Delta approve (`pub(crate)`; two-scan kept: `deliberate: two small functions over one rulings_for`). unix: approve. tui: approve (`contradicted=` names no ids: deliberate, journal only).
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix body-sha=f0e346015753 -->
