@@ -820,15 +820,23 @@ fn sources(stop: &Stop, entries: &[Value], deadline: Instant) -> Vec<Source> {
             };
             let top = file.parent().and_then(|dir| top_of(dir, deadline));
             // git prints the top with symlinks resolved (`/private/var` for
-            // `/var` on macOS), so the file is resolved too before the top
-            // is taken off it.
+            // `/var` on macOS) and, on Windows, in its own spelling, so both
+            // are resolved before the top is taken off the file. The label
+            // joins with `/` so it reads the same on every system.
             let resolved = std::fs::canonicalize(&file).unwrap_or_else(|_| file.clone());
             let label = top
                 .as_deref()
-                .and_then(|top| resolved.strip_prefix(top).ok())
-                .unwrap_or(&file)
-                .display()
-                .to_string();
+                .map(|top| std::fs::canonicalize(top).unwrap_or_else(|_| top.to_path_buf()))
+                .and_then(|top| {
+                    resolved.strip_prefix(&top).ok().map(|inside| {
+                        inside
+                            .components()
+                            .map(|part| part.as_os_str().to_string_lossy())
+                            .collect::<Vec<_>>()
+                            .join("/")
+                    })
+                })
+                .unwrap_or_else(|| file.display().to_string());
             found.push(Source {
                 label,
                 top,
