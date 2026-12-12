@@ -36,3 +36,5 @@ In `Ruling::contradicts_clause`, a `fine` clause is the reviewer's own non-readi
 - `cargo test -p greenbelay-process candidates_block` passes: `does not read stdin` and `the parser does not read the file` kept; `I did not read the rule`, `I didn't read the rule`, `not read.`, `'not read'`, `unruled` dropped.
 - Corpus scan: 0 `fine` records with `does not read`; the `I did not read …` clauses (12) all stay dropped.
 - Clippy `-D warnings` and `cargo fmt --check` clean.
+- ADR-0079 target cause: none; this is a fix to the guidance itself (the ruling filter), recorded here.
+- Curly apostrophe (`didn’t read`) slips past, as curly quotes already do (`holds-until` names the gap): `deliberate: lost ruling only`.
