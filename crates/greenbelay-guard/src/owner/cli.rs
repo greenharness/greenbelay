@@ -21,6 +21,7 @@ pub const HELP: &str = concat!(
 
   owner claim [--ticket <repo>/<prog>/<id>] [--name <n>] [--ref <r>] [--steal]
                         claim the current worktree, and the ticket when given;
+                        with --ticket from a main checkout, the ticket only;
                         --name and --ref say how to message this session
   owner release [--ticket <repo>/<prog>/<id>]
                         release what this session holds
@@ -36,8 +37,9 @@ exit status:
      does not read (claim, release); claim --steal takes over
 
 claim takes the worktree, then the ticket: an exit 3 on the ticket leaves
-the worktree claimed; release likewise frees the worktree first. What was
-done is said on stderr.
+the worktree claimed; release likewise frees the worktree first. From a
+repository's main checkout, --ticket leaves the checkout as it is: claim
+and release act on the ticket alone. What was done is said on stderr.
 "
 );
 
@@ -171,6 +173,50 @@ fn resolve_host() -> Result<host_session::HostSession, u8> {
     }
 }
 
+/// The session that claims or releases: the registered ancestor process,
+/// named by `CLAUDE_CODE_SESSION_ID` when it is set to an id (letters,
+/// digits and `-`); anything else keeps the registry's session. After a
+/// `/clear` the registry can still name the session before it, while the
+/// environment Claude Code gives its commands names the current one; the
+/// ancestor's pid, start and name stay, so liveness still reads the process.
+fn acting_session() -> Result<host_session::HostSession, u8> {
+    let mut host = resolve_host()?;
+    match session_from_env(std::env::var_os("CLAUDE_CODE_SESSION_ID")) {
+        FromEnv::Id(current) => host.session = current,
+        FromEnv::Unset => {}
+        FromEnv::Malformed => eprintln!(
+            "CLAUDE_CODE_SESSION_ID is not a session id; using the registry's session {}",
+            host.session
+        ),
+    }
+    Ok(host)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum FromEnv {
+    Id(String),
+    Unset,
+    Malformed,
+}
+
+/// `CLAUDE_CODE_SESSION_ID` read as a session id: unset or blank is
+/// `Unset`; anything but letters, digits and `-` is `Malformed`.
+fn session_from_env(env_session: Option<std::ffi::OsString>) -> FromEnv {
+    let Some(env_session) = env_session else {
+        return FromEnv::Unset;
+    };
+    let Some(text) = env_session.to_str().map(str::trim) else {
+        return FromEnv::Malformed;
+    };
+    if text.is_empty() {
+        FromEnv::Unset
+    } else if text.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        FromEnv::Id(text.to_owned())
+    } else {
+        FromEnv::Malformed
+    }
+}
+
 /// Why no session was found: off unix the cause is the platform.
 fn no_session_message(platform: Platform) -> &'static str {
     match platform {
@@ -190,6 +236,29 @@ fn seconds_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+/// The worktree to claim beside a ticket from `from`: none from a
+/// repository's main checkout, whose `.git` is the common dir itself. The
+/// ticket's work happens in a linked worktree, so a claim made from the main
+/// checkout (a driver's, or relais's own call) takes only the ticket.
+fn worktree_beside_ticket(from: &Path) -> Beside {
+    match crate::activity::resolve(from) {
+        None => Beside::NoRepository,
+        Some(place) if is_main_checkout(&place) => Beside::MainCheckout,
+        Some(place) => Beside::Worktree(place.worktree_root),
+    }
+}
+
+/// What `--ticket` finds beside it in the caller's directory.
+enum Beside {
+    Worktree(PathBuf),
+    MainCheckout,
+    NoRepository,
+}
+
+fn is_main_checkout(place: &crate::activity::Place) -> bool {
+    place.repo_identity == place.worktree_root.join(".git")
 }
 
 fn worktree_root(from: &Path) -> Option<PathBuf> {
@@ -224,19 +293,50 @@ fn with_options(args: &[String], allowed: &[&str], run: fn(Options) -> u8) -> u8
     }
 }
 
-fn targets(options: &Options) -> Result<Vec<Target>, u8> {
-    let mut targets = Vec::new();
+/// What to act on, and whether the main checkout was left out of it (said
+/// once the command goes on to act).
+fn targets(options: &Options) -> Result<(Vec<Target>, Scope), u8> {
+    let ticket = match &options.ticket {
+        Some(text) => Some(ticket_key(text).map_err(|why| usage(&why))?),
+        None => None,
+    };
     let cwd = std::env::current_dir().ok();
-    let worktree = cwd.as_deref().and_then(worktree_root);
-    match (&options.ticket, worktree) {
+    let mut scope = Scope::AsFound;
+    let worktree = match ticket {
+        Some(_) => match cwd.as_deref().map(worktree_beside_ticket) {
+            Some(Beside::Worktree(root)) => Some(root),
+            Some(Beside::MainCheckout) => {
+                scope = Scope::TicketOnly;
+                None
+            }
+            Some(Beside::NoRepository) | None => None,
+        },
+        None => cwd.as_deref().and_then(worktree_root),
+    };
+    let mut targets = Vec::new();
+    match (&ticket, worktree) {
         (_, Some(root)) => targets.push(Target::Worktree(root)),
         (Some(_), None) => {}
         (None, None) => return Err(fail("not inside a git worktree; name a --ticket")),
     }
-    if let Some(text) = &options.ticket {
-        targets.push(Target::Ticket(ticket_key(text).map_err(|why| usage(&why))?));
+    targets.extend(ticket.map(Target::Ticket));
+    Ok((targets, scope))
+}
+
+/// Whether `--ticket` left a main checkout out of the targets.
+#[derive(Clone, Copy)]
+enum Scope {
+    AsFound,
+    TicketOnly,
+}
+
+impl Scope {
+    /// Said once the command goes on to act.
+    fn say(self) {
+        if let Scope::TicketOnly = self {
+            eprintln!("main checkout left as it is (ticket only)");
+        }
     }
-    Ok(targets)
 }
 
 fn describe_holder(owner: &Owner) -> String {
@@ -286,17 +386,18 @@ fn refuse(target: &Target, owner: &Owner, state: &State) -> u8 {
 }
 
 fn claim(options: Options) -> u8 {
-    let targets = match targets(&options) {
-        Ok(targets) => targets,
+    let (targets, scope) = match targets(&options) {
+        Ok(found) => found,
         Err(code) => return code,
     };
     let Some(store) = Store::ambient() else {
         return fail("no data directory or host registry directory");
     };
-    let host = match resolve_host() {
+    let host = match acting_session() {
         Ok(host) => host,
         Err(code) => return code,
     };
+    scope.say();
     let contest = if options.steal {
         Contest::Steal
     } else {
@@ -381,17 +482,18 @@ fn claim(options: Options) -> u8 {
 }
 
 fn release_command(options: Options) -> u8 {
-    let targets = match targets(&options) {
-        Ok(targets) => targets,
+    let (targets, scope) = match targets(&options) {
+        Ok(found) => found,
         Err(code) => return code,
     };
     let Some(store) = Store::ambient() else {
         return fail("no data directory or host registry directory");
     };
-    let host = match resolve_host() {
+    let host = match acting_session() {
         Ok(host) => host,
         Err(code) => return code,
     };
+    scope.say();
     let now = seconds_now();
     for target in &targets {
         let slot = match target {
@@ -666,12 +768,27 @@ fn who_usage(message: &str) -> u8 {
 
 #[cfg(test)]
 mod no_session_tests {
-    use super::{no_session_message, Platform};
+    use super::{no_session_message, session_from_env, FromEnv, Platform};
 
     #[test]
     fn off_unix_the_message_names_the_platform_not_a_missing_session() {
         assert!(no_session_message(Platform::Other).contains("unix only"));
         assert!(!no_session_message(Platform::Other).contains("no Claude Code session"));
+    }
+
+    #[test]
+    fn the_session_in_the_environment_is_read_as_an_id_or_set_aside() {
+        use std::ffi::OsString;
+        assert_eq!(session_from_env(None), FromEnv::Unset);
+        assert_eq!(session_from_env(Some(OsString::from("  "))), FromEnv::Unset);
+        assert_eq!(
+            session_from_env(Some(OsString::from(" b0022782-b740 "))),
+            FromEnv::Id("b0022782-b740".to_owned())
+        );
+        assert_eq!(
+            session_from_env(Some(OsString::from("a/b"))),
+            FromEnv::Malformed
+        );
     }
 
     #[test]

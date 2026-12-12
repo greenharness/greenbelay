@@ -47,9 +47,10 @@ Who claims:
   the activity hook tracks), unless it is the primary checkout on its default
   branch. Later writes refresh it. `git config --global
   greenbelay.work-owner.auto-claim false` turns this off.
-- **An observed `relais programme claim <programme> <ticket> --dir <dir>`**
-  that exits 0 writes the ticket record. This is interim: it goes when relais
-  calls `greenbelay owner claim --ticket` itself.
+- **`relais programme claim`** runs `greenbelay owner claim --ticket
+  <repo>/<prog>/<id>` itself (relais 0.108.0 or later), when
+  `CLAUDE_CODE_SESSION_ID` names the session it claims for. With an older
+  relais, or when relais skips the call, the owning session runs that command.
 - **`greenbelay owner claim`**, below.
 
 ## `greenbelay owner`
@@ -59,6 +60,16 @@ greenbelay owner claim [--ticket <repo>/<prog>/<id>] [--name <n>] [--ref <r>] [-
 greenbelay owner release [--ticket <repo>/<prog>/<id>]
 greenbelay owner show [--worktree <p> | --ticket <repo>/<prog>/<id>] [--json]
 ```
+
+`--ticket` from a repository's main checkout leaves the checkout as it is:
+`claim` and `release` act on the ticket alone and say `main checkout left as
+it is (ticket only)` on stderr. A ticket is worked in a linked worktree, so a
+driver claiming from the main checkout does not take it. From a linked
+worktree, `claim` takes the worktree, then the ticket. `claim` and `release`
+name the session by `CLAUDE_CODE_SESSION_ID` when it is set to an id
+(letters, digits, `-`; anything else is said on stderr and set aside), since after a
+`/clear` the registry can still name the session before it; the process
+(pid, start, name) is the registered one.
 
 `claim` exits 0 when claimed, 3 when another live session holds it (stderr
 names it and the SendMessage to send), 2 on a usage error, 1 otherwise.

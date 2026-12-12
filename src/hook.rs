@@ -545,92 +545,6 @@ fn resume_owner(prompt: &crate::payload::Prompt) -> Decision {
     }
 }
 
-/// A `relais programme claim <programme> <ticket> --dir <dir>` that exited 0
-/// records the ticket for the calling session, the repository being the one
-/// the map directory is in.
-// holds-until: relais calls `greenbelay owner claim --ticket` itself (the
-// relais inbox item "programme claim calls greenbelay owner claim"); then
-// this observer is deleted.
-fn observe_programme_claim(bash: &Bash) {
-    use greenbelay_guard::owner::{self, Contest, Outcome};
-    if bash.background || bash.errored || crate::stance::switched_off() {
-        return;
-    }
-    let claims = rules::work_owner::programme_claims(&bash.command, &bash.cwd);
-    if claims.is_empty() {
-        return;
-    }
-    let now = clock();
-    let seconds = epoch_seconds(now);
-    let record = |outcome: &str, shown: &str| {
-        journal_owner(
-            outcome,
-            &bash.session,
-            &bash.permission_mode,
-            &bash.cwd,
-            shown,
-        );
-    };
-    let Some(store) = owner::Store::ambient() else {
-        return;
-    };
-    let Some(identity) = caller_identity(&bash.session) else {
-        record(
-            "unknown",
-            "programme claim: no registered session above this hook",
-        );
-        return;
-    };
-    for claim in claims {
-        let Some(place) = crate::activity::resolve(&claim.map_dir) else {
-            record(
-                "unknown",
-                &format!(
-                    "programme claim: {} is in no repository",
-                    claim.map_dir.display()
-                ),
-            );
-            continue;
-        };
-        let shown = format!("{}/{}", claim.programme, claim.ticket);
-        let key = match owner::TicketKey::new(&place.repo_name(), &claim.programme, &claim.ticket) {
-            Ok(key) => key,
-            Err(failure) => {
-                record("unknown", &failure.to_string());
-                continue;
-            }
-        };
-        let held = owner::Claim {
-            repo_identity: place.repo_identity.clone(),
-            branch: place.branch.clone(),
-            identity: identity.clone(),
-        };
-        match owner::claim_ticket(
-            &store,
-            &key,
-            &claim.map_dir,
-            &held,
-            Contest::Respect,
-            seconds,
-        ) {
-            Ok(Outcome::Claimed) => record("claimed", &shown),
-            Ok(Outcome::TakenOver { .. }) => record("taken-over", &shown),
-            Ok(Outcome::Refreshed) => {}
-            Ok(Outcome::LockBusy) => record("lock-busy", &shown),
-            Ok(Outcome::Unreadable { path }) => {
-                record(
-                    "unknown",
-                    &format!("{shown}: unreadable record {}", path.display()),
-                );
-            }
-            Ok(Outcome::HeldBy { state, .. }) => {
-                record(rules::work_owner::state_word(&state), &shown);
-            }
-            Err(failure) => record("error", &format!("{shown}: {failure}")),
-        }
-    }
-}
-
 /// The session's first write in a repository, while another session was last
 /// seen working there within the window: told once per session and repository,
 /// counted from the first write that finds a live peer.
@@ -1368,7 +1282,6 @@ fn joined_output(bash: &Bash) -> Option<String> {
 /// There is nothing left to refuse, so `deny` speaks like `advise`, the same
 /// way it does at a session opening.
 fn on_post_bash(bash: &Bash) -> Decision {
-    observe_programme_claim(bash);
     credit_pushes(bash);
     let claims = on_post_bash_claims(bash);
     match (claims, suppressions_after_bash(bash)) {
