@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f131-publish-without-skill-message
 repos: [greenbelay]
 adrs: [ADR-0080]
@@ -132,7 +132,7 @@ installed on this Mac.
   `crates/greenbelay-guard/src/skill_window.rs` (I/O failure told apart from
   an incomplete scan; doc comment),
   `crates/greenbelay-guard/src/rules/mod.rs` (doc comment)
-- [ ] Phase 2 — release through `tag-release`, install, `greenbelay --version`:
+- [x] Phase 2 — release through `tag-release`, install, `greenbelay --version`:
   `CHANGELOG.md`, `Cargo.toml`, `Cargo.lock`
 
 ## Decision log
@@ -177,3 +177,14 @@ count: denies on `agent_id` payloads whose agent file holds the call (target
 - unix: approve-with-changes, then approve; main session keeps its journal words. 69k+43k, 46+17 s. Windows CI then failed one test (expected path joined with `/`); fixed per component, implementation-review Delta approve (83k, 26 s), profiles carried by ancestry.
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix,codex body-sha=3adc461a9493 -->
+
+## Seven-day count (decisions follow-ups f157, 2026-12-12)
+Journal 2026-11-28..12-05 (snapshots plus live, deduplicated): 646
+`publish-without-skill` lines. 120 passed `by_this_agent`; `read=parent:agent-missing`
+0. Denies carrying `read=agent+parent` (a subagent's merge): 4 — e0ceef48 twice,
+a96f28db, 9b4dd492 (tag-release). Traced: e0ceef48's three agent files ending
+near the denies hold 0 `Skill` calls; a96f28db and 9b4dd492 were not traced to
+one agent file, so "none holds the call" is shown for e0ceef48 only. Plus 2 `s1`
+lines written by the replay tests. The other denies are main sessions
+(`read=parent`, 35) and 21 before the install (no `read=` field). Release:
+CHANGELOG `## v6.18.4`; `greenbelay --version` now 6.31.0. Guard kept.
