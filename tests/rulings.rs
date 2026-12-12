@@ -113,7 +113,10 @@ fn a_file_where_the_directory_belongs_exits_one() {
     let (code, out, err) = h.run(&[]);
     assert_eq!(code, 1);
     assert!(out.is_empty());
-    assert!(err.contains("rulings:") && err.contains("rulings"), "{err}");
+    assert!(
+        err.contains("rulings:") && err.contains(&h.rulings().display().to_string()),
+        "{err}"
+    );
 }
 
 #[cfg(unix)]
