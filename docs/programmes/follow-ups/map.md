@@ -67,8 +67,16 @@ Reached when no ticket here is open.
   event, so `cleared` stays and no guard is filed (#465). A guard would need
   `Recorded` to hold a write time and `liveness_in` to read the registry's
   `sessionSince`.
+- [t39](t39-ruling-none-dash-paren-curly.md) (ruling none-dash, none-paren and
+  curly quotes): `Ruling::contradicts_clause` drops a `violation` whose clause
+  opens `none`/`n/a` followed by ` - …`, ` – …`, ` — …` or ` (…)`, and treats
+  curly quotes like straight ones; `no` keeps its narrow form (#466).
 
 ## Handoff
+
+2026-12-12: t39-ruling-none-dash-paren-curly closed (#466): no follow-up is
+filed from its answer. Its known cost, a false hit on `none (or few) of the
+paths…`, is counted as `contradicted=` in the journal excerpt.
 
 2026-12-12: t39-registry-lag-length closed (#465) and was renumbered t42: its
 id clashed with t39-ruling-none-dash-paren-curly, whose session is still open.
