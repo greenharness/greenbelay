@@ -61,10 +61,13 @@ Reached when no ticket here is open.
 
 ## Handoff
 
-2026-12-09: a drive closed t30 (#431): `run_bounded_for` moved into
-`bounded_run`, returning `RunError`; holds-until on the Slot spawn window;
-`features_block::Program` is `pub(crate)`. Open tickets are all dated: t21
-and t24 are due 2026-12-14, t31 on 2026-12-16. Nothing is ready or held.
+2026-12-12: t36 closed (#461): `Reviewed::disposed` drops a ruling whose
+clause contradicts its verdict, so no record is written for it. Filed t39
+(none-dash, none-paren and curly quotes), t40 (`does not read stdin`) and t41
+(rescan the ruling files with the final rules). Not filed: greenpiste and
+amont-agent write the "unruled" `fine` form too; their follow-ups maps are not
+checked out on this machine, so their tickets wait for a session there.
+Open tickets with dates: t21 and t24 are due 2026-12-14, t31 on 2026-12-16.
 
 t13 is checked by cross-compiling only, never on a real Windows host.
 
