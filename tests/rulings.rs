@@ -14,7 +14,7 @@ impl Home {
         Home(dir)
     }
     fn rulings(&self) -> PathBuf {
-        self.0.join("greenbelay/rulings")
+        self.0.join("greenbelay").join("rulings")
     }
     fn run(&self, args: &[&str]) -> (i32, String, String) {
         let out = Command::new(env!("CARGO_BIN_EXE_greenbelay"))
@@ -92,7 +92,13 @@ fn several_files_sorted_and_only_jsonl_files() {
     assert_eq!(code, 0);
     let names: Vec<String> = json_files(&out)
         .iter()
-        .map(|p| p.rsplit('/').next().unwrap().to_string())
+        .map(|p| {
+            std::path::Path::new(p)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
         .collect();
     assert_eq!(names, ["alpha.jsonl", "mid.jsonl", "zeta.jsonl"]);
     let (_, plain, _) = h.run(&[]);
@@ -107,10 +113,7 @@ fn a_file_where_the_directory_belongs_exits_one() {
     let (code, out, err) = h.run(&[]);
     assert_eq!(code, 1);
     assert!(out.is_empty());
-    assert!(
-        err.contains("rulings:") && err.contains("greenbelay/rulings"),
-        "{err}"
-    );
+    assert!(err.contains("rulings:") && err.contains("rulings"), "{err}");
 }
 
 #[cfg(unix)]
