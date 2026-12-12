@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f70-clear-relay-near-miss-signal
 repos: [greenbelay]
 ticket: decisions:follow-ups/f70-clear-relay-near-miss-signal
@@ -32,7 +32,7 @@ enabled and idle, logs `{event:'near-miss', reason}` and toasts
 
 ## Phases
 
-- [ ] Phase 1 — `nearMiss`, the log entry, the toast and tests: `plugin/clear-relay/hooks/register.ts`, `register.test.ts`
+- [x] Phase 1 — `nearMiss`, the log entry, the toast and tests: `plugin/clear-relay/hooks/register.ts`, `register.test.ts`
 
 ## Verification
 

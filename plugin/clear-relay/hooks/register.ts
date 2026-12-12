@@ -77,6 +77,7 @@ type LogEntry =
   | { event: 'submit'; named: Named }
   | { event: 'disarm'; cause: DisarmCause }
   | { event: 'failure'; failure: RelayFailure; prompt: string }
+  | { event: 'near-miss'; reason: string }
 
 /**
  * What one registration of the module holds. `register` creates it and every
@@ -105,6 +106,28 @@ function handoffPrompt(answer: string): string | undefined {
     prompt.length <= MAX_PROMPT_CHARS
     ? prompt
     : undefined
+}
+
+const NEAR_MISS_OPENING = 'safe to /clear; next:'
+
+/**
+ * Why the answer's last line, which opens like a handoff line, did not arm the
+ * relay; undefined when it is no near miss (a match, or another line).
+ */
+function nearMiss(answer: string): string | undefined {
+  const lines = answer.split('\n').filter(line => line.trim() !== '')
+  const last = lines[lines.length - 1]?.trim()
+  if (last === undefined || !last.startsWith(NEAR_MISS_OPENING) || handoffPrompt(answer) !== undefined) {
+    return undefined
+  }
+  const prompt = HANDOFF.exec(last)?.[1]
+  if (prompt === undefined) {
+    const rest = last.slice(NEAR_MISS_OPENING.length).trim()
+    return rest === '' || /^`\s*`?$/.test(rest)
+      ? 'the prompt is empty'
+      : 'the prompt is not between backticks'
+  }
+  return prompt.trim() === '' ? 'the prompt is empty' : `the prompt is over ${MAX_PROMPT_CHARS} characters`
 }
 
 /**
@@ -199,6 +222,12 @@ async function disarm($: Engine, relayer: Relayer, cause: DisarmCause): Promise<
   relayer.state = { kind: 'idle' }
   $.ui.status(undefined)
   await log($, relayer, relay, { event: 'disarm', cause })
+}
+
+async function reportNearMiss($: Engine, relayer: Relayer, reason: string): Promise<void> {
+  const relay: Relay = { prompt: '', sessionId: await $.session.id(), cwd: await $.session.cwd() }
+  $.ui.toast(`clear-relay: not armed, ${reason}`, { timeoutMs: FAILURE_TOAST_MS })
+  await log($, relayer, relay, { event: 'near-miss', reason })
 }
 
 async function fail($: Engine, relayer: Relayer, relay: Relay, failure: RelayFailure): Promise<void> {
@@ -333,6 +362,10 @@ export const register: Register = (on, options) => {
       const prompt = e.reason === 'answer' ? handoffPrompt(e.answer) : undefined
       if (prompt === undefined) {
         await disarm($, relayer, 'other-ending')
+        const reason = e.reason === 'answer' ? nearMiss(e.answer) : undefined
+        if (reason !== undefined && relayer.isEnabled && relayer.state.kind === 'idle') {
+          await reportNearMiss($, relayer, reason)
+        }
       } else if (relayer.isEnabled && relayer.state.kind === 'idle') {
         await arm($, relayer, prompt)
       }
