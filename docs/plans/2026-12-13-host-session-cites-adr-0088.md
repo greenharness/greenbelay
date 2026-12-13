@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f166-greenbelay-host-session-adr-cite
 repos: [greenbelay]
 ticket: decisions:follow-ups/f166-greenbelay-host-session-adr-cite
@@ -57,4 +57,17 @@ next greenbelay version.
 ## Code review
 
 - greenbelay: none — a doc-comment citation only (backend, lang:rust, unix, tui left out: no code, output or behaviour changes)
+
+## Outcome
+
+- Phase 1 done (`80f061c2`): lines 3-4 cite `decisions ADR-0088,` and `harness.cross-tool-reads`; widest of lines 1-8 is 78 columns.
+- `grep -c` in `host_session.rs`: ADR-0039 → 0 (exit 1, expected), ADR-0088 → 1, `harness.cross-tool-reads` → 1.
+- `git diff -U0 origin/main -- crates` → only `//!` lines, in `host_session.rs` alone (the other ADR-0039 cites unchanged).
+- `greentopo resolve harness.cross-tool-reads` → active `decisions:ADR-0088`.
+- `cargo doc -p greenbelay-guard --no-deps` exit 0 (older warnings elsewhere, none here); `cargo clippy -p greenbelay-guard -- -D warnings` exit 0; `cargo fmt --check` exit 0. The pre-commit clippy gate deferred to CI after 60 min queued for a host slot.
+- Decision log: the branch's first commit refreshes `.adr/packs/decisions.pack` (`greentopo add`, worktree-task Start: the pack was behind); it carries no behaviour.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, 34k, 25 s. #1 low pack refresh outside the phase: deliberate: worktree-task Start refreshes a behind pack on the task branch; now in the Outcome. Code review: none declared.
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix,codex body-sha=ac0010652e99 -->
