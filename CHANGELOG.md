@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+patch: the roll-up says when its `E` line is cut at 256 digests: a rotation whose fold cut it writes `rollup-capped - - - edge-capped-<n>` to the journal (`n` digests cut, so up to `n` records in the watermark second may count twice if it splits again). It is informational: the counts are written, nothing is lost, session coverage does not restart, and there is no stderr output or exit-code change (follow-ups t44).
+
 ## v6.32.0
 
 patch: a push the `implementation-review` hook cannot read now gets a remedy that fits the refusal instead of "launch an implementation review": rerun the land alone in the foreground, use the detached land for a background one, the bare wait for a wrapped wait, and never a rebuilt command that would drop a flag. A missing code review names each profile's `review-brief --profile` command, and the main remedy names `review-brief` instead of `tree-sha --block`. What is refused is unchanged.

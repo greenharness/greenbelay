@@ -468,10 +468,12 @@ fn append(path: &std::path::Path, max: u64, line: &str) -> Option<()> {
     // afterwards and doctor's liveness mtime stays correct.
     let mut stuck = None;
     let mut fold_failed = None;
+    let mut edge_capped = None;
     if fs::metadata(path).map(|m| m.len() > max).unwrap_or(false) {
         let rotation = rotate(path, max);
         stuck = rotation.moved.err();
         fold_failed = rotation.fold_failed;
+        edge_capped = rotation.edge_capped;
     }
     // The file appears with its header already in it: of several writers
     // that find no file, exactly one creates it, and nobody can append to an
@@ -487,6 +489,16 @@ fn append(path: &std::path::Path, max: u64, line: &str) -> Option<()> {
         // journal itself, where `doctor` and a reader of the file see it.
         let _ = f.write_all(format!("F {} - - rotate-failed - - - {why}\n", now()).as_bytes());
         // the note is itself best effort
+    }
+    if let Some(cut) = edge_capped {
+        // Informational: the generation was folded and its counts written. A
+        // different outcome from `rollup-failed`, so no loss scan reads it.
+        let note = format!(
+            "F {} - - {} - - - edge-capped-{cut}\n",
+            now(),
+            crate::rollup::FOLD_CAPPED
+        );
+        let _ = f.write_all(note.as_bytes()); // the note is itself best effort
     }
     if let Some(why) = fold_failed {
         // The generation that was deleted never reached the roll-up.
@@ -565,6 +577,8 @@ fn create_with_header(path: &std::path::Path) -> Option<()> {
 struct Rotation {
     moved: Result<(), String>,
     fold_failed: Option<String>,
+    /// Digests the fold cut from the roll-up's `E` line: counted, not lost.
+    edge_capped: Option<u64>,
 }
 
 /// Shift the generations by renames only. A short-lived lock file makes one
@@ -575,7 +589,9 @@ struct Rotation {
 /// folded into `rollup.log` under the rotation lock. The fold is best effort:
 /// a busy roll-up lock skips this rotation (the next append retries), unless
 /// the journal is over twice its cap, when it rotates anyway; an I/O failure
-/// rotates anyway. Either way the caller journals a `rollup-failed` record.
+/// rotates anyway. A failed or future-dropping fold is journalled as a
+/// `rollup-failed` record; one that cut the roll-up's `E` line as `rollup-capped`
+/// (informational, nothing lost).
 ///
 /// `moved` is `Err` only when the live file could not be moved: older
 /// generations that fail to shift cost history, never the cap.
@@ -593,11 +609,13 @@ fn rotate(path: &std::path::Path, max: u64) -> Rotation {
             return Rotation {
                 moved: Ok(()),
                 fold_failed: None,
+                edge_capped: None,
             };
         }
     }
     let mut moved = Ok(());
     let mut fold_failed = None;
+    let mut edge_capped = None;
     // Re-check under the lock: another writer may have rotated already.
     let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     if size > max {
@@ -613,6 +631,9 @@ fn rotate(path: &std::path::Path, max: u64) -> Rotation {
                 }
                 Ok(crate::rollup::Folded::DroppedFuture(rows)) => {
                     fold_failed = Some(format!("future-ts-{rows}"));
+                }
+                Ok(crate::rollup::Folded::EdgeCapped(cut)) => {
+                    edge_capped = Some(cut);
                 }
                 Err(crate::rollup::FoldError::Busy) if size <= max.saturating_mul(2) => {
                     shift = false;
@@ -634,6 +655,7 @@ fn rotate(path: &std::path::Path, max: u64) -> Rotation {
     Rotation {
         moved: moved.map_err(|why| why.replace(char::is_whitespace, "-")),
         fold_failed,
+        edge_capped,
     }
 }
 
@@ -1464,6 +1486,25 @@ mod tests {
             fs::read_to_string(&rollup).unwrap(),
             "greenbelay-rollup-v9\nX future\n"
         );
+        let _ = fs::remove_dir_all(&dir); // scratch cleanup
+    }
+
+    #[test]
+    fn a_cut_edge_line_is_reported_at_rotation() {
+        let dir = scratch("foldcap");
+        let path = dir.join("journal.log");
+        let stamps: Vec<(u64, String)> =
+            (0..300).map(|i| (1_700_000_000, format!("t{i}"))).collect();
+        let rows: Vec<(u64, &str)> = stamps.iter().map(|(ts, tag)| (*ts, tag.as_str())).collect();
+        gen_with(&path, GENERATIONS, &rows);
+        append(&path, 100, &rec(1, &"z".repeat(200))).expect("first");
+        append(&path, 100, &rec(2, "second")).expect("rotates");
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains(" rollup-capped - - - edge-capped-44"),
+            "{text}"
+        );
+        assert!(!text.contains("rollup-failed"), "{text}");
         let _ = fs::remove_dir_all(&dir); // scratch cleanup
     }
 
