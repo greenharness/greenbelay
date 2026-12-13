@@ -5775,6 +5775,7 @@ mod size_notice {
 
 /// A Bash call as Claude Code sends it, with the extra `tool_input` fields a
 /// rewrite must not lose.
+#[cfg(unix)]
 fn bash_in_mode(command: &str, mode: &str) -> String {
     format!(
         r#"{{"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"/tmp",
@@ -5787,11 +5788,13 @@ fn bash_in_mode(command: &str, mode: &str) -> String {
 
 /// Send `payload` as the tool's shell (zsh, which both rewritten rules are
 /// about) with `rule` held at `stance` in the machine's git config.
+#[cfg(unix)]
 fn send_at_stance(payload: &str, rule: &str, stance: &str) -> Reply {
     send_at_stances(payload, &[(rule, stance)])
 }
 
 /// As `send_at_stance`, for several rules at once.
+#[cfg(unix)]
 fn send_at_stances(payload: &str, stances: &[(&str, &str)]) -> Reply {
     let config = home().join("no-global-gitconfig");
     let text: String = stances
@@ -5809,10 +5812,12 @@ fn send_at_stances(payload: &str, stances: &[(&str, &str)]) -> Reply {
     reply
 }
 
+#[cfg(unix)]
 fn updated_input(reply: &Reply) -> serde_json::Value {
     reply.json().expect("json")["hookSpecificOutput"]["updatedInput"].clone()
 }
 
+#[cfg(unix)]
 #[test]
 fn a_fixed_glob_runs_corrected_with_every_other_field_kept() {
     let reply = send_at_stance(
@@ -5847,6 +5852,7 @@ fn a_fixed_glob_runs_corrected_with_every_other_field_kept() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_fixed_equals_separator_runs_corrected() {
     let reply = send_at_stance(
@@ -5869,6 +5875,7 @@ fn a_fixed_equals_separator_runs_corrected() {
 
 /// A rewrite never silences a prompt the person would have seen: outside
 /// bypass mode it asks, showing the corrected command.
+#[cfg(unix)]
 #[test]
 fn a_fix_asks_in_every_mode_but_bypass() {
     for mode in ["default", "acceptEdits", "plan", "auto"] {
@@ -5893,6 +5900,7 @@ fn a_fix_asks_in_every_mode_but_bypass() {
 
 /// No other path emits `allow` or `updatedInput`: the same calls at the
 /// stances the rules ship with, and at an explicit `deny`.
+#[cfg(unix)]
 #[test]
 fn only_a_fix_stance_rewrite_emits_allow_or_updated_input() {
     for (rule, command) in [
@@ -5917,6 +5925,7 @@ fn only_a_fix_stance_rewrite_emits_allow_or_updated_input() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_fix_on_a_rule_without_a_rewriter_refuses() {
     let reply = send_at_stance(
@@ -5935,6 +5944,7 @@ fn a_fix_on_a_rule_without_a_rewriter_refuses() {
 
 /// A rule with a rewriter that fires at another stance records what the
 /// rewrite would have done, which is the evidence for moving it to `fix`.
+#[cfg(unix)]
 #[test]
 fn a_rule_not_yet_at_fix_journals_would_fix() {
     for stance in ["observe", "advise", "deny"] {
@@ -5957,6 +5967,7 @@ fn a_rule_not_yet_at_fix_journals_would_fix() {
     }
 }
 
+#[cfg(unix)]
 fn journal_count(rule: &str, stance: &str, outcome: &str) -> usize {
     std::fs::read_to_string(home().join("greenbelay/journal.log"))
         .map(|journal| {
@@ -5970,6 +5981,7 @@ fn journal_count(rule: &str, stance: &str, outcome: &str) -> usize {
         .unwrap_or(0)
 }
 
+#[cfg(unix)]
 #[test]
 fn a_fix_is_journalled_as_fixed() {
     let before = journal_count("equals-separator", "fix", "fixed");
@@ -5986,6 +5998,7 @@ fn a_fix_is_journalled_as_fixed() {
 
 /// A refusal from another rule outranks the correction: the command does not
 /// run, and the dropped correction is journalled.
+#[cfg(unix)]
 #[test]
 fn a_refusal_drops_the_correction_and_journals_it() {
     let before = journal_count("equals-separator", "fix", "fix-dropped");
@@ -6010,6 +6023,7 @@ fn a_refusal_drops_the_correction_and_journals_it() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn two_fixing_rules_correct_one_command() {
     let reply = send_at_stances(
@@ -6030,6 +6044,7 @@ fn two_fixing_rules_correct_one_command() {
 
 /// `=ls` is the deliberate zsh form: quoting it would break a working
 /// command, so a fix that cannot be made safely refuses instead.
+#[cfg(unix)]
 #[test]
 fn a_fix_that_cannot_be_made_refuses() {
     let reply = send_at_stance(
@@ -6047,6 +6062,7 @@ fn a_fix_that_cannot_be_made_refuses() {
 }
 
 /// A long command is cut to an excerpt; the way back to a refusal is not.
+#[cfg(unix)]
 #[test]
 fn a_long_command_keeps_the_opt_out_in_the_note() {
     let command = format!("echo ===; echo {}", "x".repeat(12_000));
