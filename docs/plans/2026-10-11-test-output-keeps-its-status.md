@@ -1,7 +1,7 @@
 ---
 status: active
 branch: feat/test-output-quiet
-repos: [amont-agent, amont]
+repos: [amont-agent, greengate]
 adrs: [ADR-0022]
 ---
 
