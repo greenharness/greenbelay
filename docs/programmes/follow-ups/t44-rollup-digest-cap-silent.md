@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -30,5 +30,6 @@ a recorded decision that the silent residue stays, with the cap's reason.
 
 ## Resolution
 
-Open. Carried from the t43 plan's review (low and medium findings), not
-from a measured miscount.
+gist: a fold that cuts the roll-up's `E` line at 256 digests writes a `rollup-capped - - - edge-capped-<n>` journal row, so the cap is no longer silent.
+
+`fold_text` counts the digests it cut (`edge_cut`); `fold_generation` returns `Folded::EdgeCapped(n)` and `journal::rotate` writes the row. It is its own outcome, not `rollup-failed`, because both loss scans read every `rollup-failed` row as a deleted generation and would restart session coverage; nothing is lost here. A future-dated drop keeps its `future-ts-<n>` reason and wins. The row is informational, with no stderr or exit-code change. Tests pin 300 records (`EdgeCapped(44)`), 257 (`EdgeCapped(1)`), a full 256 and a refold (`Counted`), an oversized `E` parsed without a cut, and the rotation row. Plan: `docs/plans/2026-12-13-rollup-digest-cap-signal.md`.
