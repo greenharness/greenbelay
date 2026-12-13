@@ -1,6 +1,7 @@
 //! Claude Code's session registry: one `<pid>.json` per live session in
 //! `~/.claude/sessions`. It is the host's undocumented store, read
-//! best-effort and gated on `peerProtocol = 1` (decisions ADR-0039, plan
+//! best-effort and gated on `peerProtocol = 1` (decisions ADR-0088,
+//! `harness.cross-tool-reads`; plan
 //! `docs/plans/2026-11-24-one-owner-per-worktree.md`). Anything unexpected is
 //! `Unknown`, never `Gone`.
 //!
