@@ -2121,6 +2121,10 @@ mod tests {
             "300 records at one second keep 256 digests"
         );
         assert_eq!(live_count(&load(&rollup), "r"), 300, "the counts are kept");
+        // The residue the row warns of: a refold skips the 256 digests held and
+        // counts the 44 beyond the cap a second time, and says so again.
+        assert_eq!(fold_generation(&gen, &rollup), Ok(Folded::EdgeCapped(44)));
+        assert_eq!(live_count(&load(&rollup), "r"), 344);
         let _ = fs::remove_file(&rollup); // start the exact-fit case clean
         let exact = tags(MAX_EDGE);
         let refs: Vec<&str> = exact.iter().map(String::as_str).collect();
@@ -2148,8 +2152,12 @@ mod tests {
         let mut rollup = Rollup::default();
         rollup.fold_text(&same_second(TUESDAY, &refs), u64::MAX);
         assert_eq!(rollup.edge_cut, 3);
+        // A fold that finds no row returns early, past the line that sets the
+        // count: only the reset at the top of the fold clears it.
+        rollup.fold_text("", u64::MAX);
+        assert_eq!(rollup.edge_cut, 0, "an empty fold starts the count again");
         rollup.fold_text(&same_second(TUESDAY + 5, &["later"]), u64::MAX);
-        assert_eq!(rollup.edge_cut, 0, "the next fold starts the count again");
+        assert_eq!(rollup.edge_cut, 0, "a later fold reports no cut");
         let row = |outcome: &str| {
             journal::fixed_fields(&format!("F {} - - {outcome} - - - x", TUESDAY + 9)).unwrap()
         };
