@@ -269,15 +269,19 @@ fn clamp(text: &str) -> String {
 }
 
 /// `tool_input` with `field` set to `value` and every other field kept.
-/// A `tool_input` that is not an object becomes an object holding only the
-/// field, which is all there is to keep.
-pub fn with_field(tool_input: &serde_json::Value, field: &str, value: &str) -> serde_json::Value {
-    let mut object = match tool_input {
-        serde_json::Value::Object(map) => map.clone(),
-        _ => serde_json::Map::new(),
+/// `None` when `tool_input` is not an object: the other fields could not be
+/// carried over, and a replacement holding only `field` would drop them.
+pub fn with_field(
+    tool_input: &serde_json::Value,
+    field: &str,
+    value: &str,
+) -> Option<serde_json::Value> {
+    let serde_json::Value::Object(map) = tool_input else {
+        return None;
     };
+    let mut object = map.clone();
     object.insert(field.to_string(), serde_json::Value::String(value.into()));
-    serde_json::Value::Object(object)
+    Some(serde_json::Value::Object(object))
 }
 
 /// One rule's finding, phrased for the model.
@@ -367,12 +371,20 @@ mod tests {
     }
 
     #[test]
+    fn an_input_that_is_not_an_object_cannot_be_rewritten() {
+        assert_eq!(
+            with_field(&serde_json::json!("echo ==="), "command", "x"),
+            None
+        );
+    }
+
+    #[test]
     fn a_rewritten_input_keeps_every_other_field_in_order() {
         let original: serde_json::Value = serde_json::from_str(
             r#"{"command":"echo ===","timeout":5000,"run_in_background":true,"description":"d"}"#,
         )
         .unwrap();
-        let updated = with_field(&original, "command", "echo '==='");
+        let updated = with_field(&original, "command", "echo '==='").expect("an object");
         assert_eq!(
             updated.to_string(),
             r#"{"command":"echo '==='","timeout":5000,"run_in_background":true,"description":"d"}"#

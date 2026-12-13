@@ -43,18 +43,18 @@ pub const RULE: Rule = Rule {
 };
 
 /// The flag and the glob of a `--flag=glob` word, when the shell would expand it.
-fn glob_flag(w: &Word) -> Option<(&str, &str)> {
+fn glob_flag(word: &Word) -> Option<(&str, &str)> {
     // `rc=$?` is not a glob: the lexer blanks `$(…)` and `${…}` but a
     // bare `$?` or `$VAR` stays, and nothing here can expand it.
-    if w.quoted || w.text.contains('$') {
+    if word.quoted || word.text.contains('$') {
         return None;
     }
-    let eq = w.text.find('=')?;
+    let eq = word.text.find('=')?;
     // `=foo` is `equals-separator`'s shape, not a flag value.
-    if eq == 0 || !tool_shell::has_glob(&w.text[eq + 1..]) {
+    if eq == 0 || !tool_shell::has_glob(&word.text[eq + 1..]) {
         return None;
     }
-    Some((&w.text[..eq], &w.text[eq + 1..]))
+    Some((&word.text[..eq], &word.text[eq + 1..]))
 }
 
 /// The command with each such value single-quoted, or `None` when it cannot
@@ -128,6 +128,27 @@ fn confirm(_ctx: &Context, _f: &Finding) -> Confirmed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_glob_value_is_quoted_and_the_result_is_stable() {
+        let fixed = rewrite(
+            "grep -rn x . --include=*.ts --exclude=*.min.js",
+            Dialect::Zsh,
+        )
+        .unwrap();
+        assert_eq!(fixed, "grep -rn x . --include='*.ts' --exclude='*.min.js'");
+        assert_eq!(rewrite(&fixed, Dialect::Zsh), None);
+    }
+
+    #[test]
+    fn a_value_with_a_variable_is_left_to_the_refusal_or_nothing() {
+        assert_eq!(rewrite("grep x --include=$PAT*", Dialect::Zsh), None);
+    }
+
+    #[test]
+    fn a_quoted_value_needs_no_rewrite() {
+        assert_eq!(rewrite("grep x --include='*.ts'", Dialect::Bash), None);
+    }
 
     #[test]
     fn another_shell_gets_no_rewrite() {

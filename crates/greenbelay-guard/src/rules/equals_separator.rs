@@ -72,7 +72,11 @@ fn rewrite(command: &str, dialect: Dialect) -> Option<String> {
     let mut edits = Vec::new();
     for cmd in parsed.judgeable() {
         for w in bare_equals_words(cmd) {
-            if w.raw != w.text {
+            // `=ls -l` is the deliberate zsh form (the path of `ls`), and `=(…)`
+            // is process substitution: quoting either would break a command
+            // that works, so leave both to the refusal.
+            if w.raw != w.text || cmd.program() == Some(w.text.as_str()) || w.text.starts_with("=(")
+            {
                 return None;
             }
             let with = if w.text == "==" && is_posix_test(cmd) {
@@ -105,24 +109,24 @@ fn rewrite(command: &str, dialect: Dialect) -> Option<String> {
 }
 
 fn examine(parsed: &Parsed) -> Option<Finding> {
-    let w = parsed
+    let word = parsed
         .judgeable()
         .find_map(|cmd| bare_equals_words(cmd).next())?;
-    let named = &w.text[1..];
+    let named = &word.text[1..];
     Some(Finding {
         reason: format!(
             "zsh replaces a word beginning with `=` by the path of the command named \
              after it, so `{}` looks up a command called `{named}` and fails — \
              `{named} not found` — and the failure aborts the whole command list: every \
              clause after it is skipped.",
-            w.text
+            word.text
         ),
         remedy: String::from(
             "Quote the separator (`echo '==='`) or use characters that are not \
              operators (`---`, `###`); inside `[ ]` and `test` compare with a single \
              `=`, or use `[[ $a == b ]]`.",
         ),
-        span: w.at..w.at + w.raw.len(),
+        span: word.at..word.at + word.raw.len(),
     })
 }
 
@@ -136,6 +140,37 @@ fn confirm(_ctx: &Context, _f: &Finding) -> Confirmed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bare_separator_is_quoted_and_the_result_is_stable() {
+        let fixed = rewrite("cat a; echo ===; cat b", Dialect::Zsh).unwrap();
+        assert_eq!(fixed, "cat a; echo '==='; cat b");
+        assert_eq!(rewrite(&fixed, Dialect::Zsh), None);
+    }
+
+    #[test]
+    fn a_double_equals_in_a_posix_test_becomes_one() {
+        assert_eq!(
+            rewrite("[ \"$a\" == b ] && echo yes", Dialect::Bash).unwrap(),
+            "[ \"$a\" = b ] && echo yes"
+        );
+    }
+
+    #[test]
+    fn a_double_bracket_comparison_is_left_alone() {
+        assert_eq!(rewrite("[[ $a == b ]]", Dialect::Zsh), None);
+    }
+
+    #[test]
+    fn a_deliberate_command_path_expansion_is_left_to_the_refusal() {
+        assert_eq!(rewrite("=ls -l", Dialect::Zsh), None);
+        assert_eq!(rewrite("diff =(ls) b", Dialect::Zsh), None);
+    }
+
+    #[test]
+    fn a_word_that_is_not_its_own_source_is_left_to_the_refusal() {
+        assert_eq!(rewrite("echo \\===", Dialect::Zsh), None);
+    }
 
     #[test]
     fn another_shell_gets_no_rewrite() {

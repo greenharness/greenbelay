@@ -937,19 +937,37 @@ struct Fix {
 }
 
 impl Fix {
-    /// What the model reads: what ran instead of what it wrote, and how to
-    /// have the refusal back.
+    /// What the model reads: the correction made, and how to have the refusal
+    /// back. It is written for both `allow` (already ran) and `ask` (awaiting
+    /// the person), so it says "corrected", not "ran". Each command is cut to
+    /// a bounded excerpt on one line, so the opt-out at the end always fits.
     fn note(&self) -> String {
         format!(
-            "{} fixed ({}): ran {} instead of {}; to refuse instead: git config {}{}.stance deny",
+            "{} fixed ({}): corrected {} to {}; to refuse instead, in this repository: git config {}{}.stance deny",
             greenbelay_guard::names::BIN,
             self.rule.id,
-            self.after,
-            self.before,
+            excerpt_of(&self.before),
+            excerpt_of(&self.after),
             greenbelay_guard::names::CONFIG_PREFIX,
             self.rule.id,
         )
     }
+}
+
+/// A command on one line, cut in the middle past 160 characters.
+fn excerpt_of(command: &str) -> String {
+    const LIMIT: usize = 160;
+    let flat: String = command
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let count = flat.chars().count();
+    if count <= LIMIT {
+        return format!("`{flat}`");
+    }
+    let head: String = flat.chars().take(LIMIT / 2).collect();
+    let tail: String = flat.chars().skip(count - LIMIT / 2).collect();
+    format!("`{head} … {tail}`")
 }
 
 fn on_bash(bash: &Bash) -> Decision {
@@ -1198,10 +1216,10 @@ fn on_bash(bash: &Bash) -> Decision {
                     continue;
                 }
                 (Stance::Fix, None) => {}
-                (_, Some(_)) => {
+                (Stance::Observe | Stance::Advise | Stance::Deny, Some(_)) => {
                     note_with(rule, stance.as_str(), "would-fix", bash, finding, excerpt)
                 }
-                (_, None) => {}
+                (Stance::Observe | Stance::Advise | Stance::Deny, None) => {}
             }
         }
         match stance {
@@ -1327,10 +1345,23 @@ fn on_bash(bash: &Bash) -> Decision {
         }
         let mut notes: Vec<String> = fixes.iter().map(Fix::note).collect();
         notes.append(&mut advise);
-        Decision::Rewrite {
-            input: decision::with_field(&bash.tool_input, "command", &corrected),
-            note: notes.join("\n\n"),
-            permission: decision::RewritePermission::for_mode(&bash.permission_mode),
+        match decision::with_field(&bash.tool_input, "command", &corrected) {
+            Some(input) => Decision::Rewrite {
+                input,
+                note: notes.join("\n\n"),
+                permission: decision::RewritePermission::for_mode(&bash.permission_mode),
+            },
+            // A `tool_input` that is not an object cannot carry the other
+            // fields over: refuse as before rather than drop them.
+            None => Decision::Deny(
+                fixes
+                    .iter()
+                    .map(|fix| {
+                        decision::phrase(fix.rule.id, &fix.finding.reason, &fix.finding.remedy)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n\n"),
+            ),
         }
     } else if !advise.is_empty() {
         Decision::Advise(advise.join("\n\n"))

@@ -64,3 +64,9 @@ Verbs from ranked.md items 1, 2, 4-14. Rewriting rules whose correction needs ju
 - Local checks, then PR via worktree-task, merge-when-green.
 
 <!-- panel: repos=greenbelay reviewers=backend,architect,language:rust,unix,tui,po body-sha=fc63d2f03293 -->
+
+## Implementation review (PR a)
+- tui, lang:rust, unix, backend, architect (sonnet) and implementation-review (opus): all approve-with-changes.
+- Fixed: note wording ("corrected", bounded excerpt, opt-out always kept); `with_field` returns `None` for a non-object input and the call is refused; exhaustive `Stance` arms; `=ls`/`=(…)` left to the refusal; unit tests per rewriter; journal tests for `fixed`, `fix-dropped`, two rules, a failed fix; PowerShell no-op test; CHANGELOG note; renames.
+- deliberate: `Rule.rewrite` as an enum and a `Stance::refuses()` helper (architect) wait for PR (b), when a second in-hook rewriter exists. `status` per-rule `fixed` counts and the sanitized backtest fixture move to PR (c), when all three rewriters can be replayed together.
+- Observed (piloted hook, zsh): `echo ===` and `grep -r x --include=*.ts .` at stance `fix` give `ask` in default mode and `allow` in `bypassPermissions`, each with `updatedInput` keeping `timeout` and `description`. Whether Claude Code shows the corrected command under `ask` is documented, not yet seen live: the PR ships at `would-fix`, so no behaviour changes until the default flips.

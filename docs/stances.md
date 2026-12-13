@@ -26,6 +26,13 @@ precedence, stated once:
 - A rule that has a rewriter and fires at another stance journals
   `would-fix` for the call, which is the evidence for moving it to `fix`.
   Every rule keeps its current default stance.
+- A refusal from another rule on the same command wins: the correction is not
+  applied and is journalled `fix-dropped`.
+- `fixed` is journalled when the correction is made, before the person
+  answers an `ask`. A prompt the person then declines still counts as
+  `fixed`, so a count of `fixed` is an upper bound on commands that ran.
+- `=ls -l` (zsh's path-of-command form) and `=(…)` are never rewritten:
+  they are deliberate, and quoting them would break a working command.
 
 `observe` and `advise` are not two ways of saying "not blocking yet".
 `additionalContext` enters the model's context and therefore changes its
