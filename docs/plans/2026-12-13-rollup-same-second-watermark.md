@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 branch: prog/follow-ups/t43-rollup-same-second-watermark
 repos: [greenbelay]
 ticket: greenbelay:follow-ups/t43-rollup-same-second-watermark
@@ -55,7 +55,7 @@ and may still be counted once; this is the accepted residue.
 
 ## Phases
 
-- [ ] Phase 1: `journal::Row` gets `digest` (`crates/greenbelay-guard/src/journal.rs`); `Rollup` gets the `E` line (parse, render, a shared `folded` rule) used by `fold_text` and `load`, with tests (`crates/greenbelay-guard/src/rollup.rs`); the test row builder in `crates/greenbelay-guard/src/flagged_sessions.rs` gains the field.
+- [x] Phase 1: `journal::Row` gets `digest` (`crates/greenbelay-guard/src/journal.rs`); `Rollup` gets the `E` line (parse, render, a shared `folded` rule) used by `fold_text` and `load`, with tests (`crates/greenbelay-guard/src/rollup.rs`); the test row builder in `crates/greenbelay-guard/src/flagged_sessions.rs` gains the field.
 
 `T` is unchanged: `cover_sessions` and `session_counts_start` keep using the
 day after `W`, so session counts for `W`'s own day stay outside `T`.

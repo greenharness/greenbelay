@@ -47,19 +47,21 @@ pub const FORMAT: &str = "greenbelay-rollup-v1";
 
 /// Most digests the `E` line holds. A second with more records keeps the first
 /// ones in journal order; the rest at that second may count twice.
+/// holds-until: a real journal's busiest second passes 16 records (15 in
+/// 17,800 on 2026-12-13, the cap is 17 times that).
 const MAX_EDGE: usize = 256;
 
 /// Which journal records a roll-up has already folded: every record below its
 /// watermark, and at the watermark second those whose digest `E` names, each
 /// entry once.
-pub struct Floor {
+pub(crate) struct Floor {
     watermark: u64,
     pending: Vec<u64>,
 }
 
 impl Floor {
     /// Whether a record stamped `ts` with line digest `digest` is already folded.
-    pub fn skips(&mut self, ts: u64, digest: u64) -> bool {
+    pub(crate) fn skips(&mut self, ts: u64, digest: u64) -> bool {
         if ts < self.watermark {
             return true;
         }
@@ -287,7 +289,7 @@ pub fn parse(text: &str) -> Loaded {
 
 impl Rollup {
     /// The filter for records this roll-up has folded already.
-    pub fn floor(&self) -> Floor {
+    pub(crate) fn floor(&self) -> Floor {
         let pending = if self.folded_at_ts == self.watermark {
             self.folded_at.clone()
         } else {
@@ -310,7 +312,12 @@ impl Rollup {
                 // be written beside the fresh one.
                 let parsed: Option<Vec<u64>> = digests
                     .iter()
-                    .map(|d| u64::from_str_radix(d, 16).ok())
+                    .map(|d| {
+                        d.bytes()
+                            .all(|b| b.is_ascii_hexdigit())
+                            .then(|| u64::from_str_radix(d, 16).ok())
+                            .flatten()
+                    })
                     .collect();
                 if let (Ok(ts), Some(digests)) = (ts.parse::<u64>(), parsed) {
                     self.folded_at_ts = ts;
@@ -2046,7 +2053,7 @@ mod tests {
     }
 
     #[test]
-    fn identical_lines_at_the_watermark_are_told_apart_by_count() {
+    fn two_identical_lines_at_the_watermark_count_once() {
         let dir = scratch("twins");
         let rollup = dir.join("rollup.log");
         let (a, b) = (dir.join("a"), dir.join("b"));
@@ -2071,6 +2078,15 @@ mod tests {
         let after = load(&rollup);
         assert_eq!(live_count(&after, "r"), 300);
         assert_eq!(after.folded_at.len(), MAX_EDGE);
+        let line = |i: usize| format!("F {TUESDAY} r deny denied sess repo default arm=live t{i}");
+        assert_eq!(
+            after.folded_at[0],
+            crate::owner::fnv1a64(line(0).as_bytes())
+        );
+        assert_eq!(
+            after.folded_at[MAX_EDGE - 1],
+            crate::owner::fnv1a64(line(MAX_EDGE - 1).as_bytes())
+        );
         let _ = fs::remove_dir_all(&dir); // scratch cleanup
     }
 
