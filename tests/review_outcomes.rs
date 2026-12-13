@@ -115,9 +115,10 @@ impl World {
     }
 
     /// A round resumed with `SendMessage` on the plan as it is now.
-    fn resume(&mut self, agent_id: &str, text: &str) {
-        let id = "toolu_send".to_string();
-        let message = format!("Round 2.\n{}\n", self.block());
+    fn resume(&mut self, agent_id: &str, round: u32, answer: serde_json::Value, text: &str) {
+        self.n += 1;
+        let id = format!("toolu_{}", self.n);
+        let message = format!("Round {round}.\n{}\n", self.block());
         self.lines.push(
             serde_json::json!({"type": "assistant", "message": {"role": "assistant", "content": [{
                 "type": "tool_use", "id": id, "name": "SendMessage",
@@ -125,11 +126,7 @@ impl World {
             }]}})
             .to_string(),
         );
-        self.result(
-            &id,
-            serde_json::json!({"resumedAgentId": agent_id}),
-            "resumed",
-        );
+        self.result(&id, answer, "resumed");
         let note = format!(
             "<task-notification>\n<task-id>{agent_id}</task-id>\n<tool-use-id>{id}</tool-use-id>\n<status>completed</status>\n<result>{text}</result>\n<usage><subagent_tokens>900</subagent_tokens><tool_uses>1</tool_uses><duration_ms>2000</duration_ms></usage>\n</task-notification>"
         );
@@ -725,7 +722,12 @@ fn a_resumed_round_on_a_changed_body_gets_its_own_row() {
     let mut w = World::new("resume-changed");
     w.reviewed("backend", "ag-b", TWO);
     w.set_body(&format!("{BODY}\nMore.\n"));
-    w.resume("ag-b", TWO);
+    w.resume(
+        "ag-b",
+        2,
+        serde_json::json!({"resumedAgentId": "ag-b"}),
+        TWO,
+    );
     let o = w.record("");
     assert_eq!(o.status.code(), Some(0), "{}", err(&o));
     let rows = w.rows();
@@ -736,10 +738,64 @@ fn a_resumed_round_on_a_changed_body_gets_its_own_row() {
 }
 
 #[test]
+fn a_twice_resumed_reviewer_gets_a_row_for_the_revived_only_third_round() {
+    let mut w = World::new("resume-twice");
+    w.reviewed("backend", "ag-b", TWO);
+    w.set_body(&format!("{BODY}\nB.\n"));
+    let first = serde_json::json!({"resumedAgentId": "ag-b", "revivedAgentId": "ag-b"});
+    w.resume("ag-b", 2, first, TWO);
+    w.set_body(&format!("{BODY}\nC.\n"));
+    w.resume(
+        "ag-b",
+        3,
+        serde_json::json!({"revivedAgentId": "ag-b"}),
+        TWO,
+    );
+    let o = w.record("");
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let rows = w.rows();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert_eq!(rounds(&w), [1, 2, 3]);
+    assert!(rows.iter().all(|r| r["agent_id"] == "ag-b"), "{rows:?}");
+    assert_ne!(rows[0]["body_sha"], rows[1]["body_sha"]);
+    assert_ne!(rows[1]["body_sha"], rows[2]["body_sha"]);
+    assert_ne!(rows[0]["body_sha"], rows[2]["body_sha"]);
+    assert!(err(&o).contains("body 3 after round 2"), "{}", err(&o));
+}
+
+#[test]
+fn a_revived_answer_naming_another_agent_records_no_third_round() {
+    let mut w = World::new("resume-twice-other");
+    w.reviewed("backend", "ag-b", TWO);
+    w.set_body(&format!("{BODY}\nB.\n"));
+    let first = serde_json::json!({"resumedAgentId": "ag-b", "revivedAgentId": "ag-b"});
+    w.resume("ag-b", 2, first, TWO);
+    w.set_body(&format!("{BODY}\nC.\n"));
+    w.resume(
+        "ag-b",
+        3,
+        serde_json::json!({"revivedAgentId": "ag-other"}),
+        TWO,
+    );
+    let o = w.record("");
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let rows = w.rows();
+    assert_eq!(rounds(&w), [1, 2], "{rows:?}");
+    assert!(rows.iter().all(|r| r["agent_id"] == "ag-b"), "{rows:?}");
+    assert!(!err(&o).contains("round 3"), "{}", err(&o));
+    assert!(!err(&o).contains("body 3"), "{}", err(&o));
+}
+
+#[test]
 fn a_resumed_round_on_an_unchanged_body_writes_nothing_more() {
     let mut w = World::new("resume-same");
     w.reviewed("backend", "ag-b", TWO);
-    w.resume("ag-b", TWO);
+    w.resume(
+        "ag-b",
+        2,
+        serde_json::json!({"resumedAgentId": "ag-b"}),
+        TWO,
+    );
     let o = w.record("");
     assert_eq!(o.status.code(), Some(0), "{}", err(&o));
     assert_eq!(w.rows().len(), 1);
