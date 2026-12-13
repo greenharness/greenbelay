@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f171-plan-review-count-third-round
 repos: [greenbelay]
 ticket: decisions:follow-ups/f171-plan-review-count-third-round
@@ -50,7 +50,7 @@ No behaviour change. In `tests/review_outcomes.rs`, `resume` takes the answer it
 
 ## Phases
 
-- [ ] Phase 1: extend `resume` and add the twice-resumed test in `tests/review_outcomes.rs`
+- [x] Phase 1: extend `resume` and add the twice-resumed test in `tests/review_outcomes.rs`
 
 ## Verification
 
@@ -58,5 +58,19 @@ No behaviour change. In `tests/review_outcomes.rs`, `resume` takes the answer it
 - Red proof: with the scanner's `revivedAgentId` fallback reverted locally (not committed), the new test fails on the missing round 3.
 - Replay (manual, best effort; the transcript is this machine's): `record` built from this branch, under `env HOME=$S CLAUDE_CONFIG_DIR=$S/claude XDG_STATE_HOME= XDG_CONFIG_HOME=$S/cfg`, with `--transcript` at the 35c150d1 side transcript `agent-a444255d2d994b5a9.jsonl` and the f132 plan, exits 0. Expected: each of the four agents resumed twice has a round-3 row in `$S`'s ledger (`jq` on `outcomes.jsonl`); the real ledger's checksum is unchanged.
 - `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` clean.
+
+## Observed (before the push)
+
+- `cargo test --test review_outcomes` → both new tests pass → pass (relais verify run `run-6627d26565d2e-1350c`: fmt, clippy `-D warnings` and the full suite green).
+- Red proof: `revivedAgentId` fallback reverted locally → the twice-resumed test fails → failed with 2 rows, expected 3; scanner restored, not committed.
+- Replay on the 35c150d1 side transcript and the f132 plan (`greenbelay-wt-f132/docs/plans/2026-11-29-plan-review-finds-side-transcripts.md`), isolated under a `mktemp -d` `HOME`, `CLAUDE_CONFIG_DIR`, `XDG_STATE_HOME`, `XDG_CONFIG_HOME` → a round-3 row per agent → `wrote 12 rows (round 1: 4; round 2: 4; body 3 after round 2: 4; …)`, exit 0; the reverted binary wrote 8. The real `~/.claude/greenbelay/plan-review/outcomes.jsonl` shasum is unchanged.
+- The `.adr/packs/decisions.pack` refresh from worktree-task's Start step was dropped at the rebase: main had already refreshed it (`greentopo add --check` exit 0).
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes; Phase tick and observed results fixed here; pack refresh dropped at the rebase (main carries it). 42k, 35 s.
+- backend (sonnet): approve-with-changes; red proof recorded above; NotResumed drop not printed by `record` `deliberate: rows are the contract`. 33k, 16 s.
+- lang:rust (sonnet): approve-with-changes; `Answer` enum for `resume` and the two stderr negatives `deliberate: test-only helper, the negatives mirror the positive pin`. 39k, 12 s.
+- Delta after the rebase onto `e2019f01` (test commit unchanged, pack commit dropped): implementation-review approve (50k, 21 s), backend approve (41k, 11 s), lang:rust approve (37k, 10 s).
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix body-sha=0e2fa8859173 -->
