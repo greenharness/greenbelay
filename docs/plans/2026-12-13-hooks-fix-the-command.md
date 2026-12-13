@@ -1,7 +1,7 @@
 ---
 status: active
 plan-id: p-01M9QY94EAVW3Z13HEWMHGN3E2
-branch: feat/fix-stance
+branch: feat/fix-agent-model
 repos: [greenbelay]
 adrs: []
 ---
