@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -34,3 +34,9 @@ A test with two records in the same second, split across a rotation, that
 shows the miscount. Then either a cursor that counts each record once, kept
 readable by older binaries (their unknown lines are carried through), or a
 Resolution that measures how often it happens and accepts the miscount.
+
+## Resolution
+
+gist: a roll-up `E <ts> <digests>` line names the records folded at the watermark second, so each record counts once across a rotation.
+
+The miscount was real and one-directional: a record in the same second as `W`, in a younger generation, was skipped by `load` and again by `fold_text` and never counted. `E` holds an FNV-1a digest of each record line already folded at `W`; a record at `W` is skipped only when its digest is in `E` (each entry once). It is written with `W`, ignored once an older binary moves `W`, and capped at 256 digests. Residue: byte-identical lines in one second across a boundary share a digest, and a second with over 256 records may count extras twice. Plan: `docs/plans/2026-12-13-rollup-same-second-watermark.md`. The largest same-second count in a real journal was not measured.

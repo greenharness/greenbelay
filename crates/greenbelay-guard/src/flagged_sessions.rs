@@ -248,6 +248,7 @@ mod tests {
             session: session.into(),
             arm,
             check: None,
+            digest: 0,
         }
     }
 

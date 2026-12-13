@@ -352,6 +352,9 @@ pub struct Row {
     pub arm: Arm,
     /// The `check=` token of the excerpt, when it has one.
     pub check: Option<String>,
+    /// FNV-1a 64 of the record line as read, minus its newline. The roll-up's
+    /// `E` line names the records already folded at its watermark second by it.
+    pub digest: u64,
 }
 
 /// The fixed fields of one `F ` record line, or `None` for any other line and
@@ -377,6 +380,7 @@ pub fn fixed_fields(line: &str) -> Option<Row> {
         session: session.to_string(),
         arm,
         check,
+        digest: crate::owner::fnv1a64(line.as_bytes()),
     })
 }
 
