@@ -74,6 +74,12 @@ Reached when no ticket here is open.
 
 ## Handoff
 
+2026-12-13: filed t43 (the roll-up watermark is one second, so records
+from the same second split across a rotation miscount) from the inbox. Not
+filed: the inbox line that CI's full-suite `cargo test` has no `--locked`.
+t34 settled it, because job `msrv` runs `cargo check --workspace --locked`
+on every PR and is never skipped.
+
 2026-12-12: t39-ruling-none-dash-paren-curly closed (#466): no follow-up is
 filed from its answer. Its known cost, a false hit on `none (or few) of the
 paths…`, is counted as `contradicted=` in the journal excerpt.
