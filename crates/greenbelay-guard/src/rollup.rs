@@ -133,6 +133,12 @@ pub struct SessionCover {
 /// The journal outcome of a record that says a generation was deleted
 /// before it was folded.
 pub const FOLD_FAILED: &str = "rollup-failed";
+/// The journal outcome of a fold that cut the `E` line at [`MAX_EDGE`]. Not a
+/// failure and not a loss: the generation was folded and its counts written.
+/// Its reason, `edge-capped-<n>`, says `n` digests were cut, so up to `n`
+/// records at the watermark second may count twice if it splits again. No
+/// action is needed, and no loss scan reads it.
+pub const FOLD_CAPPED: &str = "rollup-capped";
 
 /// `D` rows are kept this many days before the newest folded record's day.
 pub const SESSION_DAYS_KEPT: i64 = 35;
@@ -198,6 +204,10 @@ pub struct Rollup {
     /// Records the last [`Rollup::fold_text`] left out for a timestamp past its
     /// ceiling. Not written to the file.
     pub dropped_future: u64,
+    /// Digests the last [`Rollup::fold_text`] cut at [`MAX_EDGE`]: records at
+    /// the watermark second that may count twice if the second splits again.
+    /// Not written to the file.
+    pub edge_cut: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,6 +265,9 @@ pub enum Folded {
     /// Counted, but this many records were stamped more than a day ahead of the
     /// clock and left out, so a skewed clock cannot move the watermark.
     DroppedFuture(u64),
+    /// Counted, but the `E` line holds only its first 256 digests: this many
+    /// records at the watermark second may count twice if it splits again.
+    EdgeCapped(u64),
 }
 
 /// Read `path`. A missing or empty file is an empty roll-up; an unreadable one
@@ -464,6 +477,7 @@ impl Rollup {
         let mut oldest_above = None::<u64>;
         let mut newest_loss = None::<u64>;
         self.dropped_future = 0;
+        self.edge_cut = 0;
         for row in text.lines().filter_map(journal::fixed_fields) {
             if row.ts > ceiling {
                 self.dropped_future += 1;
@@ -522,6 +536,7 @@ impl Rollup {
                 .filter(|(ts, _)| *ts == at)
                 .map(|(_, digest)| *digest),
         );
+        self.edge_cut = self.folded_at.len().saturating_sub(MAX_EDGE) as u64;
         self.folded_at.truncate(MAX_EDGE);
         self.watermark = self.watermark.max(newest);
         self.covered_since.get_or_insert(oldest);
@@ -763,9 +778,10 @@ pub fn fold_generation(generation: &Path, rollup: &Path) -> Result<Folded, FoldE
         write_atomic(rollup, &current.render())
             .map_err(|err| FoldError::Io(IoFailure::new(&err, rollup)))?;
     }
-    Ok(match current.dropped_future {
-        0 => Folded::Counted,
-        rows => Folded::DroppedFuture(rows),
+    Ok(match (current.dropped_future, current.edge_cut) {
+        (0, 0) => Folded::Counted,
+        (0, cut) => Folded::EdgeCapped(cut),
+        (rows, _) => Folded::DroppedFuture(rows),
     })
 }
 
@@ -2088,6 +2104,52 @@ mod tests {
             crate::owner::fnv1a64(line(MAX_EDGE - 1).as_bytes())
         );
         let _ = fs::remove_dir_all(&dir); // scratch cleanup
+    }
+
+    #[test]
+    fn a_fold_that_cuts_e_says_how_many_and_a_full_one_does_not() {
+        let dir = scratch("capsignal");
+        let rollup = dir.join("rollup.log");
+        let gen = dir.join("gen");
+        let tags = |n: usize| -> Vec<String> { (0..n).map(|i| format!("t{i}")).collect() };
+        let over = tags(MAX_EDGE + 44);
+        let refs: Vec<&str> = over.iter().map(String::as_str).collect();
+        fs::write(&gen, same_second(TUESDAY, &refs)).unwrap();
+        assert_eq!(
+            fold_generation(&gen, &rollup),
+            Ok(Folded::EdgeCapped(44)),
+            "300 records at one second keep 256 digests"
+        );
+        assert_eq!(live_count(&load(&rollup), "r"), 300, "the counts are kept");
+        let _ = fs::remove_file(&rollup); // start the exact-fit case clean
+        let exact = tags(MAX_EDGE);
+        let refs: Vec<&str> = exact.iter().map(String::as_str).collect();
+        fs::write(&gen, same_second(TUESDAY, &refs)).unwrap();
+        assert_eq!(fold_generation(&gen, &rollup), Ok(Folded::Counted));
+        assert_eq!(
+            fold_generation(&gen, &rollup),
+            Ok(Folded::Counted),
+            "refold"
+        );
+        let _ = fs::remove_file(&rollup);
+        let one_over = tags(MAX_EDGE + 1);
+        let refs: Vec<&str> = one_over.iter().map(String::as_str).collect();
+        fs::write(&gen, same_second(TUESDAY, &refs)).unwrap();
+        assert_eq!(fold_generation(&gen, &rollup), Ok(Folded::EdgeCapped(1)));
+        let _ = fs::remove_dir_all(&dir); // scratch cleanup
+    }
+
+    #[test]
+    fn parsing_an_oversized_e_line_reports_no_cut() {
+        let digests = (0..MAX_EDGE + 5)
+            .map(|i| format!(" {i:x}"))
+            .collect::<String>();
+        let text = format!("{FORMAT}\nW {TUESDAY}\nE {TUESDAY}{digests}\n");
+        let Loaded::Rollup(rollup) = parse(&text) else {
+            panic!("rollup")
+        };
+        assert_eq!(rollup.folded_at.len(), MAX_EDGE);
+        assert_eq!(rollup.edge_cut, 0, "only a fold reports a cut");
     }
 
     #[test]
