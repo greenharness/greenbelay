@@ -48,6 +48,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: Some(confirm),
+    rewrite: None,
 };
 
 /// Words that may open a clause without being its command.

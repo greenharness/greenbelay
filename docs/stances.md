@@ -1,12 +1,31 @@
 # Stances
 
-A rule does one of three things, and the middle one is the point:
+A rule does one of four things, and the middle ones are the point:
 
 | stance | effect |
 |---|---|
 | `observe` | records the firing and says nothing at all |
 | `advise` | puts the reason into the model's context; refuses nothing |
+| `fix` | corrects the command and runs it once, with a note saying what ran instead |
 | `deny` | refuses the tool call, with the reason and the remedy |
+
+The order is `observe < advise < fix < deny`. Where stances meet, this is the
+precedence, stated once:
+
+- `max_stance` caps first: a rule capped at `advise` held at `fix` is `advise`.
+- `fix` needs a rewriter. A Bash rule without one (everything but
+  `glob-in-flag-value` and `equals-separator` so far) resolves `fix` to
+  `deny`; so does a rewrite that cannot be made safely (another shell than
+  zsh or bash, an escape in the word, a result that would fire again).
+- An explicit `deny`, and `denyAgents`, stay refusals: they are never
+  rewritten.
+- The corrected command is sent as `updatedInput`, which Claude Code honours
+  only beside a `permissionDecision`. In `bypassPermissions` mode that is
+  `allow` (prompts are already off); in every other mode it is `ask`, so a
+  rewrite never silences a prompt. Nothing else greenbelay does emits `allow`.
+- A rule that has a rewriter and fires at another stance journals
+  `would-fix` for the call, which is the evidence for moving it to `fix`.
+  Every rule keeps its current default stance.
 
 `observe` and `advise` are not two ways of saying "not blocking yet".
 `additionalContext` enters the model's context and therefore changes its

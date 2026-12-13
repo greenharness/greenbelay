@@ -24,6 +24,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: None,
+    rewrite: None,
 };
 
 /// Either separator, or a mix of both: on Windows the Read tool's

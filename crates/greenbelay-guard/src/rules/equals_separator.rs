@@ -18,9 +18,10 @@
 //! ships observing — the repeat rate on the next call (19% when measured) is
 //! the number that decides whether it earns `advise`.
 
+use crate::rules::rewrite::{self, Edit};
 use crate::rules::tool_shell;
-use crate::rules::{Confirmed, Context, Evidence, Examine, Finding, Rule, Stance, Trend};
-use crate::shell::Parsed;
+use crate::rules::{Confirmed, Context, Dialect, Evidence, Examine, Finding, Rule, Stance, Trend};
+use crate::shell::{Parsed, Simple, Word};
 
 pub const RULE: Rule = Rule {
     id: "equals-separator",
@@ -38,41 +39,91 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: Some(confirm),
+    rewrite: Some(rewrite),
 };
 
-fn examine(parsed: &Parsed) -> Option<Finding> {
+/// The words of one clause the shell would take for `=name` expansions.
+fn bare_equals_words(cmd: &Simple) -> impl Iterator<Item = &Word> {
+    // `[[ … ]]` is parsed by the shell, not expanded, so a `==` inside it
+    // is the comparison it looks like. (`(( a == b ))` is the same, but the
+    // lexer strips grouping, so it cannot be told apart here — and it did
+    // not occur once in 32,555 real calls.)
+    let double_bracket = cmd.words.iter().any(|w| !w.quoted && w.text == "[[");
+    cmd.words.iter().filter(move |w| {
+        // A lone `=` is literal; `EQUALS` needs a name to look up.
+        !double_bracket && !w.quoted && w.text.len() >= 2 && w.text.starts_with('=')
+    })
+}
+
+/// Whether a clause is a POSIX `[` or `test`, where `=` is the comparison.
+fn is_posix_test(cmd: &Simple) -> bool {
+    matches!(cmd.program(), Some("[" | "test"))
+}
+
+/// The command with each bare `=…` word quoted, and a `==` in a `[` or `test`
+/// clause spelled `=`; `None` when that cannot be done without guessing:
+/// another shell than zsh or bash, a word whose source is not its own text,
+/// or a result that fires again or runs a different argv.
+fn rewrite(command: &str, dialect: Dialect) -> Option<String> {
+    if !matches!(dialect, Dialect::Zsh | Dialect::Bash) {
+        return None;
+    }
+    let parsed = crate::shell::lex(command);
+    let mut edits = Vec::new();
     for cmd in parsed.judgeable() {
-        // `[[ … ]]` is parsed by the shell, not expanded, so a `==` inside it
-        // is the comparison it looks like. (`(( a == b ))` is the same, but the
-        // lexer strips grouping, so it cannot be told apart here — and it did
-        // not occur once in 32,555 real calls.)
-        if cmd.words.iter().any(|w| !w.quoted && w.text == "[[") {
-            continue;
-        }
-        for w in &cmd.words {
-            // A lone `=` is literal; `EQUALS` needs a name to look up.
-            if w.quoted || w.text.len() < 2 || !w.text.starts_with('=') {
-                continue;
+        for w in bare_equals_words(cmd) {
+            if w.raw != w.text {
+                return None;
             }
-            let named = &w.text[1..];
-            return Some(Finding {
-                reason: format!(
-                    "zsh replaces a word beginning with `=` by the path of the command named \
-                     after it, so `{}` looks up a command called `{named}` and fails — \
-                     `{named} not found` — and the failure aborts the whole command list: every \
-                     clause after it is skipped.",
-                    w.text
-                ),
-                remedy: String::from(
-                    "Quote the separator (`echo '==='`) or use characters that are not \
-                     operators (`---`, `###`); inside `[ ]` and `test` compare with a single \
-                     `=`, or use `[[ $a == b ]]`.",
-                ),
+            let with = if w.text == "==" && is_posix_test(cmd) {
+                String::from("=")
+            } else {
+                rewrite::single_quote(&w.text)
+            };
+            edits.push(Edit {
                 span: w.at..w.at + w.raw.len(),
+                was: w.raw.clone(),
+                with,
             });
         }
     }
-    None
+    if edits.is_empty() {
+        return None;
+    }
+    let fixed = rewrite::apply(command, edits)?;
+    let after = crate::shell::lex(&fixed);
+    // `==` and `=` are the same comparison to `[`, so they are one word here.
+    let text = |cmd: &Simple, w: &Word| {
+        if w.text == "==" && is_posix_test(cmd) {
+            String::from("=")
+        } else {
+            w.text.clone()
+        }
+    };
+    (examine(&after).is_none() && rewrite::argv(&parsed, text) == rewrite::argv(&after, text))
+        .then_some(fixed)
+}
+
+fn examine(parsed: &Parsed) -> Option<Finding> {
+    let w = parsed
+        .judgeable()
+        .find_map(|cmd| bare_equals_words(cmd).next())?;
+    let named = &w.text[1..];
+    Some(Finding {
+        reason: format!(
+            "zsh replaces a word beginning with `=` by the path of the command named \
+             after it, so `{}` looks up a command called `{named}` and fails — \
+             `{named} not found` — and the failure aborts the whole command list: every \
+             clause after it is skipped.",
+            w.text
+        ),
+        remedy: String::from(
+            "Quote the separator (`echo '==='`) or use characters that are not \
+             operators (`---`, `###`); inside `[ ]` and `test` compare with a single \
+             `=`, or use `[[ $a == b ]]`.",
+        ),
+        span: w.at..w.at + w.raw.len(),
+    })
 }
 
 fn confirm(_ctx: &Context, _f: &Finding) -> Confirmed {
@@ -85,6 +136,12 @@ fn confirm(_ctx: &Context, _f: &Finding) -> Confirmed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_shell_gets_no_rewrite() {
+        // PowerShell does not glob or expand `=` in native arguments: nothing to fix.
+        assert_eq!(rewrite("echo ===", Dialect::Unknown), None);
+    }
     use crate::shell::lex;
 
     fn fires(command: &str) -> bool {

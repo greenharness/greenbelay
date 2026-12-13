@@ -104,7 +104,7 @@ impl Outcome {
     /// What a fire at `stance` did.
     pub fn of_fire(stance: Stance) -> Outcome {
         match stance {
-            Stance::Deny => Outcome::Requested,
+            Stance::Deny | Stance::Fix => Outcome::Requested,
             Stance::Advise => Outcome::Advised,
             Stance::Observe => Outcome::Observed,
         }

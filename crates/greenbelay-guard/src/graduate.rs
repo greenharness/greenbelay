@@ -75,6 +75,22 @@ pub fn assess_score(rule: &Rule, to: Stance, score: &corpus::Score) -> Verdict {
         };
     }
 
+    // `fix` with nothing to fix by would resolve to `deny` (`stance::ladder`):
+    // promoting to it is a promotion to a refusal under another name.
+    if to == Stance::Fix && !crate::stance::can_fix(rule) {
+        lines.push((
+            false,
+            format!(
+                "`{}` has no rewriter, so `fix` would resolve to `deny`",
+                rule.id
+            ),
+        ));
+        return Verdict {
+            allowed: false,
+            lines,
+        };
+    }
+
     let enough = score.reviewed >= MIN_REVIEWED;
     lines.push((
         enough,
@@ -239,6 +255,7 @@ mod tests {
             evidence: base.evidence,
             examine: base.examine,
             confirm: None,
+            rewrite: None,
         };
         let score = score_of(base, &cases(12, 4));
         assert!(score.agrees(), "the fixture corpus agrees");

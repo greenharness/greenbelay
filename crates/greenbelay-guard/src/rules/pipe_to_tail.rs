@@ -59,6 +59,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Analysis(examine),
     confirm: None,
+    rewrite: None,
 };
 
 /// Commands that change something, by program and subcommand.

@@ -50,6 +50,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Analysis(examine),
     confirm: None,
+    rewrite: None,
 };
 
 /// The bots whose tokens sign approvals and merges on homelab.

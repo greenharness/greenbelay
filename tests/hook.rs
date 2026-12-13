@@ -97,6 +97,10 @@ enum HostSlot {
 }
 
 fn send_inner(payload: &str, path: String, slot: HostSlot) -> Reply {
+    send_full(payload, path, slot, &[])
+}
+
+fn send_full(payload: &str, path: String, slot: HostSlot, env: &[(&str, &str)]) -> Reply {
     let mut command = Command::new(env!("CARGO_BIN_EXE_greenbelay"));
     match slot {
         HostSlot::Held => command.env("GREENHARNESS_HOST_SLOT", "held"),
@@ -118,6 +122,7 @@ fn send_inner(payload: &str, path: String, slot: HostSlot) -> Reply {
         // would otherwise decide what these tests observe.
         .env("GIT_CONFIG_GLOBAL", home().join("no-global-gitconfig"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        .envs(env.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -5765,5 +5770,167 @@ mod size_notice {
         assert!(!text.contains("size line six"), "{text}");
         let kept = format!("{}…", "x".repeat(200));
         assert!(text.lines().any(|line| line == kept), "{text}");
+    }
+}
+
+/// A Bash call as Claude Code sends it, with the extra `tool_input` fields a
+/// rewrite must not lose.
+fn bash_in_mode(command: &str, mode: &str) -> String {
+    format!(
+        r#"{{"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"/tmp",
+             "session_id":"sess1234","tool_use_id":"t1","permission_mode":"{mode}",
+             "tool_input":{{"command":{},"timeout":90000,"run_in_background":false,
+                            "description":"look around"}}}}"#,
+        serde_json::Value::String(command.to_string())
+    )
+}
+
+/// Send `payload` as the tool's shell (zsh, which both rewritten rules are
+/// about) with `rule` held at `stance` in the machine's git config.
+fn send_at_stance(payload: &str, rule: &str, stance: &str) -> Reply {
+    let config = home().join("no-global-gitconfig");
+    std::fs::write(
+        &config,
+        format!("[greenbelay \"{rule}\"]\n\tstance = {stance}\n"),
+    )
+    .expect("write the scratch git config");
+    let reply = send_full(
+        payload,
+        std::env::var("PATH").unwrap_or_default(),
+        HostSlot::Free,
+        &[("SHELL", "/bin/zsh")],
+    );
+    let _ = std::fs::remove_file(config);
+    reply
+}
+
+fn updated_input(reply: &Reply) -> serde_json::Value {
+    reply.json().expect("json")["hookSpecificOutput"]["updatedInput"].clone()
+}
+
+#[test]
+fn a_fixed_glob_runs_corrected_with_every_other_field_kept() {
+    let r = send_at_stance(
+        &bash_in_mode(
+            "grep -rn x app/ --include=*.ts | head -5",
+            "bypassPermissions",
+        ),
+        "glob-in-flag-value",
+        "fix",
+    );
+    assert_eq!(r.code, 0);
+    assert_eq!(r.decision().as_deref(), Some("allow"), "{}", r.stdout);
+    assert_eq!(
+        updated_input(&r),
+        serde_json::json!({
+            "command": "grep -rn x app/ --include='*.ts' | head -5",
+            "timeout": 90000,
+            "run_in_background": false,
+            "description": "look around",
+        })
+    );
+    let note = r.reason();
+    assert!(note.contains("fixed (glob-in-flag-value)"), "{note}");
+    assert!(
+        note.contains("greenbelay.glob-in-flag-value.stance deny"),
+        "{note}"
+    );
+}
+
+#[test]
+fn a_fixed_equals_separator_runs_corrected() {
+    let r = send_at_stance(
+        &bash_in_mode("cat a; echo ===; cat b", "bypassPermissions"),
+        "equals-separator",
+        "fix",
+    );
+    assert_eq!(r.decision().as_deref(), Some("allow"), "{}", r.stdout);
+    assert_eq!(
+        updated_input(&r)["command"],
+        serde_json::json!("cat a; echo '==='; cat b")
+    );
+    assert_eq!(updated_input(&r)["timeout"], serde_json::json!(90000));
+}
+
+/// A rewrite never silences a prompt the person would have seen: outside
+/// bypass mode it asks, showing the corrected command.
+#[test]
+fn a_fix_asks_in_every_mode_but_bypass() {
+    for mode in ["default", "acceptEdits", "plan", "auto"] {
+        let r = send_at_stance(
+            &bash_in_mode("cat a; echo ===; cat b", mode),
+            "equals-separator",
+            "fix",
+        );
+        assert_eq!(
+            r.decision().as_deref(),
+            Some("ask"),
+            "mode {mode}: {}",
+            r.stdout
+        );
+        assert_eq!(
+            updated_input(&r)["command"],
+            serde_json::json!("cat a; echo '==='; cat b"),
+            "mode {mode}"
+        );
+    }
+}
+
+/// No other path emits `allow` or `updatedInput`: the same calls at the
+/// stances the rules ship with, and at an explicit `deny`.
+#[test]
+fn only_a_fix_stance_rewrite_emits_allow_or_updated_input() {
+    for (rule, command) in [
+        ("glob-in-flag-value", "grep -rn x --include=*.ts ."),
+        ("equals-separator", "cat a; echo ===; cat b"),
+    ] {
+        for stance in ["observe", "advise", "deny"] {
+            let r = send_at_stance(&bash_in_mode(command, "bypassPermissions"), rule, stance);
+            assert!(
+                !r.stdout.contains("\"allow\""),
+                "{rule} {stance}: {}",
+                r.stdout
+            );
+            assert!(
+                !r.stdout.contains("updatedInput"),
+                "{rule} {stance}: {}",
+                r.stdout
+            );
+        }
+        let denied = send_at_stance(&bash_in_mode(command, "bypassPermissions"), rule, "deny");
+        assert_eq!(denied.decision().as_deref(), Some("deny"), "{rule}");
+    }
+}
+
+#[test]
+fn a_fix_on_a_rule_without_a_rewriter_refuses() {
+    let r = send_at_stance(
+        &bash_in_mode("git push origin main | tail -3", "bypassPermissions"),
+        "pipe-to-tail",
+        "fix",
+    );
+    assert_eq!(r.decision().as_deref(), Some("deny"), "{}", r.stdout);
+    assert!(!r.stdout.contains("updatedInput"));
+}
+
+/// A rule with a rewriter that fires at another stance records what the
+/// rewrite would have done, which is the evidence for moving it to `fix`.
+#[test]
+fn a_rule_not_yet_at_fix_journals_would_fix() {
+    for stance in ["observe", "advise", "deny"] {
+        let r = send_at_stance(
+            &bash_in_mode("cat a; echo ===; cat b", "default"),
+            "equals-separator",
+            stance,
+        );
+        assert!(!r.stdout.contains("updatedInput"), "{stance}: {}", r.stdout);
+        let journal = std::fs::read_to_string(home().join("greenbelay/journal.log"))
+            .expect("the journal was written");
+        assert!(
+            journal.lines().any(|l| l.contains("equals-separator")
+                && l.contains(stance)
+                && l.contains("would-fix")),
+            "{stance}: {journal}"
+        );
     }
 }

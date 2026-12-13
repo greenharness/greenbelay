@@ -33,6 +33,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: Some(confirm),
+    rewrite: None,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

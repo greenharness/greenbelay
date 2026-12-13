@@ -29,6 +29,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: None,
+    rewrite: None,
 };
 
 /// The tool this rule is about.

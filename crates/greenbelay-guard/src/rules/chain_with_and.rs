@@ -31,6 +31,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: None,
+    rewrite: None,
 };
 
 // holds-until: the lexer reads compound bodies and `xargs` operands. Until

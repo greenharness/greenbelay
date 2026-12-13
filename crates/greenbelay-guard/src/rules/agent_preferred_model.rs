@@ -23,6 +23,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: None,
+    rewrite: None,
 };
 
 /// The first line of a prompt that says the launch is a fallback.

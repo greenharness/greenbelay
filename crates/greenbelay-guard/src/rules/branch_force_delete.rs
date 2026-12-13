@@ -33,6 +33,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: Some(confirm),
+    rewrite: None,
 };
 
 fn branches_of(cmd: &Simple) -> Vec<String> {

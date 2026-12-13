@@ -598,12 +598,9 @@ fn work_overlap(
     match stance {
         Stance::Observe => Decision::Silent,
         // The ceiling is advise (`max_stance`); a deny stance still advises.
-        Stance::Advise | Stance::Deny => Decision::Advise(rules::work_overlap::phrase(
-            &place.repo_name(),
-            &live,
-            &owners,
-            now,
-        )),
+        Stance::Advise | Stance::Deny | Stance::Fix => Decision::Advise(
+            rules::work_overlap::phrase(&place.repo_name(), &live, &owners, now),
+        ),
     }
 }
 
@@ -793,7 +790,7 @@ fn inbox_notice_of(
     )?;
     let outcome = match stance {
         Stance::Observe => "watched",
-        Stance::Advise | Stance::Deny => "advised",
+        Stance::Advise | Stance::Deny | Stance::Fix => "advised",
     };
     journal::record(&journal::Entry {
         rule: rule.id,
@@ -900,7 +897,7 @@ fn stale_checkout_notice(session: &Session) -> Option<String> {
     }
     let outcome = match stance {
         Stance::Observe => "watched",
-        Stance::Advise | Stance::Deny => "advised",
+        Stance::Advise | Stance::Deny | Stance::Fix => "advised",
     };
     journal::record(&journal::Entry {
         rule: rule.id,
@@ -913,7 +910,7 @@ fn stale_checkout_notice(session: &Session) -> Option<String> {
     });
     match stance {
         Stance::Observe => None,
-        Stance::Advise | Stance::Deny => Some(format!(
+        Stance::Advise | Stance::Deny | Stance::Fix => Some(format!(
             concat!(greenbelay_guard::bin!(), "/{}: {}"),
             rule.id,
             crate::stale::notice(&drift)
@@ -928,6 +925,31 @@ struct SecretPending {
     text: String,
     excerpt: Option<String>,
     finding: Finding,
+}
+
+/// One correction a rule at stance `fix` made to a Bash command.
+struct Fix {
+    rule: &'static Rule,
+    finding: Finding,
+    excerpt: Option<String>,
+    before: String,
+    after: String,
+}
+
+impl Fix {
+    /// What the model reads: what ran instead of what it wrote, and how to
+    /// have the refusal back.
+    fn note(&self) -> String {
+        format!(
+            "{} fixed ({}): ran {} instead of {}; to refuse instead: git config {}{}.stance deny",
+            greenbelay_guard::names::BIN,
+            self.rule.id,
+            self.after,
+            self.before,
+            greenbelay_guard::names::CONFIG_PREFIX,
+            self.rule.id,
+        )
+    }
 }
 
 fn on_bash(bash: &Bash) -> Decision {
@@ -985,6 +1007,10 @@ fn on_bash(bash: &Bash) -> Decision {
 
     let mut deny: Vec<String> = Vec::new();
     let mut advise: Vec<String> = Vec::new();
+    // Corrections made at stance `fix`, applied one after another to the
+    // command: each rewriter reads the output of the one before.
+    let mut fixes: Vec<Fix> = Vec::new();
+    let mut corrected = bash.command.clone();
 
     // A `cat`-shaped dump is a read the session should remember, and may be
     // one it already made.
@@ -1019,7 +1045,7 @@ fn on_bash(bash: &Bash) -> Decision {
             );
             if let Some(text) = verdict.text {
                 match verdict.stance {
-                    Stance::Deny => deny.push(text),
+                    Stance::Deny | Stance::Fix => deny.push(text),
                     Stance::Advise => advise.push(text),
                     Stance::Observe => {}
                 }
@@ -1154,13 +1180,37 @@ fn on_bash(bash: &Bash) -> Decision {
             });
             continue;
         }
+        // A rule with a rewriter corrects the command at `fix`; at any other
+        // stance it only records that it could have, so the day the default
+        // moves to `fix` is chosen from data. A rewrite that cannot be made
+        // leaves `fix` to refuse below, never to let the command through.
+        if let Some(rewriter) = rule.rewrite {
+            let attempt = rewriter(&corrected, rules::tool_shell::dialect());
+            match (stance, attempt) {
+                (Stance::Fix, Some(after)) => {
+                    fixes.push(Fix {
+                        rule,
+                        finding: finding.clone(),
+                        excerpt: excerpt.map(str::to_string),
+                        before: std::mem::replace(&mut corrected, after.clone()),
+                        after,
+                    });
+                    continue;
+                }
+                (Stance::Fix, None) => {}
+                (_, Some(_)) => {
+                    note_with(rule, stance.as_str(), "would-fix", bash, finding, excerpt)
+                }
+                (_, None) => {}
+            }
+        }
         match stance {
             Stance::Observe => note_with(rule, "observe", "watched", bash, finding, excerpt),
             Stance::Advise => {
                 note_with(rule, "advise", "advised", bash, finding, excerpt);
                 advise.push(text);
             }
-            Stance::Deny => match once_target(rule, finding, bash, &parsed) {
+            Stance::Deny | Stance::Fix => match once_target(rule, finding, bash, &parsed) {
                 OnceTarget::Always => {
                     note_with(rule, "deny", "denied", bash, finding, excerpt);
                     deny.push(text);
@@ -1249,10 +1299,39 @@ fn on_bash(bash: &Bash) -> Decision {
         crate::preview::record_before(bash, &parsed);
     }
 
-    // A refusal outranks advice: there is no point advising about a command
-    // that is not going to run. The advisory findings are still journalled.
+    // A refusal outranks advice, and a correction: there is no point advising
+    // about or correcting a command that is not going to run. The advisory
+    // findings are still journalled, and so is each correction dropped.
     if !deny.is_empty() {
+        for fix in &fixes {
+            note_with(
+                fix.rule,
+                "fix",
+                "fix-dropped",
+                bash,
+                &fix.finding,
+                fix.excerpt.as_deref(),
+            );
+        }
         Decision::Deny(deny.join("\n\n"))
+    } else if !fixes.is_empty() {
+        for fix in &fixes {
+            note_with(
+                fix.rule,
+                "fix",
+                "fixed",
+                bash,
+                &fix.finding,
+                fix.excerpt.as_deref(),
+            );
+        }
+        let mut notes: Vec<String> = fixes.iter().map(Fix::note).collect();
+        notes.append(&mut advise);
+        Decision::Rewrite {
+            input: decision::with_field(&bash.tool_input, "command", &corrected),
+            note: notes.join("\n\n"),
+            permission: decision::RewritePermission::for_mode(&bash.permission_mode),
+        }
     } else if !advise.is_empty() {
         Decision::Advise(advise.join("\n\n"))
     } else {
@@ -1295,6 +1374,7 @@ fn on_post_bash(bash: &Bash) -> Decision {
             | Decision::AssertAfterFailure(_)
             | Decision::Continue(_)
             | Decision::UserNote(_)
+            | Decision::Rewrite { .. }
             | Decision::PromptContext { .. }),
             Some(_),
         ) => claims,
@@ -1407,6 +1487,7 @@ fn on_post_bash_failure(bash: &Bash) -> Decision {
             | Decision::Assert(_)
             | Decision::Continue(_)
             | Decision::UserNote(_)
+            | Decision::Rewrite { .. }
             | Decision::PromptContext { .. }),
             Some(_),
         ) => claims,
@@ -1692,7 +1773,7 @@ fn suppressions_after_bash(bash: &Bash) -> Option<String> {
     });
     match stance {
         Stance::Observe => None,
-        Stance::Advise | Stance::Deny => {
+        Stance::Advise | Stance::Deny | Stance::Fix => {
             let fresh_hits: Vec<(std::path::PathBuf, lsa::Hit)> = fresh
                 .into_iter()
                 .map(|added| (added.path, added.hit))
@@ -1838,7 +1919,7 @@ fn on_file(op: &crate::payload::FileOp) -> Decision {
         );
         note_file(rule, stance, op, &shown);
         match stance {
-            Stance::Deny => deny.push(text),
+            Stance::Deny | Stance::Fix => deny.push(text),
             Stance::Advise => advise.push(text),
             Stance::Observe => {}
         }
@@ -1854,7 +1935,7 @@ fn on_file(op: &crate::payload::FileOp) -> Decision {
     );
     if let Some(text) = reread.text {
         match reread.stance {
-            Stance::Deny => deny.push(text),
+            Stance::Deny | Stance::Fix => deny.push(text),
             Stance::Advise => advise.push(text),
             Stance::Observe => {}
         }
@@ -1911,7 +1992,7 @@ fn on_file(op: &crate::payload::FileOp) -> Decision {
                     };
                     let text = decision::phrase(rule.id, &reason, &remedy);
                     match stance {
-                        Stance::Deny => deny.push(text),
+                        Stance::Deny | Stance::Fix => deny.push(text),
                         Stance::Advise => advise.push(text),
                         Stance::Observe => {}
                     }
@@ -1936,7 +2017,7 @@ fn on_file(op: &crate::payload::FileOp) -> Decision {
                 // Refuse once per agent and file; the same Read again is the
                 // agent's informed choice and passes (deliberate-output plan,
                 // Phase 3). No prompt: feedback to the agent only.
-                Stance::Deny => match refuse_once(rule, op) {
+                Stance::Deny | Stance::Fix => match refuse_once(rule, op) {
                     Once::Refuse => {
                         note_file(rule, stance, op, &shown);
                         let (reason, remedy) =
@@ -2088,6 +2169,7 @@ fn combine(decisions: impl IntoIterator<Item = Decision>) -> Decision {
             | Decision::AssertAfterFailure(text)
             | Decision::Continue(text)
             | Decision::UserNote(text)
+            | Decision::Rewrite { note: text, .. }
             | Decision::PromptContext { context: text, .. } => texts.push(text),
         }
     }
@@ -2136,7 +2218,7 @@ fn guidance_written(op: &crate::payload::FileOp) -> Decision {
     match stance {
         Stance::Observe => Decision::Silent,
         // The ceiling is advise (`max_stance`); a deny stance still advises.
-        Stance::Advise | Stance::Deny => Decision::Advise(agw::phrase(&shown)),
+        Stance::Advise | Stance::Deny | Stance::Fix => Decision::Advise(agw::phrase(&shown)),
     }
 }
 
@@ -2183,7 +2265,7 @@ fn guidance_shape(op: &crate::payload::FileOp) -> Decision {
     match stance {
         Stance::Observe => Decision::Silent,
         // The ceiling is advise (`max_stance`); a deny stance still advises.
-        Stance::Advise | Stance::Deny => Decision::Advise(text),
+        Stance::Advise | Stance::Deny | Stance::Fix => Decision::Advise(text),
     }
 }
 
@@ -2227,7 +2309,7 @@ fn lint_suppression(op: &crate::payload::FileOp) -> Decision {
     );
     let text = lsa::phrase(&shown, &hits, &rebuilt.mode);
     match stance {
-        Stance::Deny => Decision::Deny(text),
+        Stance::Deny | Stance::Fix => Decision::Deny(text),
         Stance::Advise => Decision::Advise(text),
         Stance::Observe => Decision::Silent,
     }
@@ -2504,7 +2586,9 @@ fn on_post_write(op: &crate::payload::FileOp) -> Decision {
             match stance {
                 Stance::Observe => Decision::Silent,
                 // The ceiling is advise (`max_stance`); a deny stance still advises.
-                Stance::Advise | Stance::Deny => Decision::Assert(written::phrase(&findings)),
+                Stance::Advise | Stance::Deny | Stance::Fix => {
+                    Decision::Assert(written::phrase(&findings))
+                }
             }
         }
     }
@@ -2657,7 +2741,7 @@ fn symbol_grep(op: &crate::payload::GrepOp) -> Decision {
     match stance {
         Stance::Observe => Decision::Silent,
         Stance::Advise => Decision::Advise(text),
-        Stance::Deny => Decision::Deny(text),
+        Stance::Deny | Stance::Fix => Decision::Deny(text),
     }
 }
 
@@ -2694,7 +2778,7 @@ fn on_screenshot(op: &crate::payload::ScreenshotOp) -> Decision {
             journal_as(outcome_of(stance));
             Decision::Silent
         }
-        Stance::Advise | Stance::Deny => {
+        Stance::Advise | Stance::Deny | Stance::Fix => {
             journal_as("advised");
             Decision::Advise(sms::phrase())
         }
@@ -2822,7 +2906,7 @@ fn on_relais_run(op: &crate::payload::RelaisRunOp) -> Decision {
     match stance {
         Stance::Observe => Decision::Silent,
         Stance::Advise => Decision::Advise(text),
-        Stance::Deny => Decision::Deny(text),
+        Stance::Deny | Stance::Fix => Decision::Deny(text),
     }
 }
 
@@ -2946,7 +3030,7 @@ fn on_agent(op: &crate::payload::AgentLaunch) -> Decision {
     match stance {
         Stance::Observe => Decision::Silent,
         Stance::Advise => Decision::Advise(text),
-        Stance::Deny => Decision::Deny(text),
+        Stance::Deny | Stance::Fix => Decision::Deny(text),
     }
 }
 
@@ -3126,7 +3210,7 @@ pub(crate) fn outcome_of(stance: Stance) -> &'static str {
     match stance {
         Stance::Observe => "watched",
         Stance::Advise => "advised",
-        Stance::Deny => "denied",
+        Stance::Deny | Stance::Fix => "denied",
     }
 }
 
@@ -3387,7 +3471,7 @@ fn reread_verdict(
     let outcome = match stance {
         Stance::Observe => "watched",
         Stance::Advise => "advised",
-        Stance::Deny => "denied",
+        Stance::Deny | Stance::Fix => "denied",
     };
     journal::record(&journal::Entry {
         rule: rule.id,
@@ -3403,7 +3487,7 @@ fn reread_verdict(
         text: match stance {
             Stance::Observe => None,
             Stance::Advise => Some(decision::phrase(rule.id, &reason, &remedy)),
-            Stance::Deny => Some(decision::phrase(rule.id, &reason, &remedy)),
+            Stance::Deny | Stance::Fix => Some(decision::phrase(rule.id, &reason, &remedy)),
         },
         stance,
     }
@@ -3428,7 +3512,7 @@ fn note_file(rule: &Rule, stance: Stance, op: &crate::payload::FileOp, shown: &s
         outcome: match stance {
             Stance::Observe => "watched",
             Stance::Advise => "advised",
-            Stance::Deny => "denied",
+            Stance::Deny | Stance::Fix => "denied",
         },
         session: &op.session,
         repo: &repo_name(&op.cwd),
@@ -3637,6 +3721,7 @@ pub fn confirmed_for_check(
 ) -> Result<Checked, &'static str> {
     let bash = Bash {
         command: command.to_string(),
+        tool_input: serde_json::Value::Null,
         cwd: cwd.to_path_buf(),
         session: String::new(),
         permission_mode: String::new(),
@@ -3848,6 +3933,7 @@ mod write_tests {
             | Decision::AssertAfterFailure(t)
             | Decision::Continue(t)
             | Decision::UserNote(t)
+            | Decision::Rewrite { note: t, .. }
             | Decision::PromptContext { context: t, .. } => ("other", t),
         }
     }
@@ -4004,6 +4090,7 @@ mod secret_read_tests {
         fn bash(&self, session: &str, command: &str) -> Decision {
             on_bash(&Bash {
                 command: command.to_string(),
+                tool_input: serde_json::Value::Null,
                 cwd: self.root.clone(),
                 session: session.to_string(),
                 permission_mode: "default".to_string(),

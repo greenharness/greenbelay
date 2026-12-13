@@ -230,7 +230,7 @@ pub fn review(
             rules,
             compliance::Options::default(),
             |r| match by_rule.get(r.id).copied().unwrap_or(r.default_stance) {
-                Stance::Deny if shadowed.contains(r.id) => Stance::Observe,
+                Stance::Deny | Stance::Fix if shadowed.contains(r.id) => Stance::Observe,
                 other => other,
             },
         )?;
@@ -265,7 +265,7 @@ pub fn review(
             }
         }
         // A deny rule refuses on the live arm: there is no live compliance.
-        let denied = *part_stance == Stance::Deny;
+        let denied = matches!(*part_stance, Stance::Deny | Stance::Fix);
         let compliance = per_model
             .into_iter()
             .filter(|(m, _)| chosen.as_deref() == Some(m.as_str()))

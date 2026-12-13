@@ -2426,7 +2426,7 @@ impl<P: FnMut(&State) -> bool> Ledger<P> {
                     RULE.id, &fact, &remedy,
                 )))
             }
-            Stance::Deny => {
+            Stance::Deny | Stance::Fix => {
                 self.record("denied", &boundary.what);
                 let remedy = format!(
                     "Hand off now, as the worktree-task skill's Handoff section says. Without that skill, the handoff is complete when the plan or ticket states the next action and the turn ends with one line: \"{MARKER}; next: `<the exact first prompt>`\". In a programme the driver's line is `{DRIVE_LINE}`."
@@ -2508,7 +2508,7 @@ impl<P: FnMut(&State) -> bool> Ledger<P> {
                     Some(SizeOutcome::Advised),
                 )
             }
-            Stance::Deny => {
+            Stance::Deny | Stance::Fix => {
                 self.record("denied", &what);
                 let remedy = size_handoff_remedy(k);
                 (
