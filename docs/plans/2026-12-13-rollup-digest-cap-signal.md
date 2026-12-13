@@ -46,7 +46,7 @@ written, no action needed. CHANGELOG says so.
 
 ## Phases
 
-- [ ] Phase 1: `edge_cut` and `Folded::EdgeCapped` in
+- [x] Phase 1: `edge_cut` and `Folded::EdgeCapped` in
   `crates/greenbelay-guard/src/rollup.rs`; the `rotate` arm in
   `crates/greenbelay-guard/src/journal.rs`; tests; CHANGELOG line.
 
@@ -63,6 +63,6 @@ folding the same generation again returns `Counted`. Clippy `-D warnings` and `c
 
 Round 1: backend, lang:rust, tui, unix all approve-with-changes; the high finding (every `rollup-failed` row is read as a lost generation) is accepted. Round 2: backend, tui approve-with-changes, lang:rust, unix approve.
 
-Carried into implementation: a test that `parse` of an oversized `E` leaves `edge_cut` 0 (done); a doc comment on `FOLD_CAPPED` (done); CHANGELOG quotes the row (done); the refold test guards the `edge_cut` reset (done); a `session_counts_start` check with a `rollup-capped` row; the future-drop plus cap case is accepted, not pinned.
+Carried into implementation: a test that `parse` of an oversized `E` leaves `edge_cut` 0 (done); a doc comment on `FOLD_CAPPED` (done); CHANGELOG quotes the row (done); a fold-twice test guards the `edge_cut` reset (done); a `session_counts_start` check with a `rollup-capped` row (done); the future-drop plus cap case is accepted, not pinned.
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix body-sha=f86e27b1ad8b -->

@@ -2131,12 +2131,47 @@ mod tests {
             Ok(Folded::Counted),
             "refold"
         );
-        let _ = fs::remove_file(&rollup);
+        let _ = fs::remove_file(&rollup); // start the 257 case clean
         let one_over = tags(MAX_EDGE + 1);
         let refs: Vec<&str> = one_over.iter().map(String::as_str).collect();
         fs::write(&gen, same_second(TUESDAY, &refs)).unwrap();
         assert_eq!(fold_generation(&gen, &rollup), Ok(Folded::EdgeCapped(1)));
         let _ = fs::remove_dir_all(&dir); // scratch cleanup
+    }
+
+    #[test]
+    fn edge_cut_resets_per_fold_and_a_capped_row_moves_no_session_start() {
+        let many = (0..MAX_EDGE + 3)
+            .map(|i| format!("t{i}"))
+            .collect::<Vec<_>>();
+        let refs: Vec<&str> = many.iter().map(String::as_str).collect();
+        let mut rollup = Rollup::default();
+        rollup.fold_text(&same_second(TUESDAY, &refs), u64::MAX);
+        assert_eq!(rollup.edge_cut, 3);
+        rollup.fold_text(&same_second(TUESDAY + 5, &["later"]), u64::MAX);
+        assert_eq!(rollup.edge_cut, 0, "the next fold starts the count again");
+        let row = |outcome: &str| {
+            journal::fixed_fields(&format!("F {} - - {outcome} - - - x", TUESDAY + 9)).unwrap()
+        };
+        let counted = |outcome: &str| Counted {
+            rollup: rollup.clone(),
+            problem: None,
+            journal: vec![row(outcome)],
+        };
+        let calm = Counted {
+            rollup: rollup.clone(),
+            problem: None,
+            journal: Vec::new(),
+        };
+        assert_eq!(
+            session_counts_start(&counted(FOLD_CAPPED)),
+            session_counts_start(&calm)
+        );
+        assert_ne!(
+            session_counts_start(&counted(FOLD_FAILED)),
+            session_counts_start(&calm),
+            "a rollup-failed row in the same place does move it"
+        );
     }
 
     #[test]

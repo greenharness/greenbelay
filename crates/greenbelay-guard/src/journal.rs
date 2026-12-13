@@ -589,7 +589,9 @@ struct Rotation {
 /// folded into `rollup.log` under the rotation lock. The fold is best effort:
 /// a busy roll-up lock skips this rotation (the next append retries), unless
 /// the journal is over twice its cap, when it rotates anyway; an I/O failure
-/// rotates anyway. Either way the caller journals a `rollup-failed` record.
+/// rotates anyway. A failed or future-dropping fold is journalled as a
+/// `rollup-failed` record; one that cut the roll-up's `E` line as `rollup-capped`
+/// (informational, nothing lost).
 ///
 /// `moved` is `Err` only when the live file could not be moved: older
 /// generations that fail to shift cost history, never the cap.
