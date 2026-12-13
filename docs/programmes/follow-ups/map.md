@@ -72,7 +72,18 @@ Reached when no ticket here is open.
   opens `none`/`n/a` followed by ` - …`, ` – …`, ` — …` or ` (…)`, and treats
   curly quotes like straight ones; `no` keeps its narrow form (#466).
 
+- [t43](t43-rollup-same-second-watermark.md): the roll-up's `E <ts> <digests>`
+  line names the records folded at the watermark second, so a record in a
+  split second counts once across a rotation; the cap's silent truncation is
+  [t44](t44-rollup-digest-cap-silent.md).
+
 ## Handoff
+
+2026-12-13: t43 closed (#483): the roll-up's `E` line names the records folded
+at `W`, so each record in a split second counts once. Filed t44 (the 256-digest
+cap truncates silently, carried from the plan's review). Not filed: the
+plan's readability nits, and the accepted residue (byte-identical lines in one
+second, a second over 256 records), which the t43 Resolution already records.
 
 2026-12-13: filed t43 (the roll-up watermark is one second, so records
 from the same second split across a rotation miscount) from the inbox. Not
