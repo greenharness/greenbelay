@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f172-plan-review-no-match-prefilter
 ticket: decisions:follow-ups/f172-plan-review-no-match-prefilter
 repos: [greenbelay]
@@ -80,7 +80,7 @@ is within 2× of the scan of the top-level files alone (the pre-f132 set).
   with the filter, a no-match scan is the byte read alone.
 
 ## Phases
-- [ ] Phase 1 — red test first, then the filter, one commit:
+- [x] Phase 1 — red test first, then the filter, one commit:
   `crates/greenbelay-process/src/review_outcomes.rs` (`collect`, `Reader`,
   a `needle` helper; unit tests: a stub `Reader` that sets an
   `AtomicBool` is not called for a file without the needle and is called
@@ -105,17 +105,38 @@ is within 2× of the scan of the top-level files alone (the pre-f132 set).
 - 2026-12-13 — no new crate: a `windows().any()` byte search; `memchr` is
   only transitive here and a direct dependency needs its own manifest
   note.
+- 2026-12-13 — departures found in implementation, carried from the panel
+  or forced by a test: the search is a hand-written first-byte jump
+  (`find`), not `windows().any()` nor the Non-goals' `str::contains`; the
+  file is opened once and rewound, not opened again, and only a regular
+  file is searched, because a FIFO `--transcript`
+  (`a_change_between_read_and_write_exits_one_and_writes_nothing`) hung on
+  the second open; a metadata or search read error parses the file as
+  before; the buffer is sized to the file (4 KiB..1 MiB); the needle also
+  refuses `<`, `>` and `&` (an HTML-safe encoder), and assumes `/` is
+  written as itself (Claude Code's `JSON.stringify`).
+- 2026-12-13 — the 2× limit is met, so no `holds-until:` replaces the old
+  one; the `discover` comment names the measured cost instead.
 
 ## Verification
 | Check | Input | Expected | Actual |
 | --- | --- | --- | --- |
-| Red | unit test, stub `Reader` with an `AtomicBool`: a file without `path=<plan> sha=` | stub not called; called for the file with it | |
-| Boundary | needle split across two 1 MiB chunks | found, parsed | |
-| Match | file with the plan's `<<<PLAN path=… sha=…>>>` launch | same launches as before | |
-| Escapes | plan path with `"`; with `é` | filter off, still found by the parse | |
-| Error | `--transcript` naming a missing file; an unreadable candidate | same stderr text and exit code as main; scan continues | |
-| Cost | no-match `record`, real `~/.claude/projects`, release builds: main, branch, top-level-only, interleaved ×3; user+sys CPU, wall, peak RSS (`/usr/bin/time -l`), largest file, files holding the needle (`grep -lF`) | branch ≤ 2× top-level-only CPU; if missed, a new `holds-until:` with its ceiling | |
-| Real match | `record` on this plan (panel in a `subagents/*.jsonl`), branch binary | finds its rounds | |
-| Suite | `cargo test -p greenbelay-process`, `tests/review_outcomes.rs`, `tests/plan_apply.rs` | 0 failed | |
+| Red | unit test, stub `Reader` with an `AtomicBool`: a file without `path=<plan> sha=` | stub not called; called for the file with it | with the filter forced off (`.filter(|_| false)`): `a file without the needle was parsed`, FAILED; with it: ok |
+| Boundary | needle split across two 1 MiB chunks | found, parsed | `the_needle_is_found_across_reads_of_any_size`: steps 1, 7, 1 MiB, 2 MiB with `Interrupted` every other read, found; near miss and short file not found |
+| Match | file with the plan's `<<<PLAN path=… sha=…>>>` launch | same launches as before | `tests/review_outcomes.rs` 41 and `tests/plan_apply.rs` 40 passed (side-transcript discovery, rank, apply) |
+| Escapes | plan path with `"`; with `é` | filter off, still found by the parse | `a_plan_path_without_a_needle_parses_every_file`: spy called for both; `needle` table returns `None` for `"`, `\`, `<`, `>`, `&`, tab, DEL, `é` |
+| Error | `--transcript` naming a missing file; an unreadable candidate | same stderr text and exit code as main | missing file: `cannot read transcript /nonexistent.jsonl: No such file or directory (os error 2)`, exit 1, on 6.31.0 and the branch; a search read error parses as before (code path), `holds` returns it (`a_failing_read_is_returned_by_the_search`); the mode-000 `subagents/` test passes |
+| Cost | no-match `record`, real `~/.claude/projects`, release builds: main, branch, top-level-only, interleaved; user+sys CPU, wall, peak RSS, largest file, files holding the needle | branch ≤ 2× top-level-only CPU | 6,752 files, 3.08 GB (1,166 top-level, 1.66 GB), largest 29.7 MB; 0 files hold the needle. Final tree, two rounds, load 29–160: branch 9.9 / 8.4 s user+sys, 45 MB RSS; top-level-only 7.6 / 8.4 s, 30 MB; main (6.31.0) 26.5 / 30.0 s, 33 MB. Ratio 1.0–1.3×: met. Earlier tree: branch 8.9–9.1 s vs top-level-only 9.9–10.1 s |
+| Real match | `record` on this plan (panel in a `subagents/*.jsonl`), branch binary | finds its rounds | `already recorded round 2 of 55b63750f81b; nothing written`, exit 0, 2.1 s wall |
+| Suite | `cargo test -p greenbelay-process`, `tests/review_outcomes.rs`, `tests/plan_apply.rs` | 0 failed | lib 481 passed then 19 `review_outcomes` after the review fixes; integration 40 + 41 passed; clippy `-D warnings` clean (pinned 1.94.1) |
+
+## Implementation review
+- implementation-review (opus): approve-with-changes (blocking `data` names, cost comment, tests, Decision log), Delta approve-with-changes (`let _` reason), final round approve. 64k+41k+26k, 52+57+34 s.
+- backend (sonnet): approve-with-changes (search error fallback, escapes test, `<>&`, temp dir), Delta approve. 38k+18k.
+- lang:rust (sonnet): approve-with-changes (buffer per file, `debug_assert`, comment), Delta approve. 36k+18k.
+- deliberate: the vendored pack refresh rides as the branch's first commit (worktree-task Start).
+
+## Outcome
+A no-match `plan-review record` or `plan-apply` reads every candidate but parses only those naming the plan in a review block: about 3× less CPU than 6.31.0 and within 1.3× of the pre-f132 top-level-only scan. f132's own code was already on main (`bc49b190`).
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix body-sha=55b63750f81b -->
