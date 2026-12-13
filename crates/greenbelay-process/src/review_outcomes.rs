@@ -1803,7 +1803,10 @@ mod tests {
             Vec::new()
         }
         let dir = std::env::temp_dir().join(format!("gb-f172-spy-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        // A stale directory from an earlier failed run; absent on a fresh one.
+        if let Err(e) = std::fs::remove_dir_all(&dir) {
+            assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{e}");
+        }
         std::fs::create_dir_all(&dir).unwrap();
         let plan = "/p/docs/plans/x.md";
         let other = dir.join("other.jsonl");
@@ -1930,7 +1933,10 @@ mod tests {
             Vec::new()
         }
         let dir = std::env::temp_dir().join(format!("gb-f172-esc-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        // A stale directory from an earlier failed run; absent on a fresh one.
+        if let Err(e) = std::fs::remove_dir_all(&dir) {
+            assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{e}");
+        }
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("t.jsonl");
         std::fs::write(&file, "{\"text\":\"nothing here\"}\n").unwrap();
@@ -1942,8 +1948,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A read error during the search is returned; `collect` then parses the
-    /// file as before rather than failing on it.
+    /// A read error during the search is returned to the caller, not taken
+    /// for "no match".
     #[test]
     fn a_failing_read_is_returned_by_the_search() {
         struct Broken;
