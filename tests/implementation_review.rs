@@ -3581,12 +3581,12 @@ fn a_declared_profile_needs_its_own_review_and_the_two_never_stand_for_each_othe
         )),
         "{text}"
     );
-    // And each missing agent's brief, ready to run on this repository.
+    // And each missing agent's brief, ready to run on this repository. The
+    // directory is git's own spelling of it (forward slashes on Windows, a
+    // resolved /private on macOS), so only its last component is compared.
     assert!(
-        text.contains(&format!(
-            "Their briefs: `greenbelay review-brief -C '{}' --profile backend`.",
-            repo.canonicalize().unwrap().display()
-        )),
+        text.contains("Their briefs: `greenbelay review-brief -C '")
+            && text.contains("/app' --profile backend`."),
         "{text}"
     );
     assert!(!profile_pass_file(&w, "backend", "app", &tree).exists());
