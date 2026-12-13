@@ -15,12 +15,18 @@
 //! always exits 0 for a decision. A non-zero exit from this binary means the
 //! guard itself broke, not that a rule fired.
 //!
-//! ## `allow` is never emitted
+//! ## `allow` comes only from a rewrite in bypass mode
 //!
 //! `permissionDecision: "allow"` short-circuits the user's own permission
 //! prompt. A guard that returns `allow` for everything it has no objection to
 //! has switched off the permission system it was installed next to. Silence is
 //! the correct way to have no objection.
+//!
+//! One path emits it: [`Decision::Rewrite`] needs a `permissionDecision` for
+//! Claude Code to honour its `updatedInput`, and in `bypassPermissions` mode
+//! prompts are already off, so `allow` removes nothing. In every other mode
+//! the rewrite is sent as `ask`, so a corrected command never silences a
+//! prompt the person would have seen.
 
 use crate::names::BIN;
 use std::process::ExitCode;
@@ -31,6 +37,34 @@ use crate::{json, ui};
 /// remainder to a file. Staying under it keeps the reason in the model's
 /// context where it can act on it.
 const LIMIT: usize = 10_000;
+
+/// What a [`Decision::Rewrite`] says about the permission prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RewritePermission {
+    /// The session runs without prompts (`bypassPermissions`).
+    Allow,
+    /// Every other mode: the person still answers the prompt, shown the
+    /// corrected command.
+    Ask,
+}
+
+impl RewritePermission {
+    /// `Allow` only for `bypassPermissions`; an unknown or empty mode asks.
+    pub fn for_mode(permission_mode: &str) -> RewritePermission {
+        if permission_mode == "bypassPermissions" {
+            RewritePermission::Allow
+        } else {
+            RewritePermission::Ask
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            RewritePermission::Allow => "allow",
+            RewritePermission::Ask => "ask",
+        }
+    }
+}
 
 pub enum Decision {
     /// Nothing to say. Zero bytes on stdout — not `{}`, not a newline.
@@ -45,6 +79,14 @@ pub enum Decision {
     /// establish the fact itself, or has refused often enough that only the
     /// person may let the call through (`plan-review-panel`).
     Ask(String),
+    /// Run the call with a corrected input: `updatedInput` is the whole
+    /// original `tool_input` with one field swapped, so nothing else the
+    /// model set (`timeout`, `run_in_background`, `description`) is lost.
+    Rewrite {
+        input: serde_json::Value,
+        note: String,
+        permission: RewritePermission,
+    },
     /// Text into the model's context at session start. The same field as
     /// `Advise`, on a different event — and there is nothing to refuse at a
     /// session opening, so this is the only shape that event can take.
@@ -117,6 +159,24 @@ impl Decision {
                             json::string_field("hookEventName", "PreToolUse"),
                             json::string_field("permissionDecision", "ask"),
                             json::string_field("permissionDecisionReason", &clamp(text)),
+                        ])
+                    )])
+                );
+            }
+            Decision::Rewrite {
+                input,
+                note,
+                permission,
+            } => {
+                println!(
+                    "{}",
+                    json::object(&[format!(
+                        "\"hookSpecificOutput\":{}",
+                        json::object(&[
+                            json::string_field("hookEventName", "PreToolUse"),
+                            json::string_field("permissionDecision", permission.as_str()),
+                            format!("\"updatedInput\":{input}"),
+                            json::string_field("additionalContext", &clamp(note)),
                         ])
                     )])
                 );
@@ -208,6 +268,25 @@ fn clamp(text: &str) -> String {
     format!("{kept}…")
 }
 
+/// `tool_input` with `field` set to `value` and every other field kept.
+/// `None` when `tool_input` is not an object: the other fields could not be
+/// carried over, and a replacement holding only `field` would drop them.
+pub fn with_field(
+    tool_input: &serde_json::Value,
+    field: &str,
+    replacement: &str,
+) -> Option<serde_json::Value> {
+    let serde_json::Value::Object(map) = tool_input else {
+        return None;
+    };
+    let mut object = map.clone();
+    object.insert(
+        field.to_string(),
+        serde_json::Value::String(replacement.into()),
+    );
+    Some(serde_json::Value::Object(object))
+}
+
 /// One rule's finding, phrased for the model.
 ///
 /// A statement of fact, deliberately not an instruction. Injected hook text
@@ -281,6 +360,38 @@ mod tests {
         assert_eq!(note_json("fyi"), r#"{"systemMessage":"fyi"}"#);
         assert!(!continue_json("x").contains("hookSpecificOutput"));
         assert!(!note_json("x").contains("hookSpecificOutput"));
+    }
+
+    #[test]
+    fn only_bypass_mode_allows_a_rewrite() {
+        assert_eq!(
+            RewritePermission::for_mode("bypassPermissions"),
+            RewritePermission::Allow
+        );
+        for mode in ["default", "acceptEdits", "plan", "auto", ""] {
+            assert_eq!(RewritePermission::for_mode(mode), RewritePermission::Ask);
+        }
+    }
+
+    #[test]
+    fn an_input_that_is_not_an_object_cannot_be_rewritten() {
+        assert_eq!(
+            with_field(&serde_json::json!("echo ==="), "command", "x"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_rewritten_input_keeps_every_other_field_in_order() {
+        let original: serde_json::Value = serde_json::from_str(
+            r#"{"command":"echo ===","timeout":5000,"run_in_background":true,"description":"d"}"#,
+        )
+        .unwrap();
+        let updated = with_field(&original, "command", "echo '==='").expect("an object");
+        assert_eq!(
+            updated.to_string(),
+            r#"{"command":"echo '==='","timeout":5000,"run_in_background":true,"description":"d"}"#
+        );
     }
 
     #[test]

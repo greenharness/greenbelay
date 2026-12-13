@@ -57,6 +57,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: Some(confirm),
+    rewrite: None,
 };
 
 /// The push clause, if this command has one worth judging.

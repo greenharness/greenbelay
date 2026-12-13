@@ -35,6 +35,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Analysis(examine),
     confirm: None,
+    rewrite: None,
 };
 
 const OVERRIDE_KEY: &str = crate::config_key!("suppressions");

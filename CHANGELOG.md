@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+minor: new stance `fix` (`observe < advise < fix < deny`): a rule with one known correction rewrites the command through `updatedInput` instead of refusing it (`allow` only in `bypassPermissions`, `ask` otherwise), journals `fixed` (or `would-fix` before a rule is set to `fix`), and falls back to a refusal when the rewrite fails. First rewriters: `glob-in-flag-value`, `equals-separator`, only under zsh or bash; any other shell (PowerShell included) gets neither rewrite nor refusal. An explicit `stance deny` stays a refusal; `git config greenbelay.<rule>.stance deny` restores the old behaviour.
+
 patch: the roll-up says when its `E` line is cut at 256 digests: a rotation whose fold cut it writes `rollup-capped - - - edge-capped-<n>` to the journal (`n` digests cut, so up to `n` records in the watermark second may count twice if it splits again). It is informational: the counts are written, nothing is lost, session coverage does not restart, and there is no stderr output or exit-code change (follow-ups t44).
 
 patch: `plan-review record` and `plan-apply` with no `--transcript` skip, unparsed, every transcript whose bytes do not name the plan in a review block (`path=<plan> sha=`), searched in 1 MiB chunks. A no-match lookup no longer parses every 7-day transcript and side transcript. A plan path that is not plain ASCII, or holds `"` or `\`, is parsed as before. Output and exit codes are unchanged (decisions follow-ups f172).

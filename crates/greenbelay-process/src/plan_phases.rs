@@ -287,7 +287,7 @@ fn judge(stop: &Stop, stance: impl FnOnce() -> Stance) -> Option<Decision> {
                 RULE.id, plan.name
             )))
         }
-        Stance::Deny => {
+        Stance::Deny | Stance::Fix => {
             let file = counter_file(&stop.session)?;
             let done = count(&file, &plan.name, &label);
             if done < CAP {

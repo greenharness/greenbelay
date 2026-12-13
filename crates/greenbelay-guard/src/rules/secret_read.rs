@@ -40,6 +40,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: Some(confirm),
+    rewrite: None,
 };
 
 /// What kind of secret a path is.

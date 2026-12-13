@@ -366,7 +366,7 @@ pub fn branch_proposal(
         return Ok(proposal);
     }
     match hook {
-        Stance::Deny => {}
+        Stance::Deny | Stance::Fix => {}
         Stance::Observe | Stance::Advise => {
             proposal.notices.push(
                 concat!(greenbelay_guard::bin!(), ": plan-panel: the implementation-review hook does not enforce; the profiles are proposed")

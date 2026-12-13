@@ -39,6 +39,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: Some(confirm),
+    rewrite: None,
 };
 
 /// Verbs that write a resource the repository would otherwise describe.

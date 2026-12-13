@@ -10,6 +10,11 @@
 //! then capped at the rule's own [`Rule::max_stance`], and clamped to
 //! `Observe` if the guard is switched off.
 //!
+//! The stances are ordered `observe < advise < fix < deny`. `fix` corrects the
+//! command and runs it once; a rule with no rewriter cannot, and resolves it
+//! to `deny` (see [`ladder`]). An explicit `deny`, and `denyAgents`, stay
+//! refusals.
+//!
 //! The cap is applied last, after every configured key, so no configuration
 //! path — the global floor or the rule's own key — can promote a rule past
 //! what its analysis can support.
@@ -44,7 +49,7 @@ pub const KEY_ENABLED: &str = crate::config_key!("enabled");
 pub const KEY_STANCE: &str = crate::config_key!("stance");
 pub const ENV_OFF: &str = crate::env_var!("OFF");
 
-const ALLOWED: &[&str] = &["observe", "advise", "deny"];
+const ALLOWED: &[&str] = &["observe", "advise", "fix", "deny"];
 
 /// Whether the guard may act at all. Checked before any rule runs.
 pub fn switched_off() -> bool {
@@ -150,10 +155,25 @@ pub fn resolve_for(rule: &Rule, agent: &crate::lsp::Agent) -> (Stance, Source) {
 /// The pure half of [`resolve`]: `configured` is whatever the two keys
 /// produced (the per-rule key when set, else the global floor, else the
 /// default). Whichever path produced it, the ceiling wins.
+///
+/// `fix` needs something to fix with: a Bash rule with no rewriter resolves it
+/// to `deny`, the refusal it was before there was a rewriter. The ceiling is
+/// applied first, so `max_stance: Advise` caps `fix` to `advise`. The Agent
+/// rule is exempt, since `on_agent` is its rewriter.
 pub fn ladder(rule: &Rule, configured: Option<Stance>) -> Stance {
-    configured
+    let stance = configured
         .unwrap_or(rule.default_stance)
-        .min(rule.max_stance)
+        .min(rule.max_stance);
+    if stance == Stance::Fix && !can_fix(rule) {
+        Stance::Deny
+    } else {
+        stance
+    }
+}
+
+/// Whether `fix` means anything for this rule.
+pub fn can_fix(rule: &Rule) -> bool {
+    rule.rewrite.is_some() || rule.id == crate::rules::agent_preferred_model::RULE.id
 }
 
 /// The same ladder for an assertion.
@@ -196,6 +216,7 @@ mod tests {
             },
             examine: crate::rules::Examine::Legacy(|_| None),
             confirm: None,
+            rewrite: None,
         }
     }
 
@@ -209,6 +230,18 @@ mod tests {
         assert_eq!(ladder(&rule, Some(Stance::Advise)), Stance::Advise);
         assert_eq!(ladder(&rule, Some(Stance::Observe)), Stance::Observe);
         assert_eq!(ladder(&rule, None), Stance::Observe);
+        assert_eq!(ladder(&rule, Some(Stance::Fix)), Stance::Advise);
+    }
+
+    #[test]
+    fn fix_without_a_rewriter_is_deny_and_with_one_is_fix() {
+        let rule = capped(Stance::Deny);
+        assert_eq!(ladder(&rule, Some(Stance::Fix)), Stance::Deny);
+        let rewritable = &crate::rules::glob_in_flag_value::RULE;
+        assert_eq!(ladder(rewritable, Some(Stance::Fix)), Stance::Fix);
+        assert_eq!(ladder(rewritable, Some(Stance::Deny)), Stance::Deny);
+        assert_eq!(Stance::parse("fix"), Some(Stance::Fix));
+        assert!(Stance::Advise < Stance::Fix && Stance::Fix < Stance::Deny);
     }
 
     /// Every rule that shipped before the ceiling existed keeps `Deny` as its

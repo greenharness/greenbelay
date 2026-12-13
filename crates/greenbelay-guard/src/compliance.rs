@@ -147,12 +147,13 @@ pub fn run_with(
     stance_of: impl Fn(&Rule) -> Stance,
 ) -> Result<Report, ScanError> {
     // `deny` never gets a "next command" to compare against: the command it
-    // names did not run. Dropped here rather than reported empty, because a
+    // names did not run, and under `fix` the command that ran was the
+    // corrected one, not the agent's reply to advice. Dropped here rather than reported empty, because a
     // row of zeroes reads as "the advice did nothing".
     let watched: Vec<(&'static Rule, Stance)> = rules
         .iter()
         .map(|r| (*r, stance_of(r)))
-        .filter(|(_, s)| *s != Stance::Deny)
+        .filter(|(_, s)| !matches!(s, Stance::Deny | Stance::Fix))
         .collect();
     let mut cells: Vec<BTreeMap<(String, Day), Cell>> =
         watched.iter().map(|_| BTreeMap::new()).collect();

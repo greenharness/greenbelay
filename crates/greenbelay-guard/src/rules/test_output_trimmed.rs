@@ -37,6 +37,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Analysis(examine),
     confirm: None,
+    rewrite: None,
 };
 
 const EVIDENCE_PER_1000: f32 = 33.7;

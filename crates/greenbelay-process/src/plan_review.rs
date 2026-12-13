@@ -1813,8 +1813,8 @@ pub fn on_plan_exit(ev: &PlanExit, stance: Stance, paths_stance: Stance) -> Deci
     let outcome = match (&said, stance) {
         (_, Stance::Observe) => "watched",
         (Said::Pass, _) => "passed",
-        (Said::Refuse(_), Stance::Deny) => "denied",
-        (Said::Ask(_), Stance::Deny) => "asked",
+        (Said::Refuse(_), Stance::Deny | Stance::Fix) => "denied",
+        (Said::Ask(_), Stance::Deny | Stance::Fix) => "asked",
         (_, Stance::Advise) => "advised",
     };
     journal::record(&journal::Entry {
@@ -1829,8 +1829,8 @@ pub fn on_plan_exit(ev: &PlanExit, stance: Stance, paths_stance: Stance) -> Deci
     let phrase = |why: &str, remedy: &str| decision::phrase(RULE.id, why, remedy);
     let decided = match (said, stance) {
         (_, Stance::Observe) | (Said::Pass, _) => Decision::Silent,
-        (Said::Refuse(why), Stance::Deny) => Decision::Deny(phrase(&why, REMEDY)),
-        (Said::Ask(why), Stance::Deny) => Decision::Ask(phrase(&why, "")),
+        (Said::Refuse(why), Stance::Deny | Stance::Fix) => Decision::Deny(phrase(&why, REMEDY)),
+        (Said::Ask(why), Stance::Deny | Stance::Fix) => Decision::Ask(phrase(&why, "")),
         (Said::Refuse(why) | Said::Ask(why), Stance::Advise) => Decision::Advise(phrase(&why, "")),
     };
     match advice {

@@ -68,6 +68,7 @@ pub mod push_preflight;
 pub mod read_unbounded_large;
 pub mod relais_run_forks;
 pub mod release_tag_push;
+pub mod rewrite;
 pub mod screenshot_in_main_session;
 pub mod secret_read;
 pub mod sed_in_place;
@@ -128,6 +129,9 @@ pub mod zsh_unquoted_word_split;
 pub enum Stance {
     Observe,
     Advise,
+    /// Correct the command and run it once, where the rule has a rewriter;
+    /// a rule without one resolves `Fix` to `Deny` (see `stance::ladder`).
+    Fix,
     Deny,
 }
 
@@ -136,6 +140,7 @@ impl Stance {
         match self {
             Stance::Observe => "observe",
             Stance::Advise => "advise",
+            Stance::Fix => "fix",
             Stance::Deny => "deny",
         }
     }
@@ -146,6 +151,7 @@ impl Stance {
         match s {
             "observe" => Some(Stance::Observe),
             "advise" => Some(Stance::Advise),
+            "fix" => Some(Stance::Fix),
             "deny" => Some(Stance::Deny),
             _ => None,
         }
@@ -255,6 +261,11 @@ pub struct Rule {
     pub examine: Examine,
     /// Consumed by the hook path; see [`Confirmed`].
     pub confirm: Option<fn(&crate::rules::Context, &Finding) -> Confirmed>,
+    /// The corrected command for a Bash rule whose fix is mechanical, or
+    /// `None` when the rewrite cannot be made safely. PURE: it takes the
+    /// command and the shell's dialect and returns the whole new command. A
+    /// rule without one cannot hold the `fix` stance (see `stance::ladder`).
+    pub rewrite: Option<fn(&str, Dialect) -> Option<String>>,
 }
 
 /// What a refuse-once refusal adds to its reason (`read-unbounded-large`,

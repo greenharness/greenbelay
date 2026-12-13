@@ -17,9 +17,10 @@
 //! Quoting is always the right spelling, so a fire on a glob that happened to
 //! match is still a true positive.
 
+use crate::rules::rewrite::{self, Edit};
 use crate::rules::tool_shell;
-use crate::rules::{Confirmed, Context, Evidence, Examine, Finding, Rule, Stance, Trend};
-use crate::shell::Parsed;
+use crate::rules::{Confirmed, Context, Dialect, Evidence, Examine, Finding, Rule, Stance, Trend};
+use crate::shell::{Parsed, Word};
 
 pub const RULE: Rule = Rule {
     id: "glob-in-flag-value",
@@ -38,24 +39,65 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: Some(confirm),
+    rewrite: Some(rewrite),
 };
+
+/// The flag and the glob of a `--flag=glob` word, when the shell would expand it.
+fn glob_flag(word: &Word) -> Option<(&str, &str)> {
+    // `rc=$?` is not a glob: the lexer blanks `$(…)` and `${…}` but a
+    // bare `$?` or `$VAR` stays, and nothing here can expand it.
+    if word.quoted || word.text.contains('$') {
+        return None;
+    }
+    let eq = word.text.find('=')?;
+    // `=foo` is `equals-separator`'s shape, not a flag value.
+    if eq == 0 || !tool_shell::has_glob(&word.text[eq + 1..]) {
+        return None;
+    }
+    Some((&word.text[..eq], &word.text[eq + 1..]))
+}
+
+/// The command with each such value single-quoted, or `None` when it cannot
+/// be done without guessing: another shell than zsh or bash, a word whose
+/// source is not its own text (an escape), or a result that fires again or
+/// whose argv is not the original's.
+fn rewrite(command: &str, dialect: Dialect) -> Option<String> {
+    if !matches!(dialect, Dialect::Zsh | Dialect::Bash) {
+        return None;
+    }
+    let parsed = crate::shell::lex(command);
+    let mut edits = Vec::new();
+    for cmd in parsed.judgeable() {
+        for w in cmd.args() {
+            let Some((flag, glob)) = glob_flag(w) else {
+                continue;
+            };
+            if w.raw != w.text {
+                return None;
+            }
+            edits.push(Edit {
+                span: w.at..w.at + w.raw.len(),
+                was: w.raw.clone(),
+                with: format!("{flag}={}", rewrite::single_quote(glob)),
+            });
+        }
+    }
+    if edits.is_empty() {
+        return None;
+    }
+    let fixed = rewrite::apply(command, edits)?;
+    let after = crate::shell::lex(&fixed);
+    let text = |_: &crate::shell::Simple, w: &Word| w.text.clone();
+    (examine(&after).is_none() && rewrite::argv(&parsed, text) == rewrite::argv(&after, text))
+        .then_some(fixed)
+}
 
 fn examine(parsed: &Parsed) -> Option<Finding> {
     for cmd in parsed.judgeable() {
         for w in cmd.args() {
-            // `rc=$?` is not a glob: the lexer blanks `$(…)` and `${…}` but a
-            // bare `$?` or `$VAR` stays, and nothing here can expand it.
-            if w.quoted || w.text.contains('$') {
-                continue;
-            }
-            let Some(eq) = w.text.find('=') else {
+            let Some((flag, glob)) = glob_flag(w) else {
                 continue;
             };
-            // `=foo` is `equals-separator`'s shape, not a flag value.
-            if eq == 0 || !tool_shell::has_glob(&w.text[eq + 1..]) {
-                continue;
-            }
-            let flag = &w.text[..eq];
             return Some(Finding {
                 reason: format!(
                     "`{}` is expanded by the shell before the program sees it. Under zsh a \
@@ -67,8 +109,7 @@ fn examine(parsed: &Parsed) -> Option<Finding> {
                 ),
                 remedy: format!(
                     "Quote the value so the glob reaches the program that understands it: \
-                     `{flag}='{}'`.",
-                    &w.text[eq + 1..]
+                     `{flag}='{glob}'`.",
                 ),
                 span: w.at..w.at + w.raw.len(),
             });
@@ -87,6 +128,36 @@ fn confirm(_ctx: &Context, _f: &Finding) -> Confirmed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_glob_value_is_quoted_and_the_result_is_stable() {
+        let fixed = rewrite(
+            "grep -rn x . --include=*.ts --exclude=*.min.js",
+            Dialect::Zsh,
+        )
+        .unwrap();
+        assert_eq!(fixed, "grep -rn x . --include='*.ts' --exclude='*.min.js'");
+        assert_eq!(rewrite(&fixed, Dialect::Zsh), None);
+    }
+
+    #[test]
+    fn a_value_with_a_variable_is_left_to_the_refusal_or_nothing() {
+        assert_eq!(rewrite("grep x --include=$PAT*", Dialect::Zsh), None);
+    }
+
+    #[test]
+    fn a_quoted_value_needs_no_rewrite() {
+        assert_eq!(rewrite("grep x --include='*.ts'", Dialect::Bash), None);
+    }
+
+    #[test]
+    fn another_shell_gets_no_rewrite() {
+        // PowerShell does not glob or expand `=` in native arguments: nothing to fix.
+        assert_eq!(
+            rewrite("grep -r x --include=*.ts .", Dialect::Unknown),
+            None
+        );
+    }
     use crate::shell::lex;
 
     fn fires(command: &str) -> bool {

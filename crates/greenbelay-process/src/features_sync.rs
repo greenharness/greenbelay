@@ -62,6 +62,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: Some(confirm),
+    rewrite: None,
 };
 
 /// greencrag's `for` is given this long on a push; past it, the push goes on

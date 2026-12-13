@@ -30,6 +30,10 @@ const MAX_RESPONSE: usize = 64 * 1024;
 
 pub struct Bash {
     pub command: String,
+    /// The call's whole `tool_input`, as sent. A rewrite replaces `command`
+    /// in a copy of it, so `timeout`, `run_in_background` and `description`
+    /// survive the correction.
+    pub tool_input: serde_json::Value,
     pub cwd: PathBuf,
     pub session: String,
     /// Journalled, never consulted. A `PreToolUse` hook fires before any
@@ -903,6 +907,10 @@ pub fn parse(raw: &str) -> Event {
             };
             let bash = Box::new(Bash {
                 command,
+                tool_input: v
+                    .get("tool_input")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null),
                 cwd,
                 session: str_at("session_id"),
                 permission_mode: str_at("permission_mode"),
