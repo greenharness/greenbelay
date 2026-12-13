@@ -14,6 +14,8 @@
 //! R <week> <rule> <stance> <outcome> <arm> <n> firings; week is the Monday
 //! C <week> <tool> <n>                          a closed week's calls, frozen
 //! K <week> <rule> <check> <arm> <n>            advised firings of a rule, by `check=`
+//! E <ts> <hex>...                              digests of the records folded at second
+//!                                              `ts`; read only while `ts` is `W`
 //! ```
 //!
 //! `K` rows count the `advised` firings of an `advise` stance that name a
@@ -27,6 +29,11 @@
 //!
 //! The file is rewritten whole under `rollup.log.lock` (temp file, fsync,
 //! rename), never appended, so a crash leaves the old file or the new one.
+//!
+//! `W` is one second, so records of that second can sit on both sides of a
+//! rotation. `E` names the ones already folded (an FNV-1a digest of each record
+//! line), so a record at `W` is skipped only when `E` holds its digest. An older
+//! binary carries `E` through and moves `W`, which leaves `E` stale and ignored.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -37,6 +44,39 @@ use crate::civil;
 use crate::journal::{self, Arm, Bucket};
 
 pub const FORMAT: &str = "greenbelay-rollup-v1";
+
+/// Most digests the `E` line holds. A second with more records keeps the first
+/// ones in journal order; the rest at that second may count twice.
+/// holds-until: a real journal's busiest second passes 16 records (15 in
+/// 17,800 on 2026-12-13, the cap is 17 times that).
+const MAX_EDGE: usize = 256;
+
+/// Which journal records a roll-up has already folded: every record below its
+/// watermark, and at the watermark second those whose digest `E` names, each
+/// entry once.
+pub(crate) struct Floor {
+    watermark: u64,
+    pending: Vec<u64>,
+}
+
+impl Floor {
+    /// Whether a record stamped `ts` with line digest `digest` is already folded.
+    pub(crate) fn skips(&mut self, ts: u64, digest: u64) -> bool {
+        if ts < self.watermark {
+            return true;
+        }
+        if ts > self.watermark {
+            return false;
+        }
+        match self.pending.iter().position(|d| *d == digest) {
+            Some(at) => {
+                self.pending.swap_remove(at);
+                true
+            }
+            None => false,
+        }
+    }
+}
 
 /// Weeks of `R` rows kept, newest first.
 pub const WEEKS_KEPT: i64 = 104;
@@ -137,6 +177,11 @@ pub struct Rollup {
     pub covered_since: Option<u64>,
     /// `W`: the newest record timestamp folded so far.
     pub watermark: u64,
+    /// `E`: the second the digests in [`Rollup::folded_at`] were folded at.
+    folded_at_ts: u64,
+    /// `E`: digests of the records folded at `folded_at_ts`, at most
+    /// [`MAX_EDGE`]. Read only while `folded_at_ts == watermark`.
+    folded_at: Vec<u64>,
     pub rows: BTreeMap<Key, u64>,
     /// `C` rows: calls of one tool in a closed week, frozen the first time the
     /// week is computed and never rescanned.
@@ -243,12 +288,44 @@ pub fn parse(text: &str) -> Loaded {
 }
 
 impl Rollup {
+    /// The filter for records this roll-up has folded already.
+    pub(crate) fn floor(&self) -> Floor {
+        let pending = if self.folded_at_ts == self.watermark {
+            self.folded_at.clone()
+        } else {
+            Vec::new()
+        };
+        Floor {
+            watermark: self.watermark,
+            pending,
+        }
+    }
+
     /// Absorb a line of a kind this version knows; `false` for anything else.
     fn take_known(&mut self, line: &str) -> bool {
         let fields: Vec<&str> = line.split_whitespace().collect();
         match fields.as_slice() {
             ["S", ts] => ts.parse().map(|ts| self.covered_since = Some(ts)).is_ok(),
             ["W", ts] => ts.parse().map(|ts| self.watermark = ts).is_ok(),
+            ["E", ts, digests @ ..] => {
+                // A malformed `E` is dropped, never carried: a carried copy would
+                // be written beside the fresh one.
+                let parsed: Option<Vec<u64>> = digests
+                    .iter()
+                    .map(|d| {
+                        d.bytes()
+                            .all(|b| b.is_ascii_hexdigit())
+                            .then(|| u64::from_str_radix(d, 16).ok())
+                            .flatten()
+                    })
+                    .collect();
+                if let (Ok(ts), Some(digests)) = (ts.parse::<u64>(), parsed) {
+                    self.folded_at_ts = ts;
+                    self.folded_at = digests;
+                    self.folded_at.truncate(MAX_EDGE);
+                }
+                true
+            }
             ["R", week, rule, stance, outcome, arm, count] => {
                 let (Some(week), Ok(count)) = (civil::day_of(week), count.parse::<u64>()) else {
                     return false;
@@ -324,6 +401,13 @@ impl Rollup {
             out.push_str(&format!("S {ts}\n"));
         }
         out.push_str(&format!("W {}\n", self.watermark));
+        if self.folded_at_ts == self.watermark && !self.folded_at.is_empty() {
+            out.push_str(&format!("E {}", self.watermark));
+            for digest in self.folded_at.iter().take(MAX_EDGE) {
+                out.push_str(&format!(" {digest:x}"));
+            }
+            out.push('\n');
+        }
         for (key, count) in &self.rows {
             out.push_str(&format!(
                 "R {} {} {} {} {} {count}\n",
@@ -373,6 +457,8 @@ impl Rollup {
     /// the prune cutoff.
     pub fn fold_text(&mut self, text: &str, ceiling: u64) -> bool {
         let floor = self.watermark;
+        let mut skip = self.floor();
+        let mut counted_at = Vec::<(u64, u64)>::new();
         let mut newest = None::<u64>;
         let mut oldest = None::<u64>;
         let mut oldest_above = None::<u64>;
@@ -385,9 +471,10 @@ impl Rollup {
             }
             newest = newest.max(Some(row.ts));
             oldest = Some(oldest.map_or(row.ts, |o| o.min(row.ts)));
-            if row.ts <= floor {
+            if skip.skips(row.ts, row.digest) {
                 continue;
             }
+            counted_at.push((row.ts, row.digest));
             oldest_above = Some(oldest_above.map_or(row.ts, |o: u64| o.min(row.ts)));
             if row.outcome == FOLD_FAILED {
                 newest_loss = newest_loss.max(Some(row.ts));
@@ -421,6 +508,21 @@ impl Rollup {
         let (Some(newest), Some(oldest)) = (newest, oldest) else {
             return false;
         };
+        if newest > floor {
+            self.folded_at_ts = newest;
+            self.folded_at.clear();
+        } else if self.folded_at_ts != floor {
+            self.folded_at_ts = floor;
+            self.folded_at.clear();
+        }
+        let at = self.folded_at_ts;
+        self.folded_at.extend(
+            counted_at
+                .iter()
+                .filter(|(ts, _)| *ts == at)
+                .map(|(_, digest)| *digest),
+        );
+        self.folded_at.truncate(MAX_EDGE);
         self.watermark = self.watermark.max(newest);
         self.covered_since.get_or_insert(oldest);
         self.cover_sessions(floor, oldest_above.unwrap_or(oldest), newest_loss);
@@ -757,9 +859,12 @@ pub fn load(journal_paths: &[PathBuf], rollup_path: &Path) -> Counted {
         }
         Err(failure) => (Rollup::default(), Some(Problem::Unreadable(failure))),
     };
-    let watermark = rollup.watermark;
+    let mut floor = rollup.floor();
     Counted {
-        journal: rows.into_iter().filter(|row| row.ts > watermark).collect(),
+        journal: rows
+            .into_iter()
+            .filter(|row| !floor.skips(row.ts, row.digest))
+            .collect(),
         rollup,
         problem,
     }
@@ -1894,5 +1999,123 @@ mod tests {
         }
         assert_eq!(one.sessions, three.sessions);
         assert_eq!(one.session_cover, three.session_cover);
+    }
+
+    /// Records of one second told apart by their excerpt.
+    fn same_second(ts: u64, tags: &[&str]) -> String {
+        let mut text = format!("{}\n", journal::FORMAT);
+        for tag in tags {
+            text.push_str(&format!(
+                "F {ts} r deny denied sess repo default arm=live {tag}\n"
+            ));
+        }
+        text
+    }
+
+    #[test]
+    fn a_second_split_across_a_rotation_counts_each_record_once() {
+        let dir = scratch("split");
+        let rollup = dir.join("rollup.log");
+        let (older, newer) = (dir.join("journal.log.10"), dir.join("journal.log.9"));
+        fs::write(&older, same_second(TUESDAY, &["a"])).unwrap();
+        fs::write(&newer, same_second(TUESDAY, &["b"])).unwrap();
+
+        fold_generation(&older, &rollup).expect("fold older");
+        // The older generation is deleted by the rotation; the newer one is not
+        // folded yet. Its record is at W and was never counted.
+        let seen = crate::journal::tally_in(
+            std::slice::from_ref(&newer),
+            &rollup,
+            30 * SECONDS_PER_DAY,
+            TUESDAY + SECONDS_PER_DAY,
+        );
+        assert_eq!(
+            seen["r"].denied, 2,
+            "one rolled up, one still in the journal"
+        );
+
+        fold_generation(&newer, &rollup).expect("fold newer");
+        assert_eq!(live_count(&load(&rollup), "r"), 2);
+        // A crash re-folds both generations: nothing counts twice.
+        fold_generation(&older, &rollup).expect("refold older");
+        fold_generation(&newer, &rollup).expect("refold newer");
+        let after = load(&rollup);
+        assert_eq!(live_count(&after, "r"), 2);
+        assert_eq!(after.folded_at.len(), 2, "a re-fold leaves E unchanged");
+        let seen = crate::journal::tally_in(
+            &[older, newer],
+            &rollup,
+            30 * SECONDS_PER_DAY,
+            TUESDAY + SECONDS_PER_DAY,
+        );
+        assert_eq!(seen["r"].denied, 2, "both folded, none counted again");
+        let _ = fs::remove_dir_all(&dir); // scratch cleanup
+    }
+
+    #[test]
+    fn two_identical_lines_at_the_watermark_count_once() {
+        let dir = scratch("twins");
+        let rollup = dir.join("rollup.log");
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        fs::write(&a, same_second(TUESDAY, &["x"])).unwrap();
+        fs::write(&b, same_second(TUESDAY, &["x"])).unwrap();
+        fold_generation(&a, &rollup).expect("fold a");
+        // E holds one digest of the line, so one of two identical lines is skipped.
+        fold_generation(&b, &rollup).expect("fold b");
+        assert_eq!(live_count(&load(&rollup), "r"), 1);
+        let _ = fs::remove_dir_all(&dir); // scratch cleanup
+    }
+
+    #[test]
+    fn e_keeps_at_most_the_cap_and_the_rest_count() {
+        let dir = scratch("cap");
+        let rollup = dir.join("rollup.log");
+        let gen = dir.join("gen");
+        let tags: Vec<String> = (0..300).map(|i| format!("t{i}")).collect();
+        let refs: Vec<&str> = tags.iter().map(String::as_str).collect();
+        fs::write(&gen, same_second(TUESDAY, &refs)).unwrap();
+        fold_generation(&gen, &rollup).expect("fold");
+        let after = load(&rollup);
+        assert_eq!(live_count(&after, "r"), 300);
+        assert_eq!(after.folded_at.len(), MAX_EDGE);
+        let line = |i: usize| format!("F {TUESDAY} r deny denied sess repo default arm=live t{i}");
+        assert_eq!(
+            after.folded_at[0],
+            crate::owner::fnv1a64(line(0).as_bytes())
+        );
+        assert_eq!(
+            after.folded_at[MAX_EDGE - 1],
+            crate::owner::fnv1a64(line(MAX_EDGE - 1).as_bytes())
+        );
+        let _ = fs::remove_dir_all(&dir); // scratch cleanup
+    }
+
+    #[test]
+    fn e_is_ignored_once_an_older_binary_moved_w_and_a_bad_e_is_dropped() {
+        let stale = format!("{FORMAT}\nW {}\nE {TUESDAY} 1f\n", TUESDAY + 9);
+        let Loaded::Rollup(rollup) = parse(&stale) else {
+            panic!("rollup")
+        };
+        assert!(rollup.floor().pending.is_empty(), "E names another second");
+        assert!(
+            !rollup.render().contains("\nE "),
+            "a stale E is not written back"
+        );
+
+        let Loaded::Rollup(bad) = parse(&format!("{FORMAT}\nW {TUESDAY}\nE {TUESDAY} zz\n")) else {
+            panic!("rollup")
+        };
+        assert!(
+            bad.carried.is_empty(),
+            "a malformed E is dropped, not carried"
+        );
+        assert!(!bad.render().contains("\nE "));
+
+        let Loaded::Rollup(good) = parse(&format!("{FORMAT}\nW {TUESDAY}\nE {TUESDAY} 1f a\n"))
+        else {
+            panic!("rollup")
+        };
+        assert_eq!(good.floor().pending, vec![0x1f, 0xa]);
+        assert!(good.render().contains(&format!("\nE {TUESDAY} 1f a\n")));
     }
 }
