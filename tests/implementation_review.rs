@@ -678,7 +678,7 @@ fn a_code_change_after_the_review_is_stale_even_once_the_branch_is_published() {
         "names both trees: {text}"
     );
     assert!(
-        text.contains("tree-sha --block"),
+        text.contains("review-brief"),
         "the remedy names the next step: {text}"
     );
     let line = w.last_line();
@@ -701,7 +701,7 @@ fn a_missing_review_is_advised_and_a_branch_without_a_plan_is_not() {
         text.contains("no implementation review of app tree"),
         "{text}"
     );
-    assert!(text.contains("tree-sha --block"), "{text}");
+    assert!(text.contains("review-brief"), "{text}");
     assert!(w
         .last_line()
         .contains(&format!("tree={} review=missing verdict=-", &tree[..12])));
@@ -1060,7 +1060,7 @@ fn the_stance_ladder_observe_says_nothing_and_deny_holds_a_missing_review() {
     match w.push(&repo, "s1", Some(&empty)) {
         Said::Deny(text) => {
             assert!(text.contains(&tree[..12]), "names the tree: {text}");
-            assert!(text.contains("tree-sha --block"), "and the remedy: {text}");
+            assert!(text.contains("review-brief"), "and the remedy: {text}");
         }
         other => panic!("expected a refusal, got {other:?}"),
     }
@@ -1759,7 +1759,7 @@ fn a_land_is_held_like_a_push_until_it_is_reviewed() {
     match w.push_cmd(&repo, "s1", Some(&empty), "amont land --json") {
         Said::Deny(text) => {
             assert!(text.contains(&tree[..12]), "names the tree: {text}");
-            assert!(text.contains("tree-sha --block"), "and the remedy: {text}");
+            assert!(text.contains("review-brief"), "and the remedy: {text}");
         }
         other => panic!("an unreviewed land must be held, got {other:?}"),
     }
@@ -1811,17 +1811,67 @@ fn a_land_shape_that_cannot_be_read_is_held_under_deny_and_names_the_one_that_is
         "timeout 60 amont land",
     ] {
         match w.push_cmd(&repo, "s1", Some(&empty), cmd) {
-            Said::Deny(text) => assert!(
-                text.contains("cannot be read") && text.contains("amont land [--json] [--force]"),
-                "{cmd}: names the shape that is read: {text}"
-            ),
+            Said::Deny(text) => {
+                assert!(
+                    text.contains("cannot be read")
+                        && text.contains("amont land [--json] [--force]"),
+                    "{cmd}: names the shape that is read: {text}"
+                );
+                // The remedy is the land run readably, never the review
+                // steps: nothing is known yet to need a review.
+                assert!(
+                    text.contains("Run the land as its own call")
+                        && text.contains("&& amont land`"),
+                    "{cmd}: names the land to run alone: {text}"
+                );
+                assert!(
+                    !text.contains("review-brief") && !text.contains("worktree-task F4b"),
+                    "{cmd}: not told to launch a review: {text}"
+                );
+            }
             other => panic!("{cmd} must be held, got {other:?}"),
         }
     }
     let id = w.id();
-    match w.bash_event("PreToolUse", &repo, &id, "amont land", true, Some(&empty)) {
-        Said::Deny(text) => assert!(text.contains("background"), "{text}"),
+    match w.bash_event(
+        "PreToolUse",
+        &repo,
+        &id,
+        "amont land --json",
+        true,
+        Some(&empty),
+    ) {
+        Said::Deny(text) => {
+            assert!(text.contains("background"), "{text}");
+            assert!(
+                text.contains("&& amont land --detach --json`")
+                    && text.contains("amont land --wait <receipt>"),
+                "a background land is pointed at the detached one: {text}"
+            );
+        }
         other => panic!("a background land must be held, got {other:?}"),
+    }
+    // A wrapped wait publishes nothing: it is answered with the bare wait,
+    // never with a land, and a flag outside the readable set is never
+    // dropped into a different command.
+    match w.push_cmd(
+        &repo,
+        "s1",
+        Some(&empty),
+        "timeout 60 amont land --wait /tmp/r.json",
+    ) {
+        Said::Deny(text) => assert!(
+            text.contains("`amont land --wait '/tmp/r.json'`") && !text.contains("&& amont land"),
+            "a wait is answered with the wait: {text}"
+        ),
+        other => panic!("a wrapped wait is held as a shape, got {other:?}"),
+    }
+    match w.push_cmd(&repo, "s1", Some(&empty), "amont land --frobnicate; true") {
+        Said::Deny(text) => assert!(
+            text.contains("Run the land alone in its own call") && !text.contains("&& amont land`"),
+            "an unknown flag gets the shape, not a rebuilt command: {text}"
+        ),
+        other => panic!("{other:?}"),
     }
 }
 
@@ -3529,6 +3579,14 @@ fn a_declared_profile_needs_its_own_review_and_the_two_never_stand_for_each_othe
             "missing code review of app tree {}: code-review-backend (declared in {PLAN_REL}). Launch them on this tree, or narrow ## Code review with a reason.",
             &tree[..12]
         )),
+        "{text}"
+    );
+    // And each missing agent's brief, ready to run on this repository. The
+    // directory is git's own spelling of it (forward slashes on Windows, a
+    // resolved /private on macOS), so only its last component is compared.
+    assert!(
+        text.contains("Their briefs: `greenbelay review-brief -C '")
+            && text.contains("/app' --profile backend`."),
         "{text}"
     );
     assert!(!profile_pass_file(&w, "backend", "app", &tree).exists());

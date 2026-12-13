@@ -123,15 +123,17 @@ fn confirm(context: &Context, _finding: &Finding) -> Confirmed {
     match judge_push(context, cmd, stance) {
         Judged::Decline(why) => Confirmed::No(why),
         // Every case carries its own text: the finding's remedy is replaced.
-        Judged::Say { reason, excerpt } | Judged::Profiles { reason, excerpt } => {
-            Confirmed::YesSaying {
-                remedy: Some(String::new()),
-                floor: None,
-                ceiling: None,
-                reason,
-                excerpt,
-            }
-        }
+        Judged::Say { reason, excerpt }
+        | Judged::Profiles { reason, excerpt }
+        | Judged::Unreadable {
+            reason, excerpt, ..
+        } => Confirmed::YesSaying {
+            remedy: Some(String::new()),
+            floor: None,
+            ceiling: None,
+            reason,
+            excerpt,
+        },
         // The agent cannot be launched here: advice, never a hold.
         Judged::Gap { reason, excerpt } => Confirmed::YesSaying {
             remedy: Some(String::new()),
