@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v6.32.0
+
+patch: a push the `implementation-review` hook cannot read now gets a remedy that fits the refusal instead of "launch an implementation review": rerun the land alone in the foreground, use the detached land for a background one, the bare wait for a wrapped wait, and never a rebuilt command that would drop a flag. A missing code review names each profile's `review-brief --profile` command, and the main remedy names `review-brief` instead of `tree-sha --block`. What is refused is unchanged.
+
 patch: clear-relay says so when an answer's last line opens `safe to /clear; next:` but does not arm (no backticks around the prompt, an empty prompt, or over 2000 characters): one `near-miss` log entry with the reason and a toast, and nothing armed. The line's grammar is unchanged (follow-ups f70).
 
 minor: `greenbelay rulings [--json]` names the ruling files (`<config dir>/greenbelay/rulings/<repo>.jsonl`), one path per line, or `{"schema": 1, "files": [...]}`, sorted; read only (no file is opened), none and exit 0 when there are none, exit 1 when the directory cannot be listed. It is the published query the weekly retro reads instead of globbing the directory (decisions ADR-0088, follow-ups f220/f223). Documented in `docs/implementation-review.md`.
