@@ -255,27 +255,31 @@ type Reader = fn(BufReader<std::fs::File>, &str) -> Vec<Completed>;
 /// The bytes every transcript that reviewed `plan` holds: a review block
 /// reads `<<<PLAN path=<plan> sha=…`, and `plan_review::parse_blocks` takes
 /// the path as the text between `path=` and the last ` sha=`. `None` when
-/// the path is not plain printable ASCII without `"` or `\`: such a path
-/// may be written escaped (`\uXXXX`, or twice in a nested JSON string), so
-/// no byte string stands for it and every file is parsed.
+/// the path is not plain printable ASCII, or holds `"`, `\`, `<`, `>` or
+/// `&`: such a path may be written escaped (`\uXXXX`, twice in a nested
+/// JSON string, or by an HTML-safe encoder), so no byte string stands for
+/// it and every file is parsed. Assumed of the transcript writer (Claude
+/// Code's `JSON.stringify`): `/` is written as itself, never `\/`.
 fn needle(plan: &str) -> Option<Vec<u8>> {
     plan.bytes()
-        .all(|b| (b' '..=b'~').contains(&b) && b != b'"' && b != b'\\')
+        .all(|b| (b' '..=b'~').contains(&b) && !b"\"\\<>&".contains(&b))
         .then(|| format!("path={plan} sha=").into_bytes())
 }
 
-/// The chunk [`holds`] reads at a time: one reused buffer, so memory stays
-/// bounded whatever the transcript's size.
+/// The most [`holds`] reads at a time: one buffer per file, so memory
+/// stays bounded whatever the transcript's size.
 const CHUNK: usize = 1 << 20;
 
-/// Whether `src` contains `needle` (not empty: `needle` never builds one), read into one buffer of
-/// [`CHUNK`] plus `needle.len() - 1` bytes: after each read the last
-/// `needle.len() - 1` bytes are carried to the front, so a match across two
-/// reads of any size is found. `Interrupted` is retried; any other read
-/// error is returned as it is.
-fn holds(mut src: impl Read, needle: &[u8]) -> std::io::Result<bool> {
-    let keep = needle.len() - 1;
-    let mut buf = vec![0u8; CHUNK + keep];
+/// Whether `src` contains `needle`, which is not empty. One buffer of
+/// `size` (the file's length, clamped to 4 KiB..[`CHUNK`]) plus
+/// `needle.len() - 1` bytes: after each read the last `needle.len() - 1`
+/// bytes are carried to the front, so a match across two reads of any size
+/// is found. `Interrupted` is retried; any other read error is returned.
+fn holds(mut src: impl Read, needle: &[u8], size: u64) -> std::io::Result<bool> {
+    debug_assert!(!needle.is_empty());
+    let keep = needle.len().saturating_sub(1);
+    let room = usize::try_from(size).unwrap_or(CHUNK).clamp(4096, CHUNK);
+    let mut buf = vec![0u8; room + keep];
     let mut len = 0;
     loop {
         let n = match src.read(&mut buf[len..]) {
@@ -324,11 +328,17 @@ fn collect(transcript: &Path, plan: &str, completed: Reader) -> std::io::Result<
     // a file that cannot hold a review block of `plan` is skipped unparsed.
     // One open: the search and the parse read the same file, rewound. Only
     // a regular file is searched; a FIFO or other stream cannot be rewound
-    // and is parsed as before.
+    // and is parsed as before. A read error during the search parses the
+    // file as before too, so the search adds no way to fail.
     let mut file = std::fs::File::open(transcript)?;
     if let Some(needle) = needle(plan) {
-        if file.metadata()?.is_file() {
-            if !holds(&file, &needle)? {
+        if let Some(size) = file
+            .metadata()
+            .ok()
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+        {
+            if let Ok(false) = holds(&file, &needle, size) {
                 return Ok(Vec::new());
             }
             std::io::Seek::rewind(&mut file)?;
@@ -437,7 +447,9 @@ pub(crate) fn discover(
         }
     };
     // With no current-body review every file is read, but `collect` parses
-    // only those whose bytes name the plan in a review block (f172).
+    // only those whose bytes name the plan in a review block (f172). Measured
+    // 2026-12-13 on 6,752 files (3.1 GB): 9-10 s user+sys against 26 s
+    // parsing all, and against 10 s for the 1,166 top-level files alone.
     // Newest first: a plan reviewed by the session that is still running is
     // found at the top, and once a current-body review is in hand every older
     // file is skipped unread (the side layout makes thousands of them).
@@ -1791,6 +1803,7 @@ mod tests {
             Vec::new()
         }
         let dir = std::env::temp_dir().join(format!("gb-f172-spy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let plan = "/p/docs/plans/x.md";
         let other = dir.join("other.jsonl");
@@ -1834,6 +1847,9 @@ mod tests {
             Some(&b"path=/a b/x.md sha="[..])
         );
         for escaped in [
+            "/a<b.md",
+            "/a>b.md",
+            "/a&b.md",
             "/a\"b.md",
             "/a\\b.md",
             "/a\tb.md",
@@ -1846,7 +1862,7 @@ mod tests {
 
     /// Reads at most `step` bytes per call, interrupting every other call.
     struct Dribble<'a> {
-        data: &'a [u8],
+        remaining: &'a [u8],
         step: usize,
         interrupt: bool,
     }
@@ -1857,9 +1873,9 @@ mod tests {
             if self.interrupt {
                 return Err(std::io::ErrorKind::Interrupted.into());
             }
-            let n = self.step.min(out.len()).min(self.data.len());
-            out[..n].copy_from_slice(&self.data[..n]);
-            self.data = &self.data[n..];
+            let n = self.step.min(out.len()).min(self.remaining.len());
+            out[..n].copy_from_slice(&self.remaining[..n]);
+            self.remaining = &self.remaining[n..];
             Ok(n)
         }
     }
@@ -1869,31 +1885,74 @@ mod tests {
         use super::{holds, CHUNK};
         let needle = b"path=/p/x.md sha=";
         // Straddles the first chunk's end.
-        let mut data = vec![b'.'; CHUNK - 5];
-        data.extend_from_slice(needle);
-        data.extend_from_slice(&[b'.'; 100]);
+        let mut transcript_bytes = vec![b'.'; CHUNK - 5];
+        transcript_bytes.extend_from_slice(needle);
+        transcript_bytes.extend_from_slice(&[b'.'; 100]);
+        let size = transcript_bytes.len() as u64;
         for step in [1, 7, CHUNK, 2 * CHUNK] {
             let r = Dribble {
-                data: &data,
+                remaining: &transcript_bytes,
                 step,
                 interrupt: false,
             };
-            assert!(holds(r, needle).unwrap(), "step {step}");
+            assert!(holds(r, needle, size).unwrap(), "step {step}");
         }
         // A near miss at the boundary, and a file shorter than the needle.
         let mut miss = vec![b'.'; CHUNK - 5];
         miss.extend_from_slice(&needle[..needle.len() - 1]);
         miss.push(b'!');
-        for data in [&miss[..], &needle[..3]] {
+        for haystack in [&miss[..], &needle[..3]] {
             for step in [1, CHUNK] {
                 let r = Dribble {
-                    data,
+                    remaining: haystack,
                     step,
                     interrupt: false,
                 };
-                assert!(!holds(r, needle).unwrap(), "step {step}");
+                assert!(
+                    !holds(r, needle, haystack.len() as u64).unwrap(),
+                    "step {step}"
+                );
             }
         }
+    }
+
+    /// f172 Escapes: a plan path with no needle turns the filter off, so a
+    /// file without its block is still parsed.
+    #[test]
+    fn a_plan_path_without_a_needle_parses_every_file() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static PARSED: AtomicBool = AtomicBool::new(false);
+        fn spy(
+            _: std::io::BufReader<std::fs::File>,
+            _: &str,
+        ) -> Vec<crate::plan_review::Completed> {
+            PARSED.store(true, Ordering::SeqCst);
+            Vec::new()
+        }
+        let dir = std::env::temp_dir().join(format!("gb-f172-esc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("t.jsonl");
+        std::fs::write(&file, "{\"text\":\"nothing here\"}\n").unwrap();
+        for plan in ["/p/caf\u{e9}.md", "/p/a\"b.md"] {
+            PARSED.store(false, Ordering::SeqCst);
+            assert!(super::collect(&file, plan, spy).unwrap().is_empty());
+            assert!(PARSED.load(Ordering::SeqCst), "{plan:?} was not parsed");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A read error during the search is returned; `collect` then parses the
+    /// file as before rather than failing on it.
+    #[test]
+    fn a_failing_read_is_returned_by_the_search() {
+        struct Broken;
+        impl std::io::Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::Other.into())
+            }
+        }
+        assert!(super::holds(Broken, b"path=", 10).is_err());
     }
 
     #[test]
