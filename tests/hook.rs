@@ -5805,8 +5805,7 @@ fn send_at_stances(payload: &str, stances: &[(&str, &str)]) -> Reply {
         HostSlot::Free,
         &[("SHELL", "/bin/zsh")],
     );
-    // Best effort: the next call writes the file again, so a leftover is harmless.
-    std::fs::remove_file(&config).ok();
+    std::fs::remove_file(&config).ok(); // best effort: the next call writes the file again
     reply
 }
 
@@ -5939,6 +5938,7 @@ fn a_fix_on_a_rule_without_a_rewriter_refuses() {
 #[test]
 fn a_rule_not_yet_at_fix_journals_would_fix() {
     for stance in ["observe", "advise", "deny"] {
+        let before = journal_count("equals-separator", stance, "would-fix");
         let reply = send_at_stance(
             &bash_in_mode("cat a; echo ===; cat b", "default"),
             "equals-separator",
@@ -5949,13 +5949,10 @@ fn a_rule_not_yet_at_fix_journals_would_fix() {
             "{stance}: {}",
             reply.stdout
         );
-        let journal = std::fs::read_to_string(home().join("greenbelay/journal.log"))
-            .expect("the journal was written");
-        assert!(
-            journal.lines().any(|l| l.contains("equals-separator")
-                && l.contains(stance)
-                && l.contains("would-fix")),
-            "{stance}: {journal}"
+        assert_eq!(
+            journal_count("equals-separator", stance, "would-fix"),
+            before + 1,
+            "{stance}"
         );
     }
 }

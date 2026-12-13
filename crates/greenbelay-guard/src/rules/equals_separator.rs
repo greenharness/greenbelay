@@ -71,22 +71,24 @@ fn rewrite(command: &str, dialect: Dialect) -> Option<String> {
     let parsed = crate::shell::lex(command);
     let mut edits = Vec::new();
     for cmd in parsed.judgeable() {
-        for w in bare_equals_words(cmd) {
+        for word in bare_equals_words(cmd) {
             // `=ls -l` is the deliberate zsh form (the path of `ls`), and `=(…)`
             // is process substitution: quoting either would break a command
             // that works, so leave both to the refusal.
-            if w.raw != w.text || cmd.program() == Some(w.text.as_str()) || w.text.starts_with("=(")
+            if word.raw != word.text
+                || cmd.program() == Some(word.text.as_str())
+                || word.text.starts_with("=(")
             {
                 return None;
             }
-            let with = if w.text == "==" && is_posix_test(cmd) {
+            let with = if word.text == "==" && is_posix_test(cmd) {
                 String::from("=")
             } else {
-                rewrite::single_quote(&w.text)
+                rewrite::single_quote(&word.text)
             };
             edits.push(Edit {
-                span: w.at..w.at + w.raw.len(),
-                was: w.raw.clone(),
+                span: word.at..word.at + word.raw.len(),
+                was: word.raw.clone(),
                 with,
             });
         }
@@ -97,11 +99,11 @@ fn rewrite(command: &str, dialect: Dialect) -> Option<String> {
     let fixed = rewrite::apply(command, edits)?;
     let after = crate::shell::lex(&fixed);
     // `==` and `=` are the same comparison to `[`, so they are one word here.
-    let text = |cmd: &Simple, w: &Word| {
-        if w.text == "==" && is_posix_test(cmd) {
+    let text = |cmd: &Simple, word: &Word| {
+        if word.text == "==" && is_posix_test(cmd) {
             String::from("=")
         } else {
-            w.text.clone()
+            word.text.clone()
         }
     };
     (examine(&after).is_none() && rewrite::argv(&parsed, text) == rewrite::argv(&after, text))

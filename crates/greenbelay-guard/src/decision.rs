@@ -274,13 +274,16 @@ fn clamp(text: &str) -> String {
 pub fn with_field(
     tool_input: &serde_json::Value,
     field: &str,
-    value: &str,
+    replacement: &str,
 ) -> Option<serde_json::Value> {
     let serde_json::Value::Object(map) = tool_input else {
         return None;
     };
     let mut object = map.clone();
-    object.insert(field.to_string(), serde_json::Value::String(value.into()));
+    object.insert(
+        field.to_string(),
+        serde_json::Value::String(replacement.into()),
+    );
     Some(serde_json::Value::Object(object))
 }
 
