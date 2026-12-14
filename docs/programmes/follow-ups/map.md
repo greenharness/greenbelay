@@ -77,7 +77,17 @@ Reached when no ticket here is open.
   split second counts once across a rotation; the cap's silent truncation is
   [t44](t44-rollup-digest-cap-silent.md).
 
+- [t46](t46-macos-runner-waits.md): 61 of 692 macOS jobs in 30 days waited
+  over 5 min and 25 never got a runner (GitHub's arm64 capacity, not our load
+  or timeouts); a longer allowance or a second label does not help, CI needs
+  nothing, and a stalled release is [t47](t47-release-reruns-unacquired-macos.md) (#492).
+
 ## Handoff
+
+2026-12-14: t46 closed (#492): CI needs no change; a release whose macOS job
+was never given a runner stalled 3 times in 67 attempts. Filed t47 (rerun it
+once, automatically). Not filed: a Release `x86_64-apple-darwin` build on an
+Intel macOS runner, whose queue is unmeasured and which t46 only names.
 
 2026-12-13: t43 closed (#483): the roll-up's `E` line names the records folded
 at `W`, so each record in a split second counts once. Filed t44 (the 256-digest
