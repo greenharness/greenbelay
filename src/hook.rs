@@ -943,13 +943,12 @@ impl Fix {
     /// a bounded excerpt on one line, so the opt-out at the end always fits.
     fn note(&self) -> String {
         format!(
-            "{} fixed ({}): corrected {} to {}; to refuse instead, in this repository: git config {}{}.stance deny",
+            "{} fixed ({}): corrected {} to {}; {}",
             greenbelay_guard::names::BIN,
             self.rule.id,
             excerpt_of(&self.before),
             excerpt_of(&self.after),
-            greenbelay_guard::names::CONFIG_PREFIX,
-            self.rule.id,
+            decision::fix_opt_out(self.rule.id),
         )
     }
 }
@@ -3008,7 +3007,7 @@ fn on_agent(op: &crate::payload::AgentLaunch) -> Decision {
     let rule = &apm::RULE;
     let stance = crate::stance::resolve(rule);
     let project = agent_project(&op.cwd);
-    let journal_as = |outcome: &str, excerpt: &str| {
+    let journal_at = |stance: Stance, outcome: &str, excerpt: &str| {
         journal::record(&journal::Entry {
             rule: rule.id,
             stance: stance.as_str(),
@@ -3031,7 +3030,8 @@ fn on_agent(op: &crate::payload::AgentLaunch) -> Decision {
     let definition = match read_definition(&path) {
         Ok(definition) => definition,
         Err(reason) => {
-            journal_as(
+            journal_at(
+                stance,
                 "silent",
                 &format!(
                     "{} definition_unreadable {}",
@@ -3061,27 +3061,34 @@ fn on_agent(op: &crate::payload::AgentLaunch) -> Decision {
     let rewritten = apm::fix_model(&definition).and_then(|model| {
         decision::with_field(&op.tool_input, "model", model).map(|input| (model, input))
     });
-    match (stance, rewritten) {
-        (Stance::Fix, Some((model, input))) => {
-            journal_as("fixed", &excerpt);
-            Decision::Rewrite {
-                input,
-                note: apm::fix_note(&op.subagent_type, model),
-                permission: decision::RewritePermission::for_mode(&op.permission_mode),
+    match stance {
+        Stance::Fix => match rewritten {
+            Some((model, input)) => {
+                journal_at(Stance::Fix, "fixed", &excerpt);
+                Decision::Rewrite {
+                    input,
+                    note: apm::fix_note(&op.subagent_type, model),
+                    permission: decision::RewritePermission::for_mode(&op.permission_mode),
+                }
             }
-        }
-        (stance, rewritten) => {
-            // Below `fix` the rule only records that it could have corrected
-            // the call, so the day the default moves to `fix` is chosen from
-            // data.
-            if stance != Stance::Fix && rewritten.is_some() {
-                journal_as("would-fix", &excerpt);
+            // Journalled as the refusal it is, as `on_bash` journals a fix
+            // it could not make.
+            None => {
+                journal_at(Stance::Deny, outcome_of(Stance::Deny), &excerpt);
+                Decision::Deny(apm::unfixable(&text, &definition))
             }
-            journal_as(outcome_of(stance), &excerpt);
+        },
+        // Below `fix` the rule only records that it could have corrected the
+        // call, so the day the default moves to `fix` is chosen from data.
+        Stance::Observe | Stance::Advise | Stance::Deny => {
+            if rewritten.is_some() {
+                journal_at(stance, "would-fix", &excerpt);
+            }
+            journal_at(stance, outcome_of(stance), &excerpt);
             match stance {
                 Stance::Observe => Decision::Silent,
                 Stance::Advise => Decision::Advise(text),
-                Stance::Deny | Stance::Fix => Decision::Deny(text),
+                Stance::Fix | Stance::Deny => Decision::Deny(text),
             }
         }
     }

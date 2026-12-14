@@ -127,7 +127,7 @@ pub fn judge(
 /// The values the Agent tool takes in `model`. A preference outside them is
 /// not written into the call, where it would fail the launch: the rule
 /// refuses with its advice instead.
-pub const ACCEPTED_MODELS: &[&str] = &["sonnet", "opus", "haiku", "fable"];
+const ACCEPTED_MODELS: &[&str] = &["sonnet", "opus", "haiku", "fable"];
 
 /// The model a rewrite sets: the definition's preference, when it is one the
 /// tool takes. Call it only where [`judge`] fired.
@@ -138,20 +138,32 @@ pub fn fix_model(definition: &Definition) -> Option<&str> {
         .filter(|model| ACCEPTED_MODELS.contains(model))
 }
 
-/// What the model reads after a rewrite: the model chosen, the way out when
-/// that model is unavailable (without it the fallback launch would be
-/// rewritten again), and how to have the refusal back. Worded for both
+/// What the model reads after a rewrite: what was done first, then the way
+/// out when that model is unavailable (without it the fallback launch would
+/// be rewritten again), then how to have the refusal back. Worded for both
 /// `allow` and `ask`.
 pub fn fix_note(subagent_type: &str, model: &str) -> String {
     format!(
-        "{bin} fixed ({id}): set model: \"{model}\" on this {subagent_type} launch, its \
-         preferred-model; if {model} is unavailable, relaunch without model and make the \
-         prompt's first line exactly: model-fallback: {model} -> root (<why>); to refuse \
-         instead, in this repository: git config {prefix}{id}.stance deny",
+        "{bin} fixed ({id}): set model: \"{model}\" on this {subagent_type} launch (its \
+         preferred-model). If {model} is unavailable, relaunch without model and start the \
+         prompt with the line: model-fallback: {model} -> root (<reason>); {opt_out}",
         bin = crate::names::BIN,
         id = RULE.id,
-        prefix = crate::names::CONFIG_PREFIX,
+        opt_out = crate::decision::fix_opt_out(RULE.id),
     )
+}
+
+/// The refusal at stance `fix` when no rewrite could be made: [`judge`]'s
+/// advice, plus why the preference was not set when the tool does not take it.
+pub fn unfixable(advice: &str, definition: &Definition) -> String {
+    match definition.preferred_model.as_deref() {
+        Some(preferred) if fix_model(definition).is_none() => format!(
+            "{advice} The preferred-model \"{preferred}\" is not one the Agent tool takes ({}), \
+             so it was not set: correct the definition.",
+            ACCEPTED_MODELS.join(", ")
+        ),
+        _ => advice.to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -161,8 +173,8 @@ mod tests {
     #[test]
     fn a_fix_sets_only_a_model_the_tool_takes() {
         for model in ACCEPTED_MODELS {
-            let d = definition(Some("inherit"), Some(model));
-            assert_eq!(fix_model(&d), Some(*model));
+            let inheriting = definition(Some("inherit"), Some(model));
+            assert_eq!(fix_model(&inheriting), Some(*model));
         }
         for model in ["opus-4", "Opus", "claude-opus-5-5", ""] {
             assert_eq!(fix_model(&definition(Some("inherit"), Some(model))), None);
@@ -174,11 +186,22 @@ mod tests {
         assert_eq!(
             fix_note("impl-review", "opus"),
             "greenbelay fixed (agent-preferred-model): set model: \"opus\" on this impl-review \
-             launch, its preferred-model; if opus is unavailable, relaunch without model and \
-             make the prompt's first line exactly: model-fallback: opus -> root (<why>); to \
-             refuse instead, in this repository: git config \
-             greenbelay.agent-preferred-model.stance deny"
+             launch (its preferred-model). If opus is unavailable, relaunch without model and \
+             start the prompt with the line: model-fallback: opus -> root (<reason>); to \
+             refuse instead: git config --global greenbelay.agent-preferred-model.stance deny"
         );
+    }
+
+    #[test]
+    fn an_unfixable_preference_says_why_it_was_not_set() {
+        let odd = definition(Some("inherit"), Some("opus-9"));
+        assert_eq!(
+            unfixable("advice.", &odd),
+            "advice. The preferred-model \"opus-9\" is not one the Agent tool takes (sonnet, \
+             opus, haiku, fable), so it was not set: correct the definition."
+        );
+        let usable = definition(Some("inherit"), Some("opus"));
+        assert_eq!(unfixable("advice.", &usable), "advice.");
     }
 
     fn definition(model: Option<&str>, preferred: Option<&str>) -> Definition {

@@ -5847,7 +5847,7 @@ fn a_fixed_glob_runs_corrected_with_every_other_field_kept() {
     let note = reply.reason();
     assert!(note.contains("fixed (glob-in-flag-value)"), "{note}");
     assert!(
-        note.contains("greenbelay.glob-in-flag-value.stance deny"),
+        note.contains("git config --global greenbelay.glob-in-flag-value.stance deny"),
         "{note}"
     );
 }
@@ -6073,7 +6073,7 @@ fn a_long_command_keeps_the_opt_out_in_the_note() {
     );
     let note = reply.reason();
     assert!(
-        note.contains("greenbelay.equals-separator.stance deny"),
+        note.contains("git config --global greenbelay.equals-separator.stance deny"),
         "{note}"
     );
     assert!(!note.contains('\n'), "{note}");
@@ -6083,6 +6083,19 @@ fn a_long_command_keeps_the_opt_out_in_the_note() {
 /// rewrite must not lose, and `agent-preferred-model` held at `stance`.
 #[cfg(unix)]
 fn agent_at_stance(
+    subagent_type: &str,
+    model: Option<&str>,
+    prompt: &str,
+    mode: &str,
+    stance: &str,
+) -> Reply {
+    launch_at_stance("Agent", subagent_type, model, prompt, mode, stance)
+}
+
+/// `agent_at_stance` for either launch tool, `Agent` or its `Task` alias.
+#[cfg(unix)]
+fn launch_at_stance(
+    tool: &str,
     subagent_type: &str,
     model: Option<&str>,
     prompt: &str,
@@ -6101,7 +6114,7 @@ fn agent_at_stance(
     }
     let payload = serde_json::json!({
         "hook_event_name": "PreToolUse",
-        "tool_name": "Agent",
+        "tool_name": tool,
         "tool_input": input,
         "session_id": "apmfix01",
         "permission_mode": mode,
@@ -6117,7 +6130,21 @@ fn agent_at_stance(
 #[test]
 fn a_fixed_agent_launch_sets_the_preferred_model_and_keeps_every_field() {
     preferred_inherit("apm-fix");
-    let reply = agent_at_stance("apm-fix", None, "review it", "bypassPermissions", "fix");
+    for tool in ["Agent", "Task"] {
+        let reply = launch_at_stance(
+            tool,
+            "apm-fix",
+            None,
+            "review it",
+            "bypassPermissions",
+            "fix",
+        );
+        a_fixed_launch_keeps_every_field(&reply);
+    }
+}
+
+#[cfg(unix)]
+fn a_fixed_launch_keeps_every_field(reply: &Reply) {
     assert_eq!(reply.code, 0);
     assert_eq!(
         reply.decision().as_deref(),
@@ -6126,7 +6153,7 @@ fn a_fixed_agent_launch_sets_the_preferred_model_and_keeps_every_field() {
         reply.stdout
     );
     assert_eq!(
-        updated_input(&reply),
+        updated_input(reply),
         serde_json::json!({
             "description": "review",
             "subagent_type": "apm-fix",
@@ -6145,7 +6172,7 @@ fn a_fixed_agent_launch_sets_the_preferred_model_and_keeps_every_field() {
     );
     assert!(note.contains("model-fallback: opus -> root"), "{note}");
     assert!(
-        note.ends_with("git config greenbelay.agent-preferred-model.stance deny"),
+        note.ends_with("git config --global greenbelay.agent-preferred-model.stance deny"),
         "{note}"
     );
 }
@@ -6203,6 +6230,7 @@ fn a_fix_with_a_model_the_tool_does_not_take_refuses() {
         "apm-fix-odd",
         "---\nmodel: inherit\npreferred-model: opus-9\n---\n",
     );
+    let before = journal_count("apm-fix-odd prefers opus-9", "deny", "denied");
     let reply = agent_at_stance("apm-fix-odd", None, "x", "bypassPermissions", "fix");
     assert_eq!(
         reply.decision().as_deref(),
@@ -6211,6 +6239,18 @@ fn a_fix_with_a_model_the_tool_does_not_take_refuses() {
         reply.stdout
     );
     assert!(!reply.stdout.contains("updatedInput"), "{}", reply.stdout);
+    assert!(
+        reply
+            .reason()
+            .contains("The preferred-model \"opus-9\" is not one the Agent tool takes"),
+        "{}",
+        reply.reason()
+    );
+    // Journalled as a refusal, as `on_bash` journals a fix it could not make.
+    assert_eq!(
+        journal_count("apm-fix-odd prefers opus-9", "deny", "denied"),
+        before + 1
+    );
 }
 
 /// Below `fix` the agent rule journals what it would have corrected and

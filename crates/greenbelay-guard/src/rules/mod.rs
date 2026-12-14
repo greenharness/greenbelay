@@ -157,8 +157,8 @@ impl Stance {
         }
     }
 
-    /// Whether a finding at this stance stops the call when it is not
-    /// corrected: `deny`, and `fix` where no rewrite was made.
+    /// Whether a finding at this stance may stop the call: always at `deny`,
+    /// and at `fix`, which refuses whenever its rewrite cannot be made.
     pub fn refuses(self) -> bool {
         match self {
             Stance::Observe | Stance::Advise => false,
