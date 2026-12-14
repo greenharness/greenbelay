@@ -84,6 +84,10 @@ Reached when no ticket here is open.
 
 ## Handoff
 
+2026-12-14: filed t51 (pipe-to-tail should exempt `--help`) and t52 (`fixed`
+rows are counted only by `status`; the reports need them before any default
+moves to `fix`), from greenbelay #503, PR (c) of the fix-stance plan.
+
 2026-12-14: filed t50 (the `marker_changed()` calls in `migrate.rs` that
 #497 added have no test) from blue-factory t89's closure.
 
