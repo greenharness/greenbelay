@@ -5992,6 +5992,30 @@ fn a_fix_asks_in_every_mode_but_bypass() {
     }
 }
 
+/// In `dontAsk` nobody can answer a prompt: the fix is a refusal that says
+/// what was corrected, never `ask` and never `updatedInput`.
+#[cfg(unix)]
+#[test]
+fn a_fix_refuses_with_its_reason_in_dont_ask() {
+    let reply = send_at_stance(
+        &bash_in_mode("cat a; echo ===; cat b", "dontAsk"),
+        "equals-separator",
+        "fix",
+    );
+    assert_eq!(
+        reply.decision().as_deref(),
+        Some("deny"),
+        "{}",
+        reply.stdout
+    );
+    assert!(
+        reply.stdout.contains("equals-separator"),
+        "{}",
+        reply.stdout
+    );
+    assert!(!reply.stdout.contains("updatedInput"), "{}", reply.stdout);
+}
+
 /// No other path emits `allow` or `updatedInput`: the same calls at the
 /// stances the rules ship with, and at an explicit `deny`.
 #[cfg(unix)]
@@ -6313,6 +6337,22 @@ fn a_fixed_agent_launch_asks_in_every_mode_but_bypass() {
             "mode {mode}"
         );
     }
+}
+
+/// In `dontAsk` a fixed Agent launch is refused with the fix note.
+#[cfg(unix)]
+#[test]
+fn a_fixed_agent_launch_refuses_in_dont_ask() {
+    preferred_inherit("apm-fix-dontask");
+    let reply = agent_at_stance("apm-fix-dontask", None, "x", "dontAsk", "fix");
+    assert!(reply.stdout.contains("opus"), "{}", reply.stdout);
+    assert_eq!(
+        reply.decision().as_deref(),
+        Some("deny"),
+        "{}",
+        reply.stdout
+    );
+    assert!(!reply.stdout.contains("updatedInput"), "{}", reply.stdout);
 }
 
 /// At `fix` the ways out still pass untouched: a call that names a model, a

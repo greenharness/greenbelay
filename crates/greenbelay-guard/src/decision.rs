@@ -26,7 +26,8 @@
 //! Claude Code to honour its `updatedInput`, and in `bypassPermissions` mode
 //! prompts are already off, so `allow` removes nothing. In every other mode
 //! the rewrite is sent as `ask`, so a corrected command never silences a
-//! prompt the person would have seen.
+//! prompt the person would have seen. In `dontAsk` no prompt can
+//! be answered, so the rewrite is a refusal carrying the fix note.
 
 use crate::names::BIN;
 use std::process::ExitCode;
@@ -46,15 +47,21 @@ pub enum RewritePermission {
     /// Every other mode: the person still answers the prompt, shown the
     /// corrected command.
     Ask,
+    /// `dontAsk`: no prompt can be answered, and an `ask` there is refused
+    /// with no reason. The call is refused here, with the rule's reason, so
+    /// the model sends the corrected call itself.
+    Refuse,
 }
 
 impl RewritePermission {
-    /// `Allow` only for `bypassPermissions`; an unknown or empty mode asks.
+    /// `Allow` for `bypassPermissions`, `Refuse` for `dontAsk`; an unknown or
+    /// empty mode asks. A headless `claude -p` run reports no mode of its
+    /// own (it carries the mode its flags set), so it cannot be told apart.
     pub fn for_mode(permission_mode: &str) -> RewritePermission {
-        if permission_mode == "bypassPermissions" {
-            RewritePermission::Allow
-        } else {
-            RewritePermission::Ask
+        match permission_mode {
+            "bypassPermissions" => RewritePermission::Allow,
+            "dontAsk" => RewritePermission::Refuse,
+            _ => RewritePermission::Ask,
         }
     }
 
@@ -62,6 +69,7 @@ impl RewritePermission {
         match self {
             RewritePermission::Allow => "allow",
             RewritePermission::Ask => "ask",
+            RewritePermission::Refuse => "deny",
         }
     }
 }
@@ -162,6 +170,17 @@ impl Decision {
                         ])
                     )])
                 );
+            }
+            // Handled here, never by `as_str`: a refusal carries no `updatedInput`.
+            Decision::Rewrite {
+                input,
+                note,
+                permission,
+            } if *permission == RewritePermission::Refuse => {
+                return Decision::Deny(format!(
+                    "{note}\n\nNo prompt can be answered in dontAsk mode, so nothing was run. Send the call again with this input: {input}"
+                ))
+                .emit();
             }
             Decision::Rewrite {
                 input,
@@ -381,6 +400,10 @@ mod tests {
         for mode in ["default", "acceptEdits", "plan", "auto", ""] {
             assert_eq!(RewritePermission::for_mode(mode), RewritePermission::Ask);
         }
+        assert_eq!(
+            RewritePermission::for_mode("dontAsk"),
+            RewritePermission::Refuse
+        );
     }
 
     #[test]
