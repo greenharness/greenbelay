@@ -1,0 +1,55 @@
+name: Release rerun
+
+# GitHub sometimes never gives a macOS job a runner: the job is cancelled at
+# about 15 minutes with no steps and no runner (3 of 67 release attempts in
+# 30 days, each rerun by hand before anything was published; t46). A rerun got
+# a runner 15 times in 18.
+#
+# When a Release run ends and EVERY failed job is one of those, rerun its
+# failed jobs once. A job that failed or was cancelled any other way is a real
+# failure and is never rerun. Once means attempt 1 only: the rerun is attempt
+# 2, which this workflow ignores, so a second stall waits for a person.
+#
+# `workflow_run` workflows run from the default branch's copy of this file.
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  rerun:
+    if: >-
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.conclusion != 'skipped' &&
+      github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts
+      - name: Rerun when only unacquired jobs failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/1/jobs?per_page=100" \
+            --jq '.jobs[]' | jq -s '.' > jobs.json
+          rc=0
+          out=$(python3 -I scripts/release_rerun.py jobs.json) || rc=$?
+          echo "run $RUN_ID: ${out:-no decision (exit $rc)}" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" -eq 0 ]; then
+            gh run rerun "$RUN_ID" --failed --repo "$REPO"
+          elif [ "$rc" -ne 1 ]; then
+            exit "$rc"
+          fi
