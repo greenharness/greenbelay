@@ -156,13 +156,18 @@ pub fn fix_note(subagent_type: &str, model: &str) -> String {
 /// The refusal at stance `fix` when no rewrite could be made: [`judge`]'s
 /// advice, plus why the preference was not set when the tool does not take it.
 pub fn unfixable(advice: &str, definition: &Definition) -> String {
-    match definition.preferred_model.as_deref() {
-        Some(preferred) if fix_model(definition).is_none() => format!(
+    let refused = definition
+        .preferred_model
+        .as_deref()
+        .filter(|_| fix_model(definition).is_none());
+    if let Some(preferred) = refused {
+        format!(
             "{advice} The preferred-model \"{preferred}\" is not one the Agent tool takes ({}), \
              so it was not set: correct the definition.",
             ACCEPTED_MODELS.join(", ")
-        ),
-        _ => advice.to_string(),
+        )
+    } else {
+        advice.to_string()
     }
 }
 
