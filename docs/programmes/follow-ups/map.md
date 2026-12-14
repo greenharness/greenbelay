@@ -84,6 +84,8 @@ Reached when no ticket here is open.
 
 ## Handoff
 
+2026-12-14: t47 closed (#506): a `Release rerun` workflow reruns a Release run's failed jobs once when every failed job was never given a runner; a real failure is never rerun. Filed t54 (a `workflow_dispatch` dry run), t55 (a `concurrency` key on the run id) and t56 (check the workflow's first real stalled release), the three carried or unchecked items in its Resolution. Nothing in Not yet specified or Out of scope changed.
+
 2026-12-14: filed t53 (`plan-review record` hung on a contended ledger and
 left a review's findings unrecorded), from skills t10's closure (its session killed
 the command). Nothing in Not yet specified or Out of scope changed.
@@ -95,7 +97,7 @@ moves to `fix`), from greenbelay #503, PR (c) of the fix-stance plan.
 2026-12-14: filed t50 (the `marker_changed()` calls in `migrate.rs` that
 #497 added have no test) from blue-factory t89's closure.
 
-2026-12-14: filed t49 (afk, greenbelay: `review-brief` may cut a rule's list short when it embeds it), from decisions f65's Resolution: the rule's exemption list is whole in the source, and the cut was not reproduced on a brief with no diff. Nothing in Not yet specified or Out of scope changed.
+2026-12-14: filed t57 (afk, greenbelay: `review-brief` may cut a rule's list short when it embeds it), from decisions f65's Resolution: the rule's exemption list is whole in the source, and the cut was not reproduced on a brief with no diff. Nothing in Not yet specified or Out of scope changed.
 
 2026-12-14: t46 closed (#492): CI needs no change; a release whose macOS job
 was never given a runner stalled 3 times in 67 attempts. Filed t47 (rerun it
