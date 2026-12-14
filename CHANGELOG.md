@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+minor: the beacon spool ring keeps 32 rotated generations, not 4 (blue-factory t90): at most 33 MiB on disk, about 75 hours of a busy laptop (0.44 MB an hour) instead of 11, so a sender down over a weekend loses nothing. `greenbelay doctor` says `N rotated generations (keeps up to 32), oldest <age>`.
+
 minor: new stance `fix` (`observe < advise < fix < deny`): a rule with one known correction rewrites the command through `updatedInput` instead of refusing it (`allow` only in `bypassPermissions`, `ask` otherwise), journals `fixed` (or `would-fix` before a rule is set to `fix`), and falls back to a refusal when the rewrite fails. First rewriters: `glob-in-flag-value`, `equals-separator`, only under zsh or bash; any other shell (PowerShell included) gets neither rewrite nor refusal. An explicit `stance deny` stays a refusal; `git config greenbelay.<rule>.stance deny` restores the old behaviour.
 
 patch: the roll-up says when its `E` line is cut at 256 digests: a rotation whose fold cut it writes `rollup-capped - - - edge-capped-<n>` to the journal (`n` digests cut, so up to `n` records in the watermark second may count twice if it splits again). It is informational: the counts are written, nothing is lost, session coverage does not restart, and there is no stderr output or exit-code change (follow-ups t44).

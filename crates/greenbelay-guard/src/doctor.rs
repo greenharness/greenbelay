@@ -162,14 +162,22 @@ fn beacon_findings(
                     let last =
                         last_write.map_or_else(|| "never".to_string(), crate::beacon::rfc3339);
                     let ring = match (generations, oldest_age) {
-                        (0, _) => "no rotated generations".to_string(),
+                        (0, _) => format!(
+                            "no rotated generations (keeps up to {})",
+                            crate::beacon::GENERATIONS
+                        ),
                         (n, Some(age)) => format!(
-                            "{n} rotated generation{}, oldest {}",
+                            "{n} rotated generation{} (keeps up to {}), oldest {}",
                             if n == 1 { "" } else { "s" },
+                            crate::beacon::GENERATIONS,
                             age_text(age)
                         ),
                         (n, None) => {
-                            format!("{n} rotated generation{}", if n == 1 { "" } else { "s" })
+                            format!(
+                                "{n} rotated generation{} (keeps up to {})",
+                                if n == 1 { "" } else { "s" },
+                                crate::beacon::GENERATIONS
+                            )
                         }
                     };
                     out.push(Finding::good(format!(
