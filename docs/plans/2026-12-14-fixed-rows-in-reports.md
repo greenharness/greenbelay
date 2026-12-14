@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t52-fixed-rows-in-reports
 repos: [greenbelay]
 ticket: greenbelay:follow-ups/t52-fixed-rows-in-reports
@@ -57,7 +57,7 @@ Rollback: revert the PR.
 
 - Tests, in `rollup.rs` and `tests/beacons.rs`: one test over folded rollup rows and raw journal rows together, each with one of denied, fixed, would-fix, fix-dropped, fix-failed, build a report with `firings` = fixed + fix_dropped and the four JSON fields; the
   beacon test lists `fixed`/`fix-dropped` as `warn` and the two notes as none.
-- `rollup --json` with fix rows: stdout parses as JSON, stderr empty.
+- `rollup --json` with fix rows: stdout parses as JSON, stderr carries no new output (the existing no-transcripts warning is expected).
 - `cargo test -p greenbelay-guard` and `--test beacons`.
 
 ## Code review
@@ -73,6 +73,13 @@ Observed before the push: the built binary on a scratch `CLAUDE_CONFIG_DIR` jour
 - Beacon schema: no change; the `pass|warn|block` enum is the receiver's contract, so `fixed` reads as `warn`. A `fix` verdict would be a receiver change (blue-factory) and is not made here.
 - The text table keeps its columns; one pointer line to `rollup --json` when a week has a fix row.
 - Carried: a post-release check that one `fixed` call yields one `warn` beacon at the receiver; the `retro` reader of `greenbelay-rollup-v1` sees `firings` step for rules at `fix`.
+
+## Implementation review
+
+- implementation-review: round 1 approve-with-changes (blocking wildcard arm in `of_record`, CLI check, plan path), all fixed; delta approve-with-changes (low: stderr wording), fixed.
+- backend: round 1 approve-with-changes (low: JSON-only assertion added; rate and beacon dedup deliberate: same as other buckets); delta approve.
+- lang:rust: round 1 approve-with-changes (exhaustive match fixed; second classifier, per-field docs, u64 sum deliberate); delta approve.
+- unix: round 1 approve; delta approve. tui: round 1 approve-with-changes (footer wording fixed; footer for note-only rows and no row marker deliberate); delta approve.
 
 ## Full reviews (reference)
 
