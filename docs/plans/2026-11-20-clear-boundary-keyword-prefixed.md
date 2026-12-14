@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: fix/clear-boundary-keyword-prefix
 repos: [greenbelay, decisions]
 adrs: [ADR-0077]
@@ -11,7 +11,7 @@ plan-id: p-01M7V502RH18TB99BF7ZSHF4R0
 ## Review panel
 
 👉 **Decide:** none — approve if 21 loop boundaries (about 1.3%) are worth judging, with #298's lows closed.
-📍 greenbelay, decisions · 2 phases · next: Phase 1, merged unreleased until t22 closes. Panel: backend, lang:rust, tui, unix (opus); codex not installed.
+📍 greenbelay, decisions · done · shipped in v6.10.0, recorded in t25.
 **Changed by review:** `command`/`builtin` keep `not-literal` before eval/source/.; heredoc and cap tests pinned; cap pilot read by row body.
 **Verdicts:** round 1: 4 approve-with-changes, 11 applied, 1 duplicate; round 2: 3 approve-with-changes, 1 approve; 7 lows carried; words 1302 → 1549 (×1.19); remove 0, merge 0.
 📄 Full reviews: [2026-11-20-clear-boundary-keyword-prefixed.reviews.md](2026-11-20-clear-boundary-keyword-prefixed.reviews.md)
@@ -141,7 +141,7 @@ before the loop resolves. The #298 lows are closed in the same branch.
     - `two_boundaries_at_the_cap_write_two_cap_rows`;
     - `the_cap_is_reported_when_the_file_start_is_not_reached` still
       passes.
-- [ ] Phase 2: record in decisions. Files:
+- [x] Phase 2: record in decisions. Files:
   `docs/programmes/session-boundaries/t25-keyword-prefixed-boundaries.md`,
   `docs/programmes/session-boundaries/t23-cd-and-same-command-variables.md`,
   `docs/programmes/session-boundaries/map.md`.
