@@ -137,6 +137,14 @@ fn is_mutating(cmd: &Simple) -> bool {
     if cmd.is_dry_run() {
         return false;
     }
+    // The help text of a mutating command is read, not run: `amont land --help
+    // 2>&1 | head -40` hides nothing. Whole tokens only, so a quoted `--help`
+    // or a `-h` inside a cluster stays a mutation. `--version` and the `help`
+    // subcommand are not mutating forms to begin with (`help` is no row of
+    // MUTATING), so they need no exemption.
+    if cmd.has_flag("--help") || cmd.has_flag("-h") {
+        return false;
+    }
     // `git push -n` is a dry run. (`-n` on `git commit` is `--no-verify`, which
     // is a different rule's business — hence the per-subcommand test.)
     if program == "git" && sub == "push" && cmd.has_short('n') {
@@ -527,5 +535,29 @@ mod tests {
         assert!(verdict("amont land | tail -3"));
         assert!(verdict("greengate land | tail -3"));
         assert!(!verdict("greengate status | tail -3"));
+    }
+
+    #[test]
+    fn help_forms_are_not_mutating() {
+        for c in [
+            "amont land --help",
+            "greengate land --help",
+            "amont land -h",
+            "greengate land -h",
+            "git push --help",
+            "git push -h",
+            "git tag --help",
+            "git tag v1 -h",
+        ] {
+            assert!(!mutating(c), "{c}");
+        }
+        for c in [
+            "amont land",
+            "amont land \"--help\"",
+            "git commit -- --help",
+            "git commit -ah",
+        ] {
+            assert!(mutating(c), "{c}");
+        }
     }
 }
