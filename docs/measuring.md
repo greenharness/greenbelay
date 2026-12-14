@@ -82,6 +82,12 @@ greenbelay rollup --weeks 4 --json
 greenbelay rollup --transcripts ~/.claude/projects -q
 ```
 
+`firings` counts `fixed` and `fix-dropped` rows (a rule at stance `fix`), and
+`rate/1000` follows, so a rule's series steps up when it moves to `fix`. The
+`--json` rows also carry `fixed`, `would_fix`, `fix_dropped` and `fix_failed`
+(0 when none), the split the 14-day measures of a `fix` stance read; the text
+table ends with a pointer line when any week has one.
+
 `calls` is the week's count of the tool the rule fires on (Bash, Read, or all
 tools for a rule that fires on several), counted from the transcripts,
 subagents included. A closed week's calls are stored the first time they are

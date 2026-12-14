@@ -116,7 +116,11 @@ for a common name). A fire from a tool call also holds that call's
 call; a load beacon, and a fire whose payload has no usable id, holds `null`.
 An id is usable when it is 1 to 128 bytes of `[A-Za-z0-9_-]`; any other id is
 written as `null`, with no message, so a `null` on a tool-call beacon means the
-id was absent or not usable. A beacon never holds a command, a path, an excerpt or the
+id was absent or not usable. A correction at stance `fix` beacons too: `fixed` and
+`fix-dropped` read as `warn` (the enum has no `fix` value), so `warn` mixes
+advised and fixed calls; a call fixed and then refused by another rule gives two
+beacons, this rule's `warn` and that rule's `block`. `would-fix` and `fix-failed`
+beacon nothing, as they sit beside a record that does. A beacon never holds a command, a path, an excerpt or the
 endpoint. `greenbelay doctor` says which of off (no endpoint, not opted in, an
 off switch) or on the current environment gives, and whether the spool is
 unwritable. It reads the environment of the shell it runs in, which can
