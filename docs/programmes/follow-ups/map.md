@@ -84,7 +84,11 @@ Reached when no ticket here is open.
 
 ## Handoff
 
+2026-12-14: filed t50 (the `marker_changed()` calls in `migrate.rs` that
+#497 added have no test) from blue-factory t89's closure.
+
 2026-12-14: filed t49 (afk, greenbelay: `review-brief` may cut a rule's list short when it embeds it), from decisions f65's Resolution: the rule's exemption list is whole in the source, and the cut was not reproduced on a brief with no diff. Nothing in Not yet specified or Out of scope changed.
+
 2026-12-14: t46 closed (#492): CI needs no change; a release whose macOS job
 was never given a runner stalled 3 times in 67 attempts. Filed t47 (rerun it
 once, automatically). Not filed: a Release `x86_64-apple-darwin` build on an
