@@ -110,7 +110,7 @@ pub fn diff_of(
     git::bytes_bounded_detail(repo, &args, None, &environment, deadline).map_err(|failure| {
         match failure {
             git::BoundedFailure::TimedOut => FpError::TimedOut,
-            git::BoundedFailure::Exited { stderr } => FpError::Git { stderr },
+            git::BoundedFailure::Exited { stderr, .. } => FpError::Git { stderr },
         }
     })
 }

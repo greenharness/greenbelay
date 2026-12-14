@@ -19,6 +19,7 @@ pub mod features_block;
 pub mod features_sync;
 pub mod file_types;
 pub mod guide;
+pub mod handoff_claims;
 pub mod impl_review_outcomes;
 pub mod implementation_review;
 pub mod implementation_review_rule;
