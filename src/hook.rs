@@ -944,6 +944,8 @@ struct Fix {
     excerpt: Option<String>,
     before: String,
     after: String,
+    /// The rewriter's `effect`: a `, so …` clause, or empty.
+    effect: &'static str,
 }
 
 impl Fix {
@@ -953,11 +955,12 @@ impl Fix {
     /// a bounded excerpt on one line, so the opt-out at the end always fits.
     fn note(&self) -> String {
         format!(
-            "{} fixed ({}): corrected {} to {}; {}",
+            "{} fixed ({}): corrected {} to {}{}; {}",
             greenbelay_guard::names::BIN,
             self.rule.id,
             excerpt_of(&self.before),
             excerpt_of(&self.after),
+            self.effect,
             decision::fix_opt_out(self.rule.id),
         )
     }
@@ -1211,7 +1214,11 @@ fn on_bash(bash: &Bash) -> Decision {
         // stance it only records that it could have, so the day the default
         // moves to `fix` is chosen from data. A rewrite that cannot be made
         // leaves `fix` to refuse below, never to let the command through.
-        if let rules::Rewrite::Command(rewriter) = rule.rewrite {
+        if let rules::Rewrite::Command {
+            run: rewriter,
+            effect,
+        } = rule.rewrite
+        {
             let attempt = rewriter(&corrected, rules::tool_shell::dialect());
             match (stance, attempt) {
                 (Stance::Fix, Some(after)) => {
@@ -1221,13 +1228,28 @@ fn on_bash(bash: &Bash) -> Decision {
                         excerpt: excerpt.map(str::to_string),
                         before: std::mem::replace(&mut corrected, after.clone()),
                         after,
+                        effect,
                     });
                     continue;
                 }
-                (Stance::Fix, None) => {}
-                (Stance::Observe | Stance::Advise | Stance::Deny, Some(_)) => {
-                    note_with(rule, stance.as_str(), "would-fix", bash, finding, excerpt)
-                }
+                // Beside the refusal below, so the success measure can count
+                // the corrections that could not be made.
+                (Stance::Fix, None) => note_with(
+                    rule,
+                    "fix",
+                    journal::outcome::FIX_FAILED,
+                    bash,
+                    finding,
+                    excerpt,
+                ),
+                (Stance::Observe | Stance::Advise | Stance::Deny, Some(_)) => note_with(
+                    rule,
+                    stance.as_str(),
+                    journal::outcome::WOULD_FIX,
+                    bash,
+                    finding,
+                    excerpt,
+                ),
                 (Stance::Observe | Stance::Advise | Stance::Deny, None) => {}
             }
         }
@@ -1334,7 +1356,7 @@ fn on_bash(bash: &Bash) -> Decision {
             note_with(
                 fix.rule,
                 "fix",
-                "fix-dropped",
+                journal::outcome::FIX_DROPPED,
                 bash,
                 &fix.finding,
                 fix.excerpt.as_deref(),
@@ -1346,7 +1368,7 @@ fn on_bash(bash: &Bash) -> Decision {
             note_with(
                 fix.rule,
                 "fix",
-                "fixed",
+                journal::outcome::FIXED,
                 bash,
                 &fix.finding,
                 fix.excerpt.as_deref(),
@@ -3074,7 +3096,7 @@ fn on_agent(op: &crate::payload::AgentLaunch) -> Decision {
     match stance {
         Stance::Fix => match rewritten {
             Some((model, input)) => {
-                journal_at(Stance::Fix, "fixed", &excerpt);
+                journal_at(Stance::Fix, journal::outcome::FIXED, &excerpt);
                 Decision::Rewrite {
                     input,
                     note: apm::fix_note(&op.subagent_type, model),
@@ -3092,7 +3114,7 @@ fn on_agent(op: &crate::payload::AgentLaunch) -> Decision {
         // call, so the day the default moves to `fix` is chosen from data.
         Stance::Observe | Stance::Advise | Stance::Deny => {
             if rewritten.is_some() {
-                journal_at(stance, "would-fix", &excerpt);
+                journal_at(stance, journal::outcome::WOULD_FIX, &excerpt);
             }
             journal_at(stance, outcome_of(stance), &excerpt);
             match stance {

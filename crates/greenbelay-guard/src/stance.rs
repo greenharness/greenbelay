@@ -175,7 +175,7 @@ pub fn ladder(rule: &Rule, configured: Option<Stance>) -> Stance {
 pub fn can_fix(rule: &Rule) -> bool {
     match rule.rewrite {
         Rewrite::None => false,
-        Rewrite::Command(_) | Rewrite::InHook => true,
+        Rewrite::Command { .. } | Rewrite::InHook => true,
     }
 }
 

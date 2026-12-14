@@ -149,6 +149,54 @@ pub struct Seen {
     /// Why `confirm` said no, by reason, so the leading one can be shown. A
     /// reason is one whitespace-free token as [`field`] wrote it.
     pub reasons: std::collections::BTreeMap<String, u64>,
+    /// The rule corrected the call (stance `fix`): the firing's only record.
+    pub fixed: u64,
+    /// The rule could have corrected the call it refused, advised or watched.
+    /// Written BESIDE that call's own record, so never a firing of its own.
+    pub would_fix: u64,
+    /// A correction made but dropped because another rule refused the call:
+    /// the firing's only record.
+    pub fix_dropped: u64,
+    /// The rule held `fix` but its rewrite could not be made, so the call was
+    /// refused. Written BESIDE that refusal's `denied` record.
+    pub fix_failed: u64,
+}
+
+/// The outcome words of correction records: the hook writes them, and
+/// [`FixNote::of`] reads them back.
+pub mod outcome {
+    pub const FIXED: &str = "fixed";
+    pub const WOULD_FIX: &str = "would-fix";
+    pub const FIX_DROPPED: &str = "fix-dropped";
+    pub const FIX_FAILED: &str = "fix-failed";
+}
+
+/// What a correction record says, by outcome; `None` for any other record.
+/// Outside [`Bucket`] on purpose: `would-fix` and `fix-failed` sit beside the
+/// firing's own record, and the beacon and the report count buckets as
+/// firings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FixNote {
+    /// `fixed`: the call was corrected.
+    Fixed,
+    /// `would-fix`: a correction was possible below stance `fix`.
+    WouldFix,
+    /// `fix-dropped`: corrected, then refused by another rule.
+    Dropped,
+    /// `fix-failed`: at `fix`, but the rewrite could not be made.
+    Failed,
+}
+
+impl FixNote {
+    pub(crate) fn of(outcome_word: &str) -> Option<FixNote> {
+        match outcome_word {
+            outcome::FIXED => Some(FixNote::Fixed),
+            outcome::WOULD_FIX => Some(FixNote::WouldFix),
+            outcome::FIX_DROPPED => Some(FixNote::Dropped),
+            outcome::FIX_FAILED => Some(FixNote::Failed),
+            _ => None,
+        }
+    }
 }
 
 /// The bucket a record's stance and outcome fall in. The one classifier the
@@ -186,6 +234,8 @@ impl Seen {
             .saturating_add(self.advised)
             .saturating_add(self.watched)
             .saturating_add(self.unconfirmed)
+            .saturating_add(self.fixed)
+            .saturating_add(self.fix_dropped)
     }
 
     /// Count `records` records of one stance and outcome.
@@ -202,7 +252,15 @@ impl Seen {
             Some(Bucket::Denied) => self.denied = self.denied.saturating_add(records),
             Some(Bucket::Advised) => self.advised = self.advised.saturating_add(records),
             Some(Bucket::Watched) => self.watched = self.watched.saturating_add(records),
-            None => {}
+            None => match FixNote::of(outcome) {
+                Some(FixNote::Fixed) => self.fixed = self.fixed.saturating_add(records),
+                Some(FixNote::WouldFix) => self.would_fix = self.would_fix.saturating_add(records),
+                Some(FixNote::Dropped) => {
+                    self.fix_dropped = self.fix_dropped.saturating_add(records)
+                }
+                Some(FixNote::Failed) => self.fix_failed = self.fix_failed.saturating_add(records),
+                None => {}
+            },
         }
     }
 
@@ -1649,5 +1707,30 @@ mod tests {
             "3 rolled up + 1 unfolded; the row at or below W and both shadows stay out"
         );
         let _ = fs::remove_dir_all(&dir); // scratch cleanup
+    }
+
+    #[test]
+    fn correction_records_are_counted_apart_and_would_fix_is_no_firing() {
+        let mut seen = Seen::default();
+        seen.count("deny", "denied", 2);
+        seen.count("deny", "would-fix", 2);
+        seen.count("fix", "fixed", 3);
+        seen.count("fix", "fix-dropped", 1);
+        seen.count("fix", "fix-failed", 1);
+        assert_eq!(
+            (
+                seen.denied,
+                seen.would_fix,
+                seen.fixed,
+                seen.fix_dropped,
+                seen.fix_failed
+            ),
+            (2, 2, 3, 1, 1)
+        );
+        assert_eq!(
+            seen.total(),
+            6,
+            "would-fix and fix-failed sit beside a denied record"
+        );
     }
 }

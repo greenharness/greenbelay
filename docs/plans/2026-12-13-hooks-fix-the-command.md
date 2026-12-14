@@ -1,7 +1,7 @@
 ---
-status: active
+status: done
 plan-id: p-01M9QY94EAVW3Z13HEWMHGN3E2
-branch: feat/fix-agent-model
+branch: feat/fix-pipe-to-tail
 repos: [greenbelay]
 adrs: []
 ---
@@ -78,3 +78,13 @@ Verbs from ranked.md items 1, 2, 4-14. Rewriting rules whose correction needs ju
 - Delta: implementation-review, backend, rust, tui approve; unix, architect approve-with-changes, all low. Deliberate: `Rewrite::None` as a full path; the unreachable `Fix` in the inner match keeps it exhaustive; "in every repository" is left to `--global`.
 - Observed (piloted hook, Agent payload, `preferred-model: opus`): at `fix`, default mode gives `ask` and bypass gives `allow`, each with `updatedInput` keeping every field plus `model: "opus"`; at `advise` it advises and journals `would-fix`. Ships at `advise`.
 - Gate before any default moves to `fix` (unix, backend): `RewritePermission::for_mode` must not send `ask` in `dontAsk` or headless `-p`, and the Agent `ask`+`updatedInput` prompt must be seen live; filed to the inbox. Next: PR (c), pipe-to-tail.
+
+## Implementation review (PR c)
+- Round 1, all approve-with-changes: implementation-review (opus, 81k, 81 s; blockers: script summary to stderr, weak names), backend, lang:rust, unix, tui, architect (sonnet, 63-77k, 22-50 s).
+- Fixed: a `head` or `grep -q/-m/-l/-L` reader keeps the refusal (SIGPIPE would report 141 for a good push); note says "last non-zero", not "first failure"; the clause rides `Rewrite::Command { run, effect }`; `fix-failed` journalled; outcome constants; `changes_shell` in `rules::rewrite`; exact-128, `&&`, `&` and shell-ran tests; `no-verify` stands in as the rule without a rewriter.
+- Delta: backend, tui, unix, architect approve; rust found the `effect` lacking its `, ` (fixed, exact-join test, `every_effect_reads_as_a_clause`), backend a mid-pipe `head` (fixed); re-run on the new tree: rust approve, implementation-review approve-with-changes (43k, 59 s; plan record, this section).
+- Rebased Delta (LAN addresses masked to `192.0.2.1` in generator and fixture, folded into the fixture commit; unix-only shell test): all six approve (implementation-review 46k, 62 s; profiles 20-23k, 11-18 s); low note kept: the mask also hits four-part version strings.
+- Deliberate: `status` cell width (plain text); `findings()` formats reasons only on a firing; `sed q`/`awk exit` readers not recognised (doc says so); a non-zsh/bash dialect at `fix` journals `fix-failed` beside its refusal; stages before the writer are outside the span, so never checked.
+- Observed (piloted hook, scratch git config and config dir): `git push origin main 2>&1 | tail -3; ls | head -1` at `fix` → `( set -o pipefail; … | tail -3 ); ls | head -1`, `ask` in default and `allow` in bypass, every field kept, note "…, so the exit status is now the pipeline's last non-zero one…; to refuse instead: git config --global greenbelay.pipe-to-tail.stance deny"; `… | head -3` at `fix` → `deny` plus `fix-failed`; at `deny` both refuse and journal `would-fix`; `status` reads `2 fixed, 6 denied, 2 fix-failed, 2 would-fix`.
+- Observed (backtest, 374 sanitized firings from `/tmp/detaudit/calls.jsonl`, 243 dropped because their sanitized form fired differently; dotted quads masked to `192.0.2.1`): pipe-to-tail 125/150 rewritten (25 `head`/early-`grep` refusals), glob-in-flag-value 150/150, equals-separator 74/74; every rewrite stops the rule firing and is stable. Hand check on the final tree, untruncated (`--ignored --nocapture`): 36 pairs, 12 per rule (35 rewritten, 1 refused at a `head` sink), five of them multi-line `git commit -m` bodies whose `)` lands after the sink on the closing line; no pair changed meaning. Real shells: wrapped `git push 2>&1 | tail -1` exits 128 in zsh and bash where the original exits 0 (unix-only test). Full workspace `cargo test` green on `95ebec51`; on `c2f08902` one failure was my own note assertion, corrected test-only and rerun green with the targeted test and `fix_backtest`; rebased onto `0ff95dd8`, full workspace `cargo test` green (62 binaries) on the pushed HEAD; the real-shell test is `#[cfg(unix)]` because `bash` on the Windows runner can be WSL's launcher.
+- Decision: `status: done` with the Live row unmet: no transcript has shown an `ask`/`allow` rewrite yet (piloted hook JSON only), and nothing ships at `fix`; the Live row and the 14-day measure move to the flip follow-up. All three PRs shipped at their current stances. Still open, filed to the inbox from PR (b): the `dontAsk`/headless gate and a live `ask`+`updatedInput` prompt before any default moves to `fix`; then the 14-day success measure and the flip.

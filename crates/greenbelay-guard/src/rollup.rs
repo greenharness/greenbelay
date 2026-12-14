@@ -497,7 +497,11 @@ impl Rollup {
                 let key = (day_of_ts(row.ts), row.session.clone(), row.outcome.clone());
                 *self.sessions.entry(key).or_default() += 1;
             }
-            if Bucket::of(&row.stance, &row.outcome).is_none() {
+            // A correction record is no bucket, but `status` counts it, so the
+            // fold keeps it; every bucket reader still skips it.
+            if Bucket::of(&row.stance, &row.outcome).is_none()
+                && journal::FixNote::of(&row.outcome).is_none()
+            {
                 continue;
             }
             let check = check_of(&row.stance, &row.outcome, &row.check).map(str::to_string);
@@ -2066,6 +2070,43 @@ mod tests {
             TUESDAY + SECONDS_PER_DAY,
         );
         assert_eq!(seen["r"].denied, 2, "both folded, none counted again");
+        let _ = fs::remove_dir_all(&dir); // scratch cleanup
+    }
+
+    #[test]
+    fn correction_records_survive_the_fold() {
+        let dir = scratch("fixes");
+        let rollup = dir.join("rollup.log");
+        let journal_file = dir.join("journal.log.1");
+        let row = |ts: u64, stance: &str, outcome: &str| {
+            format!("F {ts} r {stance} {outcome} sess repo default arm=live x\n")
+        };
+        fs::write(
+            &journal_file,
+            format!(
+                "{}\n{}{}{}{}{}",
+                journal::FORMAT,
+                row(TUESDAY, "deny", "denied"),
+                row(TUESDAY + 1, "deny", "would-fix"),
+                row(TUESDAY + 2, "fix", "fixed"),
+                row(TUESDAY + 3, "fix", "fix-dropped"),
+                row(TUESDAY + 4, "fix", "fix-failed"),
+            ),
+        )
+        .unwrap();
+        fold_generation(&journal_file, &rollup).expect("fold");
+        let seen = crate::journal::tally_in(
+            &[],
+            &rollup,
+            30 * SECONDS_PER_DAY,
+            TUESDAY + SECONDS_PER_DAY,
+        );
+        let r = &seen["r"];
+        assert_eq!(
+            (r.denied, r.would_fix, r.fixed, r.fix_dropped, r.fix_failed),
+            (1, 1, 1, 1, 1),
+            "{r:?}"
+        );
         let _ = fs::remove_dir_all(&dir); // scratch cleanup
     }
 

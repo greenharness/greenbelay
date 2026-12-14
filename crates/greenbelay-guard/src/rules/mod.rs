@@ -173,10 +173,16 @@ impl Stance {
 pub enum Rewrite {
     /// No mechanical correction: `fix` resolves to `deny`.
     None,
-    /// The corrected Bash command. PURE: it takes the command and the shell's
-    /// dialect and returns the whole new command, or `None` when the rewrite
-    /// cannot be made safely.
-    Command(fn(&str, Dialect) -> Option<String>),
+    /// The corrected Bash command.
+    Command {
+        /// PURE: takes the command and the shell's dialect and returns the
+        /// whole new command, or `None` when the rewrite cannot be made safely.
+        run: fn(&str, Dialect) -> Option<String>,
+        /// What the correction changes beyond its spelling, as a clause the
+        /// fix note appends after the corrected command (`, so …`); empty for
+        /// a quoting fix, which changes nothing the command does.
+        effect: &'static str,
+    },
     /// The hook path for the rule's own tool makes the correction (the Agent
     /// rule: `on_agent` sets the call's `model`).
     InHook,

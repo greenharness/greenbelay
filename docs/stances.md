@@ -14,10 +14,13 @@ precedence, stated once:
 
 - `max_stance` caps first: a rule capped at `advise` held at `fix` is `advise`.
 - `fix` needs a rewriter. A rule without one (everything but
-  `glob-in-flag-value`, `equals-separator` and `agent-preferred-model` so
-  far) resolves `fix` to `deny`; so does a rewrite that cannot be made safely
-  (another shell than zsh or bash, an escape in the word, a result that would
-  fire again, a preferred model the Agent tool does not take).
+  `glob-in-flag-value`, `equals-separator`, `pipe-to-tail` and
+  `agent-preferred-model` so far) resolves `fix` to `deny`; so does a rewrite
+  that cannot be made safely (another shell than zsh or bash, an escape in the
+  word, a pipeline inside a substitution or one holding a `cd`, an `exec` or a
+  bare assignment, a `head` or early-exiting `grep` sink, a result that would
+  fire again, a preferred model the Agent tool does not take). Such a refusal
+  is journalled `fix-failed` beside its `denied` record.
 - `agent-preferred-model` rewrites in its own hook path: at `fix` it sets the
   launch's `model` to the definition's `preferred-model` (one of `sonnet`,
   `opus`, `haiku`, `fable`) and keeps every other field. A call that names a
@@ -31,7 +34,10 @@ precedence, stated once:
   rewrite never silences a prompt. Nothing else greenbelay does emits `allow`.
 - A rule that has a rewriter and fires at another stance journals
   `would-fix` for the call, which is the evidence for moving it to `fix`.
-  Every rule keeps its current default stance.
+  Every rule keeps its current default stance. `greenbelay status` shows each
+  rule's `fixed`, `fix-dropped`, `fix-failed` and `would-fix` counts beside
+  the others; `would-fix` and `fix-failed` sit beside the call's own record,
+  so they are never counted as a firing of their own.
 - A refusal from another rule on the same command wins: the correction is not
   applied and is journalled `fix-dropped`.
 - `fixed` is journalled when the correction is made, before the person
