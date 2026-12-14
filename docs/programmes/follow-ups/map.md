@@ -86,6 +86,8 @@ Reached when no ticket here is open.
 
 2026-12-14: t47 closed (#506): a `Release rerun` workflow reruns a Release run's failed jobs once when every failed job was never given a runner; a real failure is never rerun. Filed t54 (a `workflow_dispatch` dry run), t55 (a `concurrency` key on the run id) and t56 (check the workflow's first real stalled release), the three carried or unchecked items in its Resolution. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-14: filed t58 (afk, greenbelay: warn on an unbraced `$name:` followed by a letter in Bash commands), from homelab an-t200's Resolution (PR 1811): zsh read `$NS:flux-…` as modifiers. Nothing in Not yet specified or Out of scope changed.
+
 2026-12-14: filed t53 (`plan-review record` hung on a contended ledger and
 left a review's findings unrecorded), from skills t10's closure (its session killed
 the command). Nothing in Not yet specified or Out of scope changed.
