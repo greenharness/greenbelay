@@ -59,6 +59,11 @@ pub const KEY_OFF: &str = crate::config_key!("beacons");
 pub const SPOOL_FILE: &str = "beacons.jsonl";
 /// The lock every writer takes, around rotation and append.
 pub const LOCK_FILE: &str = "beacons.lock";
+/// How long a writer waits for the lock before it drops the beacon. A holder
+/// keeps it for one rotate-and-append, so a wait turns a same-second collision
+/// (t39: 15 of 9,318 firings) into a write; a stuck holder still drops it.
+#[cfg(unix)]
+pub(crate) const LOCK_WAIT: std::time::Duration = std::time::Duration::from_millis(200);
 /// The newest rotated generation; older ones are `.2`, `.3`, ...
 pub const ROTATED_FILE: &str = "beacons.jsonl.1";
 
@@ -280,6 +285,17 @@ fn ends_on_a_line_break(path: &Path) -> bool {
 /// Append one line to the spool under the lock, rotating first when due.
 #[cfg(unix)]
 pub fn append_line(dir: &Path, line: &str, limits: Limits) -> Result<(), Dropped> {
+    append_line_within(dir, line, limits, LOCK_WAIT)
+}
+
+/// [`append_line`] with the lock wait a parameter, so a test needs no 200 ms.
+#[cfg(unix)]
+fn append_line_within(
+    dir: &Path,
+    line: &str,
+    limits: Limits,
+    lock_wait: std::time::Duration,
+) -> Result<(), Dropped> {
     fs::create_dir_all(dir).map_err(|e| Dropped::io(&e))?;
     journal::private(dir, 0o700);
     // The lock file is chmod-ed and opened by `lock::open`, which follows a
@@ -287,8 +303,8 @@ pub fn append_line(dir: &Path, line: &str, limits: Limits) -> Result<(), Dropped
     if fs::symlink_metadata(dir.join(LOCK_FILE)).is_ok_and(|meta| meta.file_type().is_symlink()) {
         return Err(Dropped::Io("the lock path is a symlink".to_string()));
     }
-    let held = crate::lock::lock_within(&dir.join(LOCK_FILE), std::time::Duration::ZERO)
-        .map_err(|e| Dropped::io(&e))?;
+    let held =
+        crate::lock::lock_within(&dir.join(LOCK_FILE), lock_wait).map_err(|e| Dropped::io(&e))?;
     let Some(held) = held else {
         return Err(Dropped::Contended);
     };
@@ -930,10 +946,30 @@ mod tests {
         let lock = crate::lock::lock_within(&dir.join(LOCK_FILE), std::time::Duration::ZERO)
             .unwrap()
             .expect("the lock is free");
-        assert_eq!(append_line(&dir, "x\n", LIMITS), Err(Dropped::Contended));
+        let short = std::time::Duration::from_millis(60);
+        assert_eq!(
+            append_line_within(&dir, "x\n", LIMITS, short),
+            Err(Dropped::Contended)
+        );
         assert!(!dir.join(SPOOL_FILE).exists());
         drop(lock);
         assert_eq!(append_line(&dir, "x\n", LIMITS), Ok(()));
+        let _ = fs::remove_dir_all(&dir); // scratch cleanup
+    }
+
+    #[test]
+    fn a_lock_released_within_the_wait_still_writes_the_beacon() {
+        let dir = scratch("lock-wait");
+        let lock = crate::lock::lock_within(&dir.join(LOCK_FILE), std::time::Duration::ZERO)
+            .unwrap()
+            .expect("the lock is free");
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            drop(lock);
+        });
+        assert_eq!(append_line(&dir, "x\n", LIMITS), Ok(()));
+        holder.join().unwrap();
+        assert_eq!(fs::read_to_string(dir.join(SPOOL_FILE)).unwrap(), "x\n");
         let _ = fs::remove_dir_all(&dir); // scratch cleanup
     }
 
