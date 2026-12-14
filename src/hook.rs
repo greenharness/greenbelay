@@ -1364,11 +1364,20 @@ fn on_bash(bash: &Bash) -> Decision {
         }
         Decision::Deny(deny.join("\n\n"))
     } else if !fixes.is_empty() {
+        // In `dontAsk` the rewrite is refused (`Decision::emit`), so it counts
+        // as a dropped fix, not a fixed one: the stance default reads these.
+        let outcome = if decision::RewritePermission::for_mode(&bash.permission_mode)
+            == decision::RewritePermission::Refuse
+        {
+            journal::outcome::FIX_DROPPED
+        } else {
+            journal::outcome::FIXED
+        };
         for fix in &fixes {
             note_with(
                 fix.rule,
                 "fix",
-                journal::outcome::FIXED,
+                outcome,
                 bash,
                 &fix.finding,
                 fix.excerpt.as_deref(),
@@ -3096,7 +3105,14 @@ fn on_agent(op: &crate::payload::AgentLaunch) -> Decision {
     match stance {
         Stance::Fix => match rewritten {
             Some((model, input)) => {
-                journal_at(Stance::Fix, journal::outcome::FIXED, &excerpt);
+                if decision::RewritePermission::for_mode(&op.permission_mode)
+                    == decision::RewritePermission::Refuse
+                {
+                    // Refused in `dontAsk` (`Decision::emit`): not a fixed call.
+                    journal_at(Stance::Deny, outcome_of(Stance::Deny), &excerpt);
+                } else {
+                    journal_at(Stance::Fix, journal::outcome::FIXED, &excerpt);
+                }
                 Decision::Rewrite {
                     input,
                     note: apm::fix_note(&op.subagent_type, model),

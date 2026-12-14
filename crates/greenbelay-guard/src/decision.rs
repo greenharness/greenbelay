@@ -171,11 +171,14 @@ impl Decision {
                     )])
                 );
             }
+            // Handled here, never by `as_str`: a refusal carries no `updatedInput`.
             Decision::Rewrite {
-                note, permission, ..
+                input,
+                note,
+                permission,
             } if *permission == RewritePermission::Refuse => {
                 return Decision::Deny(format!(
-                    "{note}\n\nNo prompt can be answered in dontAsk mode, so the corrected call was not run: send it again as corrected."
+                    "{note}\n\nNo prompt can be answered in dontAsk mode, so nothing was run. Send the call again with this input: {input}"
                 ))
                 .emit();
             }

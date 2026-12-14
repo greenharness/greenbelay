@@ -6345,6 +6345,7 @@ fn a_fixed_agent_launch_asks_in_every_mode_but_bypass() {
 fn a_fixed_agent_launch_refuses_in_dont_ask() {
     preferred_inherit("apm-fix-dontask");
     let reply = agent_at_stance("apm-fix-dontask", None, "x", "dontAsk", "fix");
+    assert!(reply.stdout.contains("opus"), "{}", reply.stdout);
     assert_eq!(
         reply.decision().as_deref(),
         Some("deny"),
