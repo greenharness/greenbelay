@@ -84,6 +84,10 @@ Reached when no ticket here is open.
 
 ## Handoff
 
+2026-12-14: filed t53 (`plan-review record` hung on a contended ledger and
+left a review's findings unrecorded), from skills t10's closure (its session killed
+the command). Nothing in Not yet specified or Out of scope changed.
+
 2026-12-14: filed t51 (pipe-to-tail should exempt `--help`) and t52 (`fixed`
 rows are counted only by `status`; the reports need them before any default
 moves to `fix`), from greenbelay #503, PR (c) of the fix-stance plan.
