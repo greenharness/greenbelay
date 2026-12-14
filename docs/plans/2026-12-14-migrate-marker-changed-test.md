@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 branch: prog/follow-ups/t50-migrate-marker-changed-untested
 repos: [greenbelay]
 adrs: []
