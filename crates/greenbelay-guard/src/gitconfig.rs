@@ -646,7 +646,7 @@ mod tests {
             "GREENBELAY.pipe-to-tail.Stance",
             "greenbelay.Pipe-to-tail.stance",
             "greenbelay.pipe-to-tail.stance",
-            "amont.agent.x",
+            "other.agent.x",
             "plain",
             "Plain",
             "a.b",
