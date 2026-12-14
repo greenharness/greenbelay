@@ -100,13 +100,14 @@ fn to_default_branch(refspec: &str) -> bool {
     matches!(dst, "main" | "master")
 }
 
+/// How many trailing characters of a cause the journal keeps.
+const CAUSE_TAIL: usize = 150;
+
 /// The journal's cause excerpt: `cause` with its whitespace collapsed to one
 /// line, and when longer than [`CAUSE_TAIL`] characters, its last
 /// `CAUSE_TAIL` behind `…`. The tail keeps the words that tell a map-read miss
 /// apart (`or git timed out`), which the journal's 200-character cap would cut
 /// from the end (t49). Characters, never bytes: a cut never splits one.
-const CAUSE_TAIL: usize = 150;
-
 fn journal_tail(cause: &str) -> String {
     let one = cause.split_whitespace().collect::<Vec<_>>().join(" ");
     let n = one.chars().count();

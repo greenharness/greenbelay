@@ -67,8 +67,7 @@ approval is still missing, journals the bare span as before.
 ## Phases
 
 - [x] Phase 1 — `Needs::Unapproved` carries `cause: Option<String>`, and
-  `confirm` in `push_preview.rs` journals it as the excerpt (the `Needs`
-  consumers are the 5 matches in `preview.rs` and `push_preview.rs`), with
+  `confirm` in `push_preview.rs` journals it as the excerpt (two constructions in `preview.rs`, one match in `push_preview.rs`), with
   tests in `tests/preview.rs`: `crates/greenbelay-process/src/preview.rs`,
   `crates/greenbelay-process/src/push_preview.rs`, `tests/preview.rs`.
   Tests: a feature branch with a closed ticket journals `cause:` plus the
@@ -103,7 +102,11 @@ Input → expected → actual, each a test run in this worktree:
 | cause over 150 characters, multi-byte, multi-line | one line, `…` then last 150 characters, no panic | as expected (unit `a_cause_is_journalled_on_one_line_keeping_its_tail`) |
 
 Deviations from the phase text: the no-ticket test asserts the absence of
-`cause: `, not whole-line equality with the bare form; the multi-line case is
+`cause: ` and that the journal line carries the push span, not whole-line
+equality with the bare form; a `prog/` branch whose cause has a drive fix
+keeps its `ticket-rejected <branch> <tag>` line (t35), so "any branch" holds
+for causes without a fix; the `Needs` sites are two constructions in
+`preview.rs` and one match in `push_preview.rs`, not five matches; the multi-line case is
 a unit test, not an integration test. Stderr is unchanged by construction (its
 `eprintln!` runs before `Needs` is chosen), and no test diffs captured stderr
 bytes against a baseline.

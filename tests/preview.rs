@@ -2662,6 +2662,11 @@ fn a_feature_branch_naming_no_ticket_journals_no_cause() {
     let journal = w.journal();
     assert!(journal.contains("push-preview"), "{journal}");
     assert!(!journal.contains("cause: "), "{journal}");
+    let line = journal
+        .lines()
+        .find(|l| l.contains("push-preview"))
+        .unwrap_or_else(|| panic!("a push-preview journal line: {journal}"));
+    assert!(line.contains("git push"), "the bare push span: {line}");
 }
 
 #[test]
