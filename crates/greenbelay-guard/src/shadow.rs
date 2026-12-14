@@ -124,6 +124,22 @@ pub fn seed_in(dir: &Path) -> Option<[u8; SEED_LEN]> {
     }
 }
 
+/// [`seed_in`], asked once per directory: the seed never changes once made,
+/// and a `harness.load` asks for it once per rule, each ask three syscalls.
+/// A failure is not kept.
+fn seed_kept(dir: &Path) -> Option<[u8; SEED_LEN]> {
+    static KEPT: Mutex<Option<(std::path::PathBuf, [u8; SEED_LEN])>> = Mutex::new(None);
+    let mut kept = KEPT.lock().ok()?;
+    if let Some((path, seed)) = kept.as_ref() {
+        if path == dir {
+            return Some(*seed);
+        }
+    }
+    let seed = seed_in(dir)?;
+    *kept = Some((dir.to_path_buf(), seed));
+    Some(seed)
+}
+
 fn create_new(path: &Path) -> std::io::Result<[u8; SEED_LEN]> {
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
@@ -190,7 +206,7 @@ pub fn drops(id: &str, irreversible: bool) -> bool {
     if rate == Rate::Off || matches!(rate, Rate::Bad(_)) {
         return false;
     }
-    let Some(seed) = crate::journal::dir().and_then(|d| seed_in(&d)) else {
+    let Some(seed) = crate::journal::dir().and_then(|d| seed_kept(&d)) else {
         return false;
     };
     let shadow = in_arm(&rate, irreversible, &seed, id, session);

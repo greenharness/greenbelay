@@ -540,6 +540,7 @@ pub(crate) fn run(
                 }
             }
             write_marker(&done, &format!("{}\n", started.elapsed().as_millis()))?;
+            crate::gitconfig::marker_changed();
             remove_marker(&reversed)?;
             remove_marker(&failed)?;
             Ok(Outcome::Migrated {
@@ -559,6 +560,7 @@ pub(crate) fn run(
             }
             write_marker(&reversed, "")?;
             remove_marker(&done)?;
+            crate::gitconfig::marker_changed();
             remove_marker(&failed)?;
             Ok(Outcome::Reversed)
         }
