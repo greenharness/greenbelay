@@ -28,5 +28,13 @@ Deleting the `marker_changed()` calls in `migrate::run` fails a test.
 
 ## Verification
 
-`cargo test -p greenbelay-guard --test marker_cache`, and the same with the
-four calls deleted (it must fail).
+- `cargo test -p greenbelay-guard --test marker_cache`: passes.
+- Forward pair of `marker_changed()` deleted: fails at "the forward run left a
+  cached \"not done\" answer behind".
+- Reverse pair deleted: fails at "the reverse run left a cached \"done\" answer
+  behind".
+
+## Implementation review
+
+- Round 1 (opus): approve-with-changes; verification outcomes recorded, and
+  `GIT_CONFIG_PARAMETERS` / `GIT_CONFIG_COUNT` cleared in the test.

@@ -32,6 +32,8 @@ fn a_migration_run_resets_the_cached_marker_answer() {
     std::env::set_var("GIT_CONFIG_SYSTEM", root.join("system.gitconfig"));
     std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
     std::env::set_var("XDG_CONFIG_HOME", root.join("xdg"));
+    std::env::remove_var("GIT_CONFIG_PARAMETERS");
+    std::env::remove_var("GIT_CONFIG_COUNT");
     let env = Env {
         config_dir: config_dir.clone(),
         state_root: root.join("state").join(names::DATA_DIR),
