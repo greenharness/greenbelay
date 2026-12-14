@@ -37,3 +37,17 @@ standing. Did that remove the asks, and did the evidence still reach the PRs?
 
 The counts above in the ticket's Resolution, and either "kept" or the revert
 PR plus the superseding ADR.
+
+## Handoff
+
+held: the week-one recount is inconclusive and the rollback verdict is the
+person's. Six passes ran 2026-12-08 to 2026-12-14 (happier f15, f09, f07;
+website-builder f88; kb-vision t01, t02). Steps 1 and 3 hold (0 `approved`
+lines from `-wt-t…` worktrees, 0 merge/approve/push prompts). Step 2: the only
+PR (happier #41, f15) has no guide or screenshots; f09 and f07 landed on `dev`
+with no PR; the other three are unpushed. Read literally, the trigger fires on
+f15, but several fixes only add accessible names and nothing visible to
+screenshot, so the miss may be the worktree-task guide step, not the gate.
+Decide: rerun the recount once the three unpushed passes have PRs, or treat the
+trigger as fired and revert 6.26.0 with a superseding ADR. Do not retry before
+that.
