@@ -105,7 +105,8 @@ Deviations from the phase text: the no-ticket test asserts the absence of
 `cause: ` and that the journal line carries the push span, not whole-line
 equality with the bare form; a `prog/` branch whose cause has a drive fix
 keeps its `ticket-rejected <branch> <tag>` line (t35), so "any branch" holds
-for causes without a fix; the `Needs` sites are two constructions in
+for causes without a fix; the picked-mockup stance is pinned by a unit test, not an integration test;
+the `Needs` sites are two constructions in
 `preview.rs` and one match in `push_preview.rs`, not five matches; the multi-line case is
 a unit test, not an integration test. Stderr is unchanged by construction (its
 `eprintln!` runs before `Needs` is chosen), and no test diffs captured stderr

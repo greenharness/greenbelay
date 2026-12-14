@@ -2591,6 +2591,7 @@ fn assert_journal_carries_cause(w: &World, err: &str) {
         .lines()
         .find_map(|l| l.strip_prefix("cause: "))
         .unwrap_or_else(|| panic!("a stderr cause: {err}"));
+    let cause = cause.split_whitespace().collect::<Vec<_>>().join(" ");
     let last: String = cause
         .chars()
         .rev()

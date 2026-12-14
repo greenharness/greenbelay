@@ -109,25 +109,27 @@ const CAUSE_TAIL: usize = 150;
 /// apart (`or git timed out`), which the journal's 200-character cap would cut
 /// from the end (t49). Characters, never bytes: a cut never splits one.
 fn journal_tail(cause: &str) -> String {
-    let one = cause.split_whitespace().collect::<Vec<_>>().join(" ");
-    let n = one.chars().count();
-    if n <= CAUSE_TAIL {
-        one
+    let collapsed = cause.split_whitespace().collect::<Vec<_>>().join(" ");
+    let length = collapsed.chars().count();
+    if length <= CAUSE_TAIL {
+        collapsed
     } else {
-        format!("…{}", one.chars().skip(n - CAUSE_TAIL).collect::<String>())
+        let tail: String = collapsed.chars().skip(length - CAUSE_TAIL).collect();
+        format!("…{tail}")
     }
 }
 
-/// What an unapproved push is confirmed as. Without a programme cause it is
-/// held at deny for a picked mockup and advised otherwise. With one, the
-/// journal excerpt says why; the stance, reason and remedy are the same as
-/// without it, the reason being the finding's own (t49).
-fn unapproved(mockup: bool, cause: Option<&str>, reason: &str) -> Confirmed {
-    match cause {
-        None if mockup => Confirmed::YesAt(Stance::Deny),
-        None => Confirmed::Yes,
-        Some(cause) => Confirmed::YesSaying {
-            floor: mockup.then_some(Stance::Deny),
+/// What an unapproved push is confirmed as. `floor` is the hold a picked
+/// mockup carries. Without a programme cause the push is held at `floor` or
+/// advised. With one, the journal excerpt says why; the stance, reason and
+/// remedy are the same as without it, the reason being the finding's own and
+/// `remedy: None` keeping the finding's (t49).
+fn unapproved(floor: Option<Stance>, cause: Option<&str>, reason: &str) -> Confirmed {
+    match (floor, cause) {
+        (Some(floor), None) => Confirmed::YesAt(floor),
+        (None, None) => Confirmed::Yes,
+        (floor, Some(cause)) => Confirmed::YesSaying {
+            floor,
             ceiling: None,
             reason: reason.to_string(),
             excerpt: format!("cause: {}", journal_tail(cause)),
@@ -145,9 +147,11 @@ fn confirm(ctx: &Context, finding: &Finding) -> Confirmed {
         // A commit that carries a picked mockup is held, not advised: in PR
         // #302 the advice was read and the push went out anyway (decided
         // 2026-09-29, plan mockup-fidelity-checks).
-        Ok(Needs::Unapproved { mockup, cause }) => {
-            unapproved(mockup, cause.as_deref(), &finding.reason)
-        }
+        Ok(Needs::Unapproved { mockup, cause }) => unapproved(
+            mockup.then_some(Stance::Deny),
+            cause.as_deref(),
+            &finding.reason,
+        ),
         // A drive's branch with no ticket plan: the plan is the fix, and the
         // person-approval remedy, which a drive cannot follow, is not printed
         // (t33: greenrack f22 held on it).
@@ -210,11 +214,11 @@ mod tests {
     #[test]
     fn an_unapproved_push_keeps_its_stance_with_or_without_a_cause() {
         assert!(matches!(
-            unapproved(true, None, "r"),
+            unapproved(Some(Stance::Deny), None, "r"),
             Confirmed::YesAt(Stance::Deny)
         ));
-        assert!(matches!(unapproved(false, None, "r"), Confirmed::Yes));
-        match unapproved(true, Some("ticket closed"), "the finding") {
+        assert!(matches!(unapproved(None, None, "r"), Confirmed::Yes));
+        match unapproved(Some(Stance::Deny), Some("ticket closed"), "the finding") {
             Confirmed::YesSaying {
                 floor,
                 ceiling,
@@ -231,7 +235,7 @@ mod tests {
             _ => panic!("a cause is journalled through YesSaying"),
         }
         assert!(matches!(
-            unapproved(false, Some("c"), "r"),
+            unapproved(None, Some("c"), "r"),
             Confirmed::YesSaying { floor: None, .. }
         ));
     }
