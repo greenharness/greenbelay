@@ -33,7 +33,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: None,
-    rewrite: None,
+    rewrite: crate::rules::Rewrite::None,
 };
 
 fn is_commit(cmd: &Simple) -> bool {

@@ -53,7 +53,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Live(examine),
     confirm: Some(confirm),
-    rewrite: None,
+    rewrite: crate::rules::Rewrite::None,
 };
 
 /// Directories outside every working directory, where the harness resets the

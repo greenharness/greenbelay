@@ -268,6 +268,16 @@ fn clamp(text: &str) -> String {
     format!("{kept}…")
 }
 
+/// The last clause of every fix note: how to have the refusal back. The
+/// stance is read from `--global` (then `--system`) only, so a plain
+/// `git config` inside a repository would write a key that is never read.
+pub fn fix_opt_out(rule_id: &str) -> String {
+    format!(
+        "to refuse instead: git config --global {}{rule_id}.stance deny",
+        crate::names::CONFIG_PREFIX
+    )
+}
+
 /// `tool_input` with `field` set to `value` and every other field kept.
 /// `None` when `tool_input` is not an object: the other fields could not be
 /// carried over, and a replacement holding only `field` would drop them.

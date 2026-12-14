@@ -56,7 +56,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: None,
-    rewrite: None,
+    rewrite: crate::rules::Rewrite::None,
 };
 
 /// Filters that read stdin when given no file operand.

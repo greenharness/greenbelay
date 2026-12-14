@@ -35,7 +35,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: Some(confirm),
-    rewrite: None,
+    rewrite: crate::rules::Rewrite::None,
 };
 
 /// BSD getopt strings (FreeBSD `pgrep.c`, as shipped by macOS): the option

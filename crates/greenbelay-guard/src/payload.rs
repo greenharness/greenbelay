@@ -30,7 +30,8 @@ const MAX_RESPONSE: usize = 64 * 1024;
 
 pub struct Bash {
     pub command: String,
-    /// The call's whole `tool_input`, as sent. A rewrite replaces `command`
+    /// The call's whole `tool_input`, as sent: opaque pass-through, read only
+    /// by `decision::with_field`. A rewrite replaces `command`
     /// in a copy of it, so `timeout`, `run_in_background` and `description`
     /// survive the correction.
     pub tool_input: serde_json::Value,
@@ -245,6 +246,11 @@ pub struct AgentLaunch {
     /// The call's `model`, when it carries one.
     pub model: Option<String>,
     pub prompt: String,
+    /// The call's whole `tool_input`, as sent: opaque pass-through, read only
+    /// by `decision::with_field`. A rewrite sets `model` in a copy of it, so
+    /// the prompt, the description and every other field survive the
+    /// correction.
+    pub tool_input: serde_json::Value,
     /// The session's working directory.
     pub cwd: PathBuf,
     pub session: String,
@@ -739,6 +745,7 @@ pub fn parse(raw: &str) -> Event {
                 // A blank model is no model: the launch inherits.
                 model: text("model").filter(|m| !m.trim().is_empty()),
                 prompt: text("prompt").unwrap_or_default(),
+                tool_input: input.cloned().unwrap_or(serde_json::Value::Null),
                 cwd: cwd.clone(),
                 session: str_at("session_id"),
                 permission_mode: str_at("permission_mode"),

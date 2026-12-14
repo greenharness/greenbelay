@@ -156,6 +156,29 @@ impl Stance {
             _ => None,
         }
     }
+
+    /// Whether a finding at this stance may stop the call: always at `deny`,
+    /// and at `fix`, which refuses whenever its rewrite cannot be made.
+    pub fn refuses(self) -> bool {
+        match self {
+            Stance::Observe | Stance::Advise => false,
+            Stance::Fix | Stance::Deny => true,
+        }
+    }
+}
+
+/// How a rule corrects a call at stance `fix`.
+#[derive(Clone, Copy)]
+pub enum Rewrite {
+    /// No mechanical correction: `fix` resolves to `deny`.
+    None,
+    /// The corrected Bash command. PURE: it takes the command and the shell's
+    /// dialect and returns the whole new command, or `None` when the rewrite
+    /// cannot be made safely.
+    Command(fn(&str, Dialect) -> Option<String>),
+    /// The hook path for the rule's own tool makes the correction (the Agent
+    /// rule: `on_agent` sets the call's `model`).
+    InHook,
 }
 
 /// Why a rule fired, and what to do about it.
@@ -261,11 +284,10 @@ pub struct Rule {
     pub examine: Examine,
     /// Consumed by the hook path; see [`Confirmed`].
     pub confirm: Option<fn(&crate::rules::Context, &Finding) -> Confirmed>,
-    /// The corrected command for a Bash rule whose fix is mechanical, or
-    /// `None` when the rewrite cannot be made safely. PURE: it takes the
-    /// command and the shell's dialect and returns the whole new command. A
-    /// rule without one cannot hold the `fix` stance (see `stance::ladder`).
-    pub rewrite: Option<fn(&str, Dialect) -> Option<String>>,
+    /// How the rule corrects a call at stance `fix`; see [`Rewrite`]. A rule
+    /// with [`Rewrite::None`] cannot hold the `fix` stance (see
+    /// `stance::ladder`).
+    pub rewrite: Rewrite,
 }
 
 /// What a refuse-once refusal adds to its reason (`read-unbounded-large`,

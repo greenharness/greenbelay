@@ -45,7 +45,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: Some(confirm),
-    rewrite: None,
+    rewrite: greenbelay_guard::rules::Rewrite::None,
 };
 
 const REMEDY: &str = concat!("worktree-task F4b: `", greenbelay_guard::bin!(), " review-brief` (the brief opens with the \

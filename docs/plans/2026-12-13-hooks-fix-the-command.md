@@ -1,7 +1,7 @@
 ---
 status: active
 plan-id: p-01M9QY94EAVW3Z13HEWMHGN3E2
-branch: feat/fix-stance
+branch: feat/fix-agent-model
 repos: [greenbelay]
 adrs: []
 ---
@@ -71,3 +71,10 @@ Verbs from ranked.md items 1, 2, 4-14. Rewriting rules whose correction needs ju
 - deliberate: `Rule.rewrite` as an enum and a `Stance::refuses()` helper (architect) wait for PR (b), when a second in-hook rewriter exists. `status` per-rule `fixed` counts and the sanitized backtest fixture move to PR (c), when all three rewriters can be replayed together.
 - Observed (piloted hook, zsh): `echo ===` and `grep -r x --include=*.ts .` at stance `fix` give `ask` in default mode and `allow` in `bypassPermissions`, each with `updatedInput` keeping `timeout` and `description`. Whether Claude Code shows the corrected command under `ask` is documented, not yet seen live: the PR ships at `would-fix`, so no behaviour changes until the default flips.
 - Delta: unix, tui approve; rust, backend, architect approve-with-changes (low, kept: `Rule.rewrite` enum and `Stance::refuses()` owed to PR (b); `excerpt_of` and the non-object refusal text could move, deliberate); implementation-review blockers (same-line comment, `w`/`value` names) fixed.
+
+## Implementation review (PR b)
+- Round 1, all approve-with-changes: implementation-review (opus, 81k, 72 s; blocker `d` renamed), backend, lang:rust, unix, tui, architect (sonnet, 49-84k, 31-50 s).
+- Fixed: the fix-note opt-out wrote `--local`, which the stance reader never reads; both notes now take `--global` from `decision::fix_opt_out`. Also: agent note order; an unaccepted preference says so and is journalled `deny`; private `ACCEPTED_MODELS`; `Task` covered; `tool_input` documented as pass-through.
+- Delta: implementation-review, backend, rust, tui approve; unix, architect approve-with-changes, all low. Deliberate: `Rewrite::None` as a full path; the unreachable `Fix` in the inner match keeps it exhaustive; "in every repository" is left to `--global`.
+- Observed (piloted hook, Agent payload, `preferred-model: opus`): at `fix`, default mode gives `ask` and bypass gives `allow`, each with `updatedInput` keeping every field plus `model: "opus"`; at `advise` it advises and journals `would-fix`. Ships at `advise`.
+- Gate before any default moves to `fix` (unix, backend): `RewritePermission::for_mode` must not send `ask` in `dontAsk` or headless `-p`, and the Agent `ask`+`updatedInput` prompt must be seen live; filed to the inbox. Next: PR (c), pipe-to-tail.
