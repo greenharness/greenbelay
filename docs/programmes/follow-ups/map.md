@@ -123,6 +123,12 @@ Resolution needs that correction, recorded in t41's Resolution, not in the
 closed t36 file. Nothing new filed: the `unruled` `fine` records of greenpiste
 and amont-agent are still not filed here, as above.
 
+2026-12-14: t24 closed (#498): 0 misses in the only 14 h the journal holds
+(17 passes, 0 approval holds in `-wt-t…` worktrees); a miss leaves no journal
+trace, so no visible-miss change is filed and the 0 is a floor. Filed t49
+(the journal's approval deny carries no cause: 7 `-wt-f…` holds cannot be
+told from a miss).
+
 t13 is checked by cross-compiling only, never on a real Windows host.
 
 ## Not yet specified
