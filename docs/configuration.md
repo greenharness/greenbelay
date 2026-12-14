@@ -146,8 +146,12 @@ a new identity.
 The spool is `~/.claude/greenbelay/beacons.jsonl`, one JSON object per line,
 written whole under a lock. It is a ring that greenbelay alone prunes. Past
 1 MiB the live file is renamed to `beacons.jsonl.1`, the older `.1` to `.2`, and
-so on up to `.4`; `.4` is deleted when the next rotation would push it past the ring. The
-bound is by size (1 MiB a file, at most 5 MiB on disk), not by age. A beacon is
+so on up to `.32`; `.32` is deleted when the next rotation would push it past the ring. The
+bound is by size (1 MiB a file, at most 33 MiB on disk), not by age. At the rate
+measured on a busy laptop (about 0.44 MB an hour) that is about 75 hours: a
+sender down for a weekend loses nothing, one down for 4 days loses the oldest
+21 hours, and one down for 7 days loses the oldest 93. A heavier machine
+reaches back less far in proportion. A beacon is
 never dropped for want of room, so a sender that is offline for longer than the
 ring holds loses the oldest beacons. A sender only reads: point a collector's
 filelog receiver at `beacons.jsonl*`, skip a malformed or unterminated line, and

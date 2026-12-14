@@ -31,7 +31,7 @@
 //! The spool is a ring of generations that greenbelay alone prunes (blue-factory
 //! t42, t43). Past 1 MiB the active file is renamed to `beacons.jsonl.1`, the
 //! older `.1` to `.2`, and so on; the generation past [`GENERATIONS`] is
-//! deleted. The bound is by size (1 MiB each, so at most 5 MiB on disk), not by
+//! deleted. The bound is by size (1 MiB each, so at most 33 MiB on disk, about three days of a busy machine), not by
 //! age: a quiet machine keeps its beacons for as long as it stays quiet, and a
 //! bound by age is a setting the operator asks for. A beacon is never dropped
 //! for want of room, and nothing else reads or deletes a generation: a sender
@@ -63,7 +63,7 @@ pub const ROTATED_FILE: &str = "beacons.jsonl.1";
 
 const ROTATE_AT_BYTES: u64 = 1024 * 1024;
 /// How many rotated generations the ring keeps beside the live file.
-pub const GENERATIONS: usize = 4;
+pub const GENERATIONS: usize = 32;
 const MAX_FIRE_LINE_BYTES: usize = 4 * 1024;
 const MAX_LOAD_LINE_BYTES: usize = 64 * 1024;
 

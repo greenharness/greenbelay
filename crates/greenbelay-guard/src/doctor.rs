@@ -164,8 +164,9 @@ fn beacon_findings(
                     let ring = match (generations, oldest_age) {
                         (0, _) => "no rotated generations".to_string(),
                         (n, Some(age)) => format!(
-                            "{n} rotated generation{}, oldest {}",
+                            "{n} rotated generation{} (keeps up to {}), oldest {}",
                             if n == 1 { "" } else { "s" },
+                            crate::beacon::GENERATIONS,
                             age_text(age)
                         ),
                         (n, None) => {
