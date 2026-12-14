@@ -5873,6 +5873,70 @@ fn a_fixed_equals_separator_runs_corrected() {
     assert_eq!(updated_input(&reply)["timeout"], serde_json::json!(90000));
 }
 
+/// `pipe-to-tail` at `fix` wraps the finding's pipeline under `pipefail`, keeps
+/// every other field, and says the exit status changed meaning.
+#[cfg(unix)]
+#[test]
+fn a_fixed_pipe_to_tail_runs_under_pipefail() {
+    let reply = send_at_stance(
+        &bash_in_mode(
+            "git push origin main 2>&1 | tail -3; ls | head",
+            "bypassPermissions",
+        ),
+        "pipe-to-tail",
+        "fix",
+    );
+    assert_eq!(
+        reply.decision().as_deref(),
+        Some("allow"),
+        "{}",
+        reply.stdout
+    );
+    assert_eq!(
+        updated_input(&reply),
+        serde_json::json!({
+            "command": "( set -o pipefail; git push origin main 2>&1 | tail -3 ); ls | head",
+            "timeout": 90000,
+            "run_in_background": false,
+            "description": "look around",
+        })
+    );
+    let note = reply.reason();
+    assert!(note.contains("fixed (pipe-to-tail)"), "{note}");
+    assert!(
+        note.contains("exit status is now the first failure"),
+        "{note}"
+    );
+    assert!(
+        note.ends_with("git config --global greenbelay.pipe-to-tail.stance deny"),
+        "{note}"
+    );
+}
+
+/// At the stance it ships at, `pipe-to-tail` still refuses, and journals the
+/// correction it could have made.
+#[cfg(unix)]
+#[test]
+fn pipe_to_tail_at_deny_refuses_and_journals_would_fix() {
+    let before = journal_count("pipe-to-tail", "deny", "would-fix");
+    let reply = send_at_stance(
+        &bash_in_mode("git push 2>&1 | tail -3", "default"),
+        "pipe-to-tail",
+        "deny",
+    );
+    assert_eq!(
+        reply.decision().as_deref(),
+        Some("deny"),
+        "{}",
+        reply.stdout
+    );
+    assert!(!reply.stdout.contains("updatedInput"));
+    assert_eq!(
+        journal_count("pipe-to-tail", "deny", "would-fix"),
+        before + 1
+    );
+}
+
 /// A rewrite never silences a prompt the person would have seen: outside
 /// bypass mode it asks, showing the corrected command.
 #[cfg(unix)]

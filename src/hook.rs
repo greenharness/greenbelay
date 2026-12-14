@@ -953,13 +953,25 @@ impl Fix {
     /// a bounded excerpt on one line, so the opt-out at the end always fits.
     fn note(&self) -> String {
         format!(
-            "{} fixed ({}): corrected {} to {}; {}",
+            "{} fixed ({}): corrected {} to {}{}; {}",
             greenbelay_guard::names::BIN,
             self.rule.id,
             excerpt_of(&self.before),
             excerpt_of(&self.after),
+            consequence(self.rule),
             decision::fix_opt_out(self.rule.id),
         )
+    }
+}
+
+/// What a correction changes beyond its spelling, as a clause of the note. A
+/// quoting fix changes nothing the command does; `pipefail` changes the exit
+/// status the caller reads, so the note says so.
+fn consequence(rule: &Rule) -> &'static str {
+    if rule.id == rules::pipe_to_tail::RULE.id {
+        ", so the exit status is now the first failure in the pipeline, not the last command's"
+    } else {
+        ""
     }
 }
 
