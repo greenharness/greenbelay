@@ -5911,6 +5911,28 @@ fn a_fixed_pipe_to_tail_runs_under_pipefail() {
         note.ends_with("git config --global greenbelay.pipe-to-tail.stance deny"),
         "{note}"
     );
+    let row = status_row("pipe-to-tail");
+    assert!(
+        row.contains(" fixed"),
+        "status counts the correction: {row}"
+    );
+}
+
+/// The `greenbelay status` row of one rule, read against the test home.
+#[cfg(unix)]
+fn status_row(rule: &str) -> String {
+    let status = Command::new(env!("CARGO_BIN_EXE_greenbelay"))
+        .arg("status")
+        .env("CLAUDE_CONFIG_DIR", home())
+        .env_remove("XDG_STATE_HOME")
+        .env_remove("GREENBELAY_OFF")
+        .output()
+        .expect("the binary runs");
+    let text = String::from_utf8_lossy(&status.stdout).into_owned();
+    text.lines()
+        .find(|l| l.starts_with(&format!("{rule} ")))
+        .unwrap_or_else(|| panic!("no status row for {rule} in:\n{text}"))
+        .to_string()
 }
 
 /// At the stance it ships at, `pipe-to-tail` still refuses, and journals the
@@ -5934,6 +5956,11 @@ fn pipe_to_tail_at_deny_refuses_and_journals_would_fix() {
     assert_eq!(
         journal_count("pipe-to-tail", "deny", "would-fix"),
         before + 1
+    );
+    let row = status_row("pipe-to-tail");
+    assert!(
+        row.contains(" would-fix"),
+        "status shows the evidence: {row}"
     );
 }
 

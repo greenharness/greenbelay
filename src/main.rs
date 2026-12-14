@@ -4497,14 +4497,17 @@ fn run_status() -> ExitCode {
 /// rule watching a convention being followed, and that is the sentence that
 /// tells a reader whether the rule is precise or merely quiet.
 fn describe_seen(seen: Option<&journal::Seen>) -> String {
-    let Some(s) = seen.filter(|s| s.total() > 0) else {
+    let Some(s) = seen.filter(|s| s.total() > 0 || s.would_fix > 0) else {
         return "-".to_string();
     };
     let mut parts = Vec::new();
     for (n, what) in [
+        (s.fixed, "fixed"),
         (s.denied, "denied"),
         (s.advised, "advised"),
         (s.watched, "watched"),
+        (s.fix_dropped, "fix-dropped"),
+        (s.would_fix, "would-fix"),
     ] {
         if n > 0 {
             parts.push(format!("{n} {what}"));
