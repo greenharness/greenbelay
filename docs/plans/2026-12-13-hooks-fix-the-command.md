@@ -1,7 +1,7 @@
 ---
 status: active
 plan-id: p-01M9QY94EAVW3Z13HEWMHGN3E2
-branch: feat/fix-agent-model
+branch: feat/fix-pipe-to-tail
 repos: [greenbelay]
 adrs: []
 ---
