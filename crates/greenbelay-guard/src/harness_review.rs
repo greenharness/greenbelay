@@ -265,7 +265,7 @@ pub fn review(
             }
         }
         // A deny rule refuses on the live arm: there is no live compliance.
-        let denied = matches!(*part_stance, Stance::Deny | Stance::Fix);
+        let denied = part_stance.refuses();
         let compliance = per_model
             .into_iter()
             .filter(|(m, _)| chosen.as_deref() == Some(m.as_str()))

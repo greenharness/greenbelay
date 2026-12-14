@@ -153,7 +153,7 @@ pub fn run_with(
     let watched: Vec<(&'static Rule, Stance)> = rules
         .iter()
         .map(|r| (*r, stance_of(r)))
-        .filter(|(_, s)| !matches!(s, Stance::Deny | Stance::Fix))
+        .filter(|(_, s)| !s.refuses())
         .collect();
     let mut cells: Vec<BTreeMap<(String, Day), Cell>> =
         watched.iter().map(|_| BTreeMap::new()).collect();

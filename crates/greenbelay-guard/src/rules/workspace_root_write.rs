@@ -65,7 +65,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Analysis(examine),
     confirm: Some(confirm),
-    rewrite: None,
+    rewrite: crate::rules::Rewrite::None,
 };
 
 /// How much of the end of the transcript is read.

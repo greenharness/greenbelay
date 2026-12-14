@@ -32,7 +32,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: Some(confirm),
-    rewrite: None,
+    rewrite: crate::rules::Rewrite::None,
 };
 
 /// The operands of `set [--]` or `for x in`, when the clause is one.

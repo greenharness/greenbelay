@@ -13,10 +13,16 @@ The order is `observe < advise < fix < deny`. Where stances meet, this is the
 precedence, stated once:
 
 - `max_stance` caps first: a rule capped at `advise` held at `fix` is `advise`.
-- `fix` needs a rewriter. A Bash rule without one (everything but
-  `glob-in-flag-value` and `equals-separator` so far) resolves `fix` to
-  `deny`; so does a rewrite that cannot be made safely (another shell than
-  zsh or bash, an escape in the word, a result that would fire again).
+- `fix` needs a rewriter. A rule without one (everything but
+  `glob-in-flag-value`, `equals-separator` and `agent-preferred-model` so
+  far) resolves `fix` to `deny`; so does a rewrite that cannot be made safely
+  (another shell than zsh or bash, an escape in the word, a result that would
+  fire again, a preferred model the Agent tool does not take).
+- `agent-preferred-model` rewrites in its own hook path: at `fix` it sets the
+  launch's `model` to the definition's `preferred-model` (one of `sonnet`,
+  `opus`, `haiku`, `fable`) and keeps every other field. A call that names a
+  model, or whose prompt opens `model-fallback:`, is left alone, so the
+  fallback launch the note describes is never rewritten back.
 - An explicit `deny`, and `denyAgents`, stay refusals: they are never
   rewritten.
 - The corrected command is sent as `updatedInput`, which Claude Code honours

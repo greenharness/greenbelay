@@ -1202,7 +1202,7 @@ fn on_bash(bash: &Bash) -> Decision {
         // stance it only records that it could have, so the day the default
         // moves to `fix` is chosen from data. A rewrite that cannot be made
         // leaves `fix` to refuse below, never to let the command through.
-        if let Some(rewriter) = rule.rewrite {
+        if let rules::Rewrite::Command(rewriter) = rule.rewrite {
             let attempt = rewriter(&corrected, rules::tool_shell::dialect());
             match (stance, attempt) {
                 (Stance::Fix, Some(after)) => {
@@ -3050,18 +3050,40 @@ fn on_agent(op: &crate::payload::AgentLaunch) -> Decision {
     ) else {
         return Decision::Silent;
     };
-    journal_as(
-        outcome_of(stance),
-        &format!(
-            "{} prefers {}",
-            op.subagent_type,
-            definition.preferred_model.as_deref().unwrap_or("")
-        ),
+    let excerpt = format!(
+        "{} prefers {}",
+        op.subagent_type,
+        definition.preferred_model.as_deref().unwrap_or("")
     );
-    match stance {
-        Stance::Observe => Decision::Silent,
-        Stance::Advise => Decision::Advise(text),
-        Stance::Deny | Stance::Fix => Decision::Deny(text),
+    // The call with the preferred model set, when the preference is one the
+    // tool takes and the input is an object that can carry every other field
+    // over. `None` leaves `fix` to refuse, never to launch on a guess.
+    let rewritten = apm::fix_model(&definition).and_then(|model| {
+        decision::with_field(&op.tool_input, "model", model).map(|input| (model, input))
+    });
+    match (stance, rewritten) {
+        (Stance::Fix, Some((model, input))) => {
+            journal_as("fixed", &excerpt);
+            Decision::Rewrite {
+                input,
+                note: apm::fix_note(&op.subagent_type, model),
+                permission: decision::RewritePermission::for_mode(&op.permission_mode),
+            }
+        }
+        (stance, rewritten) => {
+            // Below `fix` the rule only records that it could have corrected
+            // the call, so the day the default moves to `fix` is chosen from
+            // data.
+            if stance != Stance::Fix && rewritten.is_some() {
+                journal_as("would-fix", &excerpt);
+            }
+            journal_as(outcome_of(stance), &excerpt);
+            match stance {
+                Stance::Observe => Decision::Silent,
+                Stance::Advise => Decision::Advise(text),
+                Stance::Deny | Stance::Fix => Decision::Deny(text),
+            }
+        }
     }
 }
 

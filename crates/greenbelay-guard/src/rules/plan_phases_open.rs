@@ -26,7 +26,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: None,
-    rewrite: None,
+    rewrite: crate::rules::Rewrite::None,
 };
 
 fn examine(_: &Parsed) -> Option<Finding> {

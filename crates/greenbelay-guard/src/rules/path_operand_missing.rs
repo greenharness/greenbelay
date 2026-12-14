@@ -67,7 +67,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: Some(confirm),
-    rewrite: None,
+    rewrite: crate::rules::Rewrite::None,
 };
 
 /// Programs that only read their operands, so a missing one is a missed

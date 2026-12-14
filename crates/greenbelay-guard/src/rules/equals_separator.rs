@@ -39,7 +39,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: Some(confirm),
-    rewrite: Some(rewrite),
+    rewrite: crate::rules::Rewrite::Command(rewrite),
 };
 
 /// The words of one clause the shell would take for `=name` expansions.

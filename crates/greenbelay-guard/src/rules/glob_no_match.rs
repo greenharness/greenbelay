@@ -46,7 +46,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: Some(confirm),
-    rewrite: None,
+    rewrite: crate::rules::Rewrite::None,
 };
 
 /// Programs for which a pattern that matches nothing is the answer, not an

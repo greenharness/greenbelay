@@ -6078,3 +6078,165 @@ fn a_long_command_keeps_the_opt_out_in_the_note() {
     );
     assert!(!note.contains('\n'), "{note}");
 }
+
+/// An Agent call as Claude Code sends it, with the extra `tool_input` fields a
+/// rewrite must not lose, and `agent-preferred-model` held at `stance`.
+#[cfg(unix)]
+fn agent_at_stance(
+    subagent_type: &str,
+    model: Option<&str>,
+    prompt: &str,
+    mode: &str,
+    stance: &str,
+) -> Reply {
+    let mut input = serde_json::json!({
+        "description": "review",
+        "subagent_type": subagent_type,
+        "prompt": prompt,
+        "run_in_background": true,
+        "isolation": "worktree",
+    });
+    if let Some(model) = model {
+        input["model"] = serde_json::json!(model);
+    }
+    let payload = serde_json::json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Agent",
+        "tool_input": input,
+        "session_id": "apmfix01",
+        "permission_mode": mode,
+        "cwd": "/tmp",
+    });
+    send_with_global(
+        &payload.to_string(),
+        &format!("[greenbelay \"agent-preferred-model\"]\n\tstance = {stance}"),
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fixed_agent_launch_sets_the_preferred_model_and_keeps_every_field() {
+    preferred_inherit("apm-fix");
+    let reply = agent_at_stance("apm-fix", None, "review it", "bypassPermissions", "fix");
+    assert_eq!(reply.code, 0);
+    assert_eq!(
+        reply.decision().as_deref(),
+        Some("allow"),
+        "{}",
+        reply.stdout
+    );
+    assert_eq!(
+        updated_input(&reply),
+        serde_json::json!({
+            "description": "review",
+            "subagent_type": "apm-fix",
+            "prompt": "review it",
+            "run_in_background": true,
+            "isolation": "worktree",
+            "model": "opus",
+        })
+    );
+    let note = reply.reason();
+    assert!(
+        note.starts_with(
+            "greenbelay fixed (agent-preferred-model): set model: \"opus\" on this apm-fix launch"
+        ),
+        "{note}"
+    );
+    assert!(note.contains("model-fallback: opus -> root"), "{note}");
+    assert!(
+        note.ends_with("git config greenbelay.agent-preferred-model.stance deny"),
+        "{note}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fixed_agent_launch_asks_in_every_mode_but_bypass() {
+    preferred_inherit("apm-fix-ask");
+    for mode in ["default", "acceptEdits", "plan", "auto", ""] {
+        let reply = agent_at_stance("apm-fix-ask", None, "x", mode, "fix");
+        assert_eq!(
+            reply.decision().as_deref(),
+            Some("ask"),
+            "mode {mode}: {}",
+            reply.stdout
+        );
+        assert_eq!(
+            updated_input(&reply)["model"],
+            serde_json::json!("opus"),
+            "mode {mode}"
+        );
+    }
+}
+
+/// At `fix` the ways out still pass untouched: a call that names a model, a
+/// declared fallback, and an agent with no definition. A fallback rewritten
+/// back to the unavailable model would loop.
+#[cfg(unix)]
+#[test]
+fn a_fix_leaves_the_declared_ways_out_alone() {
+    preferred_inherit("apm-fix-out");
+    for reply in [
+        agent_at_stance("apm-fix-out", Some("sonnet"), "x", "default", "fix"),
+        agent_at_stance(
+            "apm-fix-out",
+            None,
+            "model-fallback: opus -> root (overloaded)\nreview it",
+            "bypassPermissions",
+            "fix",
+        ),
+        agent_at_stance("apm-fix-nowhere", None, "x", "bypassPermissions", "fix"),
+    ] {
+        assert_eq!(reply.code, 0);
+        assert_eq!(reply.stdout, "", "expected silence");
+    }
+}
+
+/// A preference the Agent tool does not take is never written into the call:
+/// `fix` refuses with the advice, as `deny` does.
+#[cfg(unix)]
+#[test]
+fn a_fix_with_a_model_the_tool_does_not_take_refuses() {
+    preferred_definition(
+        &home(),
+        "apm-fix-odd",
+        "---\nmodel: inherit\npreferred-model: opus-9\n---\n",
+    );
+    let reply = agent_at_stance("apm-fix-odd", None, "x", "bypassPermissions", "fix");
+    assert_eq!(
+        reply.decision().as_deref(),
+        Some("deny"),
+        "{}",
+        reply.stdout
+    );
+    assert!(!reply.stdout.contains("updatedInput"), "{}", reply.stdout);
+}
+
+/// Below `fix` the agent rule journals what it would have corrected and
+/// emits neither `allow` nor `updatedInput`; at `fix` it journals `fixed`.
+#[cfg(unix)]
+#[test]
+fn an_agent_launch_journals_would_fix_below_fix_and_fixed_at_fix() {
+    preferred_inherit("apm-fix-journal");
+    for stance in ["observe", "advise", "deny"] {
+        let before = journal_count("agent-preferred-model", stance, "would-fix");
+        let reply = agent_at_stance("apm-fix-journal", None, "x", "bypassPermissions", stance);
+        assert!(
+            !reply.stdout.contains("updatedInput") && !reply.stdout.contains("\"allow\""),
+            "{stance}: {}",
+            reply.stdout
+        );
+        assert_eq!(
+            journal_count("agent-preferred-model", stance, "would-fix"),
+            before + 1,
+            "{stance}"
+        );
+    }
+    let before = journal_count("agent-preferred-model", "fix", "fixed");
+    agent_at_stance("apm-fix-journal", None, "x", "default", "fix");
+    assert_eq!(
+        journal_count("agent-preferred-model", "fix", "fixed"),
+        before + 1
+    );
+}

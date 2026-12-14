@@ -255,7 +255,7 @@ mod tests {
             evidence: base.evidence,
             examine: base.examine,
             confirm: None,
-            rewrite: None,
+            rewrite: crate::rules::Rewrite::None,
         };
         let score = score_of(base, &cases(12, 4));
         assert!(score.agrees(), "the fixture corpus agrees");

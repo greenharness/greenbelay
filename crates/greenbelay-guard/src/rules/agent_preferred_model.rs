@@ -5,7 +5,10 @@
 //! One that also declares `preferred-model: X` asks its launcher to pass
 //! `model: "X"`. Like `relais-run-forks`, `examine` never fires (the backtester
 //! sees only Bash); the hook's `PreToolUse` path for `Agent` and `Task` reads the
-//! definition and calls [`judge`].
+//! definition and calls [`judge`]. At stance `fix` that path sets the call's
+//! `model` to [`fix_model`] instead of refusing ([`Rewrite::InHook`]).
+//!
+//! [`Rewrite::InHook`]: crate::rules::Rewrite::InHook
 
 use crate::rules::{Evidence, Examine, Finding, Rule, Stance, Trend};
 use crate::shell::Parsed;
@@ -23,7 +26,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: None,
-    rewrite: None,
+    rewrite: crate::rules::Rewrite::InHook,
 };
 
 /// The first line of a prompt that says the launch is a fallback.
@@ -121,9 +124,62 @@ pub fn judge(
     ))
 }
 
+/// The values the Agent tool takes in `model`. A preference outside them is
+/// not written into the call, where it would fail the launch: the rule
+/// refuses with its advice instead.
+pub const ACCEPTED_MODELS: &[&str] = &["sonnet", "opus", "haiku", "fable"];
+
+/// The model a rewrite sets: the definition's preference, when it is one the
+/// tool takes. Call it only where [`judge`] fired.
+pub fn fix_model(definition: &Definition) -> Option<&str> {
+    definition
+        .preferred_model
+        .as_deref()
+        .filter(|model| ACCEPTED_MODELS.contains(model))
+}
+
+/// What the model reads after a rewrite: the model chosen, the way out when
+/// that model is unavailable (without it the fallback launch would be
+/// rewritten again), and how to have the refusal back. Worded for both
+/// `allow` and `ask`.
+pub fn fix_note(subagent_type: &str, model: &str) -> String {
+    format!(
+        "{bin} fixed ({id}): set model: \"{model}\" on this {subagent_type} launch, its \
+         preferred-model; if {model} is unavailable, relaunch without model and make the \
+         prompt's first line exactly: model-fallback: {model} -> root (<why>); to refuse \
+         instead, in this repository: git config {prefix}{id}.stance deny",
+        bin = crate::names::BIN,
+        id = RULE.id,
+        prefix = crate::names::CONFIG_PREFIX,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fix_sets_only_a_model_the_tool_takes() {
+        for model in ACCEPTED_MODELS {
+            let d = definition(Some("inherit"), Some(model));
+            assert_eq!(fix_model(&d), Some(*model));
+        }
+        for model in ["opus-4", "Opus", "claude-opus-5-5", ""] {
+            assert_eq!(fix_model(&definition(Some("inherit"), Some(model))), None);
+        }
+    }
+
+    #[test]
+    fn the_fix_note_names_the_model_the_fallback_and_the_opt_out() {
+        assert_eq!(
+            fix_note("impl-review", "opus"),
+            "greenbelay fixed (agent-preferred-model): set model: \"opus\" on this impl-review \
+             launch, its preferred-model; if opus is unavailable, relaunch without model and \
+             make the prompt's first line exactly: model-fallback: opus -> root (<why>); to \
+             refuse instead, in this repository: git config \
+             greenbelay.agent-preferred-model.stance deny"
+        );
+    }
 
     fn definition(model: Option<&str>, preferred: Option<&str>) -> Definition {
         Definition {

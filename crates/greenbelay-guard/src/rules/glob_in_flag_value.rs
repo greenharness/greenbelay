@@ -39,7 +39,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: Some(confirm),
-    rewrite: Some(rewrite),
+    rewrite: crate::rules::Rewrite::Command(rewrite),
 };
 
 /// The flag and the glob of a `--flag=glob` word, when the shell would expand it.

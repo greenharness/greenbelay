@@ -39,7 +39,7 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Analysis(examine),
     confirm: None,
-    rewrite: None,
+    rewrite: crate::rules::Rewrite::None,
 };
 
 /// 1,499 of 122,251 calls, `greenbelay backtest --rule survey-trimmed --since
