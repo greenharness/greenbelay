@@ -21,6 +21,7 @@ lint:
 	@cargo clippy --workspace --all-targets --features test-hooks -- -D warnings
 	@python3 scripts/test_bump_tap.py
 	@python3 -I scripts/test_release_expectations.py
+	@python3 -I scripts/test_release_rerun.py
 
 test:
 	@cargo test --workspace --locked
