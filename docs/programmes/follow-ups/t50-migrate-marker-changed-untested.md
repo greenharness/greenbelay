@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -29,3 +29,15 @@ injects the marker path?
 
 - A test that fails when any of the `marker_changed()` calls is removed, in
   its own PR, or a written reason why none can, with the risk named.
+
+## Resolution
+
+gist: an own-process integration test now fails when the `marker_changed()` pairs in `migrate::run` are removed; a single call of a pair stays unobservable.
+
+`crates/greenbelay-guard/tests/marker_cache.rs` (one test, so it may set the
+process environment) caches "not done", runs `machine_in` forward, and reads
+again against a deliberately stale snapshot; then the same in reverse. Deleting
+the forward pair or the reverse pair fails it (both checked by mutation). No
+production seam. Not covered: removing one call of a pair, since nothing reads
+between the two in a single thread; the risk is a concurrent reader caching a
+stale answer in that window.
