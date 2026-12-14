@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t47-release-reruns-unacquired-macos
 repos: [greenbelay]
 adrs: []
@@ -53,7 +53,7 @@ GitHub sometimes never gives a macOS job a runner (t46: 3 of 67 release attempts
 
 ## Phases
 
-- [ ] Phase 1 — classifier, workflow, tests wired into lint and CI: `.github/workflows/release-rerun.yaml`, `scripts/release_rerun.py`, `scripts/test_release_rerun.py`, `Makefile`, `.github/workflows/ci.yaml`
+- [x] Phase 1 — classifier, workflow, tests wired into lint and CI: `.github/workflows/release-rerun.yaml`, `scripts/release_rerun.py`, `scripts/test_release_rerun.py`, `Makefile`, `.github/workflows/ci.yaml`
 
 ## Verification
 
@@ -61,5 +61,25 @@ GitHub sometimes never gives a macOS job a runner (t46: 3 of 67 release attempts
 - The workflow YAML is parsed with Ruby or a YAML loader before the push.
 - `workflow_run` uses the default branch's copy, so the workflow cannot run before merge. After merge, on the first real stall: `gh run list --workflow=release-rerun.yaml` shows a run, the Release run shows attempt 2, and the summary holds the `rerun:` line.
 - Revert: delete `release-rerun.yaml`; no data is written.
+
+## Full reviews (reference)
+
+Five seats, two rounds; findings and dispositions are in the ledger (`greenbelay plan-review stats`).
+
+## Observed results
+
+| Check | Input | Expected | Actual |
+|---|---|---|---|
+| unit suite | `python3 -I scripts/test_release_rerun.py` | 14 pass | 14 OK |
+| YAML | `ruby -ryaml` load of `release-rerun.yaml` | loads | yaml ok |
+| backtest, stalled | attempt-1 jobs of runs 48424102322, 48351464135, 46700776048 (and its attempt 2) | `rerun:` exit 0 | `rerun: 1`, `1`, `2` (attempt 2: `1`) job(s) not acquired, exit 0 |
+| backtest, real failure | runs 43617034578 (brew verify), 43614594979 (tap publish) | `skip:` exit 1 | `skip: real failure in …`, exit 1 |
+
+Not checked before merge: the workflow itself (`workflow_run` runs from the default branch); first real stall: `gh run list --workflow=release-rerun.yaml`.
+
+## Implementation review
+
+- implementation-review round 1: approve-with-changes; fixed: backtest recorded above, plan closed, docstring, two names (`_parse_timestamp`, `document`); other candidates fine.
+- delta: approve; all four round-1 findings resolved, no new finding.
 
 <!-- panel: repos=greenbelay adds= reviewers=backend,lang:python,platform,unix,tui body-sha=9f78df6cccad -->
