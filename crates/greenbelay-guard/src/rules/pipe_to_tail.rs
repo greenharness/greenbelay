@@ -539,7 +539,7 @@ mod tests {
 
     #[test]
     fn help_forms_are_not_mutating() {
-        for c in [
+        for command in [
             "amont land --help",
             "greengate land --help",
             "amont land -h",
@@ -549,15 +549,15 @@ mod tests {
             "git tag --help",
             "git tag v1 -h",
         ] {
-            assert!(!mutating(c), "{c}");
+            assert!(!mutating(command), "{command}");
         }
-        for c in [
+        for command in [
             "amont land",
             "amont land \"--help\"",
             "git commit -- --help",
             "git commit -ah",
         ] {
-            assert!(mutating(c), "{c}");
+            assert!(mutating(command), "{command}");
         }
     }
 }
