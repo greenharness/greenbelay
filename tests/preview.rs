@@ -2233,10 +2233,17 @@ fn assert_covered(w: &World, key: &str) {
     let journal = w.journal();
     let line = journal
         .lines()
-        .find(|l| l.contains(" programme "))
+        .find(|l| is_outcome(l, "programme"))
         .unwrap_or_else(|| panic!("a programme line: {journal}"));
     assert!(line.contains(key), "{line}");
     assert!(line.contains("map="), "{line}");
+}
+
+/// Whether a journal record's outcome is `outcome`: its fifth field (`F <ts>
+/// <rule> <stance> <outcome> …`). A `programme` record is the push-preview
+/// rule's, with that outcome; the word may also sit in an excerpt's prose (t49).
+fn is_outcome(line: &str, outcome: &str) -> bool {
+    line.split_whitespace().nth(4) == Some(outcome)
 }
 
 fn assert_held(w: &World, cause: &str) {
@@ -2245,7 +2252,11 @@ fn assert_held(w: &World, cause: &str) {
     assert!(err.contains("cause: "), "{err}");
     assert!(err.contains("fix: "), "{err}");
     assert!(err.contains(cause), "wanted `{cause}` in {err}");
-    assert!(!w.journal().contains(" programme "), "{}", w.journal());
+    let journal = w.journal();
+    assert!(
+        !journal.lines().any(|l| is_outcome(l, "programme")),
+        "{journal}"
+    );
 }
 
 fn held_by_map(files: &[(&str, &str)], ticket: &str, cause: &str, name: &str) {
@@ -2573,6 +2584,86 @@ fn a_branch_with_no_ticket_holds_without_a_cause() {
     assert!(!err.contains("cause:"), "{err}");
 }
 
+/// The journal's push-preview line carries the cause, ending in the last
+/// words of stderr's `cause:` text (t49): the tail is what a count reads.
+fn assert_journal_carries_cause(w: &World, err: &str) {
+    let cause = err
+        .lines()
+        .find_map(|l| l.strip_prefix("cause: "))
+        .unwrap_or_else(|| panic!("a stderr cause: {err}"));
+    let last: String = cause
+        .chars()
+        .rev()
+        .take(30)
+        .collect::<Vec<char>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let journal = w.journal();
+    let line = journal
+        .lines()
+        .find(|l| l.contains("cause: "))
+        .unwrap_or_else(|| panic!("a journal cause line: {journal}"));
+    assert!(line.contains("push-preview"), "{line}");
+    assert!(
+        line.contains(last.trim()),
+        "wanted `{}` in {line}",
+        last.trim()
+    );
+}
+
+#[test]
+fn a_feature_branch_held_by_a_rejected_ticket_journals_its_cause() {
+    let w = World::new("cause-closed");
+    let closed = ticket_with("status = \"closed\"\n", "[\"app\"]");
+    map_on_main(
+        &w,
+        &[
+            ("docs/programmes/p/map.md", APPROVED_MAP),
+            ("docs/programmes/p/t01.md", &closed),
+        ],
+    );
+    land_plan_naming(&w, "app:p/t01");
+    let (_, err) = push_of(&w, "feat/x");
+    assert_journal_carries_cause(&w, &err);
+}
+
+#[test]
+fn an_unreadable_map_journals_the_read_miss_as_its_cause() {
+    let w = World::new("cause-no-map");
+    map_on_main(&w, &[("docs/programmes/p/t01.md", OPEN_TICKET)]);
+    land_plan_naming(&w, "app:p/t01");
+    let (_, err) = push_of(&w, "feat/x");
+    assert!(err.contains("cannot be read"), "{err}");
+    assert_journal_carries_cause(&w, &err);
+}
+
+#[test]
+fn a_drive_branch_whose_cause_has_no_fix_journals_the_cause_not_ticket_rejected() {
+    let w = World::new("cause-drive-no-fix");
+    drive_branch(&w, &[("docs/programmes/p/t01.md", OPEN_TICKET)]);
+    land_plan_naming(&w, "app:p/t01");
+    let (_, _, err) = drive_push(&w, "dcause1");
+    assert_journal_carries_cause(&w, &err);
+    assert!(!w.journal().contains("ticket-rejected"), "{}", w.journal());
+}
+
+#[test]
+fn a_feature_branch_naming_no_ticket_journals_no_cause() {
+    let w = World::new("cause-none-journal");
+    w.commit(
+        "docs/plans/2026-12-07-small.md",
+        "---\nstatus: active\n---\n\n# Small\n",
+    );
+    w.commit("app/routes/home.tsx", "export default 1\n");
+    let (out, err) = push_of(&w, "feat/x");
+    assert!(out.contains("greenbelay/push-preview"), "{out}");
+    assert!(!err.contains("cause: "), "{err}");
+    let journal = w.journal();
+    assert!(journal.contains("push-preview"), "{journal}");
+    assert!(!journal.contains("cause: "), "{journal}");
+}
+
 #[test]
 fn a_mixed_push_stays_held_in_both_orders_and_journals_no_programme() {
     for (i, refs) in ["feat/x feat/y", "feat/y feat/x"].iter().enumerate() {
@@ -2590,7 +2681,11 @@ fn a_mixed_push_stays_held_in_both_orders_and_journals_no_programme() {
         git(&w.work, &["checkout", "-q", "feat/x"]);
         let (out, _) = push_of(&w, refs);
         assert!(out.contains("greenbelay/push-preview"), "{out}");
-        assert!(!w.journal().contains(" programme "), "{}", w.journal());
+        assert!(
+            !w.journal().lines().any(|l| is_outcome(l, "programme")),
+            "{}",
+            w.journal()
+        );
     }
 }
 
@@ -2652,7 +2747,7 @@ fn assert_drive_covered(w: &World, id: &str) {
     let journal = w.journal();
     let line = journal
         .lines()
-        .rfind(|l| l.contains(" programme "))
+        .rfind(|l| is_outcome(l, "programme"))
         .unwrap_or_else(|| panic!("a programme line: {journal}"));
     assert!(line.contains("app:p/t01"), "{line}");
 }

@@ -100,7 +100,42 @@ fn to_default_branch(refspec: &str) -> bool {
     matches!(dst, "main" | "master")
 }
 
-fn confirm(ctx: &Context, _finding: &Finding) -> Confirmed {
+/// The journal's cause excerpt: `cause` with its whitespace collapsed to one
+/// line, and when longer than [`CAUSE_TAIL`] characters, its last
+/// `CAUSE_TAIL` behind `…`. The tail keeps the words that tell a map-read miss
+/// apart (`or git timed out`), which the journal's 200-character cap would cut
+/// from the end (t49). Characters, never bytes: a cut never splits one.
+const CAUSE_TAIL: usize = 150;
+
+fn journal_tail(cause: &str) -> String {
+    let one = cause.split_whitespace().collect::<Vec<_>>().join(" ");
+    let n = one.chars().count();
+    if n <= CAUSE_TAIL {
+        one
+    } else {
+        format!("…{}", one.chars().skip(n - CAUSE_TAIL).collect::<String>())
+    }
+}
+
+/// What an unapproved push is confirmed as. Without a programme cause it is
+/// held at deny for a picked mockup and advised otherwise. With one, the
+/// journal excerpt says why; the stance, reason and remedy are the same as
+/// without it, the reason being the finding's own (t49).
+fn unapproved(mockup: bool, cause: Option<&str>, reason: &str) -> Confirmed {
+    match cause {
+        None if mockup => Confirmed::YesAt(Stance::Deny),
+        None => Confirmed::Yes,
+        Some(cause) => Confirmed::YesSaying {
+            floor: mockup.then_some(Stance::Deny),
+            ceiling: None,
+            reason: reason.to_string(),
+            excerpt: format!("cause: {}", journal_tail(cause)),
+            remedy: None,
+        },
+    }
+}
+
+fn confirm(ctx: &Context, finding: &Finding) -> Confirmed {
     let Some(cmd) = greenbelay_guard::push_target::find(ctx.parsed) else {
         return Confirmed::No("the push could not be read a second time");
     };
@@ -109,8 +144,9 @@ fn confirm(ctx: &Context, _finding: &Finding) -> Confirmed {
         // A commit that carries a picked mockup is held, not advised: in PR
         // #302 the advice was read and the push went out anyway (decided
         // 2026-09-29, plan mockup-fidelity-checks).
-        Ok(Needs::Unapproved { mockup: true }) => Confirmed::YesAt(Stance::Deny),
-        Ok(Needs::Unapproved { mockup: false }) => Confirmed::Yes,
+        Ok(Needs::Unapproved { mockup, cause }) => {
+            unapproved(mockup, cause.as_deref(), &finding.reason)
+        }
         // A drive's branch with no ticket plan: the plan is the fix, and the
         // person-approval remedy, which a drive cannot follow, is not printed
         // (t33: greenrack f22 held on it).
@@ -152,6 +188,51 @@ mod tests {
 
     fn fires(command: &str) -> bool {
         examine(&lex(command)).is_some()
+    }
+
+    #[test]
+    fn a_cause_is_journalled_on_one_line_keeping_its_tail() {
+        assert_eq!(
+            journal_tail("a  cause\n on  two lines"),
+            "a cause on two lines"
+        );
+        let long = format!("{} or git timed out", "x ".repeat(200));
+        let tail = journal_tail(&long);
+        assert!(tail.starts_with('…'), "{tail}");
+        assert!(tail.ends_with("or git timed out"), "{tail}");
+        assert_eq!(tail.chars().count(), CAUSE_TAIL + 1);
+        // Multi-byte text is cut on a character boundary, never inside one.
+        let accents = "é".repeat(300);
+        assert_eq!(journal_tail(&accents).chars().count(), CAUSE_TAIL + 1);
+    }
+
+    #[test]
+    fn an_unapproved_push_keeps_its_stance_with_or_without_a_cause() {
+        assert!(matches!(
+            unapproved(true, None, "r"),
+            Confirmed::YesAt(Stance::Deny)
+        ));
+        assert!(matches!(unapproved(false, None, "r"), Confirmed::Yes));
+        match unapproved(true, Some("ticket closed"), "the finding") {
+            Confirmed::YesSaying {
+                floor,
+                ceiling,
+                reason,
+                excerpt,
+                remedy,
+            } => {
+                assert!(matches!(floor, Some(Stance::Deny)));
+                assert!(ceiling.is_none());
+                assert_eq!(reason, "the finding");
+                assert_eq!(excerpt, "cause: ticket closed");
+                assert!(remedy.is_none());
+            }
+            _ => panic!("a cause is journalled through YesSaying"),
+        }
+        assert!(matches!(
+            unapproved(false, Some("c"), "r"),
+            Confirmed::YesSaying { floor: None, .. }
+        ));
     }
 
     #[test]

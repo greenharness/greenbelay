@@ -66,7 +66,7 @@ approval is still missing, journals the bare span as before.
 
 ## Phases
 
-- [ ] Phase 1 — `Needs::Unapproved` carries `cause: Option<String>`, and
+- [x] Phase 1 — `Needs::Unapproved` carries `cause: Option<String>`, and
   `confirm` in `push_preview.rs` journals it as the excerpt (the `Needs`
   consumers are the 5 matches in `preview.rs` and `push_preview.rs`), with
   tests in `tests/preview.rs`: `crates/greenbelay-process/src/preview.rs`,
@@ -88,6 +88,29 @@ approval is still missing, journals the bare span as before.
   whitespace collapse.
 - Map-read miss (`… or git timed out`) → the journal keeps `or git timed out`.
 - No-ticket push → the journal line equals the bare span line.
+
+## Observed (before the push)
+
+Input → expected → actual, each a test run in this worktree:
+
+| Input | Expected | Actual |
+|---|---|---|
+| closed ticket on `feat/x` | journal `cause:` line ends with stderr's cause tail | as expected (`a_feature_branch_held_by_a_rejected_ticket_journals_its_cause`) |
+| map missing, ticket open | journal carries `cannot be read` cause | as expected (`an_unreadable_map_journals_the_read_miss_as_its_cause`) |
+| `prog/` branch, cause with no drive fix | cause journaled, no `ticket-rejected` | as expected (`a_drive_branch_whose_cause_has_no_fix_journals_the_cause_not_ticket_rejected`) |
+| `feat/x` naming no ticket | no `cause:` in stderr or journal | as expected (`a_feature_branch_naming_no_ticket_journals_no_cause`) |
+| picked mockup with a cause | `floor` Deny, `ceiling` none, finding's reason | as expected (unit `an_unapproved_push_keeps_its_stance_with_or_without_a_cause`) |
+| cause over 150 characters, multi-byte, multi-line | one line, `…` then last 150 characters, no panic | as expected (unit `a_cause_is_journalled_on_one_line_keeping_its_tail`) |
+
+Deviations from the phase text: the no-ticket test asserts the absence of
+`cause: `, not whole-line equality with the bare form; the multi-line case is
+a unit test, not an integration test. Stderr is unchanged by construction (its
+`eprintln!` runs before `Needs` is chosen), and no test diffs captured stderr
+bytes against a baseline.
+
+Counts: `cargo test --test preview` 107 passed; `cargo test -p greenbelay-process --lib`
+508 passed (5 in `push_preview`); `cargo clippy --all-targets -- -D warnings`
+clean; `cargo fmt --check` clean.
 
 ## Decision log
 
