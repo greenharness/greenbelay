@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """release_rerun.py decides whether a failed Release run is worth one rerun.
 
-Reads the run's `jobs?filter=latest` JSON (the object GitHub returns, or its
-`jobs` list) from the file named by argv[1] and prints one line:
+Reads the run's attempt's jobs JSON (`attempts/<n>/jobs`: the object GitHub returns, or
+its `jobs` list) from the file named by argv[1] and prints one line:
 
     rerun: <n> job(s) not acquired
     skip: <reason>
@@ -27,8 +27,8 @@ MIN_WAIT_SECONDS = 14 * 60
 BAD = {"failure", "cancelled", "timed_out", "action_required", "startup_failure"}
 
 
-def _t(s):
-    return datetime.fromisoformat(s.replace("Z", "+00:00"))
+def _parse_timestamp(text):
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
 def unacquired(job):
@@ -37,7 +37,7 @@ def unacquired(job):
     if any(s.get("conclusion") for s in job.get("steps") or []):
         return False
     try:
-        wait = (_t(job["completed_at"]) - _t(job["created_at"])).total_seconds()
+        wait = (_parse_timestamp(job["completed_at"]) - _parse_timestamp(job["created_at"])).total_seconds()
     except (KeyError, TypeError, ValueError):
         return False
     return wait >= MIN_WAIT_SECONDS
@@ -59,8 +59,8 @@ def main(argv):
         return 2
     try:
         with open(argv[1]) as f:
-            data = json.load(f)
-        jobs = data["jobs"] if isinstance(data, dict) else data
+            document = json.load(f)
+        jobs = document["jobs"] if isinstance(document, dict) else document
         ok, why = decide(jobs)
     except Exception as e:  # a crash must not look like a skip (exit 1)
         print(f"error: {type(e).__name__}: {e}", file=sys.stderr)
