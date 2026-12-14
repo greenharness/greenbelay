@@ -57,7 +57,7 @@ all 68 rules, and each resolve:
 
 ## Phases
 
-- [ ] Phase 1: cheaper lookups in `crates/greenbelay-guard/src/gitconfig.rs`,
+- [x] Phase 1: cheaper lookups in `crates/greenbelay-guard/src/gitconfig.rs`,
   the seed kept in `crates/greenbelay-guard/src/shadow.rs`, one PR.
 
 1. `migration_done()` is asked once per process (`memoised`, an atomic cell);

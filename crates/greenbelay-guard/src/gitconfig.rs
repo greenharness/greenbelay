@@ -141,7 +141,7 @@ fn snapshots() -> &'static Mutex<Snapshots> {
 
 /// The migration's done-marker was written or removed in this process: the
 /// next read asks again.
-pub fn marker_changed() {
+pub(crate) fn marker_changed() {
     MIGRATED.store(0, std::sync::atomic::Ordering::Relaxed);
 }
 
