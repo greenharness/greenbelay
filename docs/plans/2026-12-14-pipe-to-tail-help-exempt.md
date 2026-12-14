@@ -32,7 +32,7 @@ The picture shows the order of exemptions; the row tagged "(new)" is the one thi
 
 ## Phases
 
-- [ ] Phase 1 — exempt `--help` and `-h` from `is_mutating`, with a no-fire test per form, a quoted-`--help` control, a `-ah` cluster control and a `git commit -- --help` control, plus `git tag --help` / `git tag v1 -h` and a gate `land -h` no-fire assert, all in a new test `help_forms_are_not_mutating`: `crates/greenbelay-guard/src/rules/pipe_to_tail.rs`
+- [x] Phase 1 — exempt `--help` and `-h` from `is_mutating`, with a no-fire test per form, a quoted-`--help` control, a `-ah` cluster control and a `git commit -- --help` control, plus `git tag --help` / `git tag v1 -h` and a gate `land -h` no-fire assert, all in a new test `help_forms_are_not_mutating`: `crates/greenbelay-guard/src/rules/pipe_to_tail.rs`
 
 `--version` and `help <sub>` need nothing: `help` is no row of MUTATING, and `--version` on a mutating subcommand does not occur. The exemption is the whole unquoted token, before `--`. Known miss, accepted: `-h` or `--help` taken as the value of a preceding flag (`git commit -m --help`) is exempted, since `has_flag` does not know which flags take values. `-h` means help on every current MUTATING row (git, kubectl, helm, npm, gate `land`); a row added later where `-h` means something else must revisit this exemption.
 
