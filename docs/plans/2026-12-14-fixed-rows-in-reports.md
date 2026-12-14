@@ -37,7 +37,7 @@ default moves to `fix`.
 
 ## Phases
 
-- [ ] Phase 1: one PR.
+- [x] Phase 1: one PR.
 
 1. Report, in `crates/greenbelay-guard/src/rollup.rs`: `RuleReport` gains `fixed`, `would_fix`, `fix_dropped`, `fix_failed`.
    `Buckets` gains the same four counters and `Buckets::add` falls through to `FixNote::of` in its `None` arm; the journal-row gate in `build` also admits `FixNote::of(..).is_some()`, as the fold does (else raw, unfolded rows stay zero). `firings()` adds `fixed` and `fix_dropped`, the two that are a firing's only
@@ -63,6 +63,16 @@ Rollback: revert the PR.
 ## Code review
 
 - greenbelay: backend, lang:rust, unix, tui
+
+## Outcome
+
+Observed before the push: `cargo test -p greenbelay-guard --lib` and `cargo test --test beacons` pass. The new rollup test feeds folded rows (denied, fixed, would-fix, fix-dropped, fix-failed) plus raw journal rows of the four fix outcomes and gets fixed=2, would_fix=2, fix_dropped=2, fix_failed=2, firings=5, the text pointer line, and the JSON keys. The beacon table gains `fixed` and `fix-dropped` as `warn` and `would-fix` and `fix-failed` as no beacon.
+
+## Decision log
+
+- Beacon schema: no change; the `pass|warn|block` enum is the receiver's contract, so `fixed` reads as `warn`. A `fix` verdict would be a receiver change (blue-factory) and is not made here.
+- The text table keeps its columns; one pointer line to `rollup --json` when a week has a fix row.
+- Carried: a post-release check that one `fixed` call yields one `warn` beacon at the receiver; the `retro` reader of `greenbelay-rollup-v1` sees `firings` step for rules at `fix`.
 
 ## Full reviews (reference)
 
