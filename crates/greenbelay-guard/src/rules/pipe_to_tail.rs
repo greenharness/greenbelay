@@ -142,6 +142,8 @@ fn is_mutating(cmd: &Simple) -> bool {
     // or a `-h` inside a cluster stays a mutation. `--version` and the `help`
     // subcommand are not mutating forms to begin with (`help` is no row of
     // MUTATING), so they need no exemption.
+    // holds-until: every MUTATING row reads `-h` as help, and the `-m --help`
+    // miss stays rare; revisit when a row where `-h` is not help is added.
     if cmd.has_flag("--help") || cmd.has_flag("-h") {
         return false;
     }
@@ -539,6 +541,13 @@ mod tests {
 
     #[test]
     fn help_forms_are_not_mutating() {
+        let verdict = |command: &str| {
+            let parsed = lex(command);
+            let input = Input::new(command, crate::rules::Dialect::Bash, &parsed);
+            examine(&input).is_some()
+        };
+        assert!(!verdict("amont land --help 2>&1 | head -40"));
+        assert!(!verdict("git push -h | head"));
         for command in [
             "amont land --help",
             "greengate land --help",
@@ -546,7 +555,7 @@ mod tests {
             "greengate land -h",
             "git push --help",
             "git push -h",
-            "git tag --help",
+            "git tag v1 --help",
             "git tag v1 -h",
         ] {
             assert!(!mutating(command), "{command}");
