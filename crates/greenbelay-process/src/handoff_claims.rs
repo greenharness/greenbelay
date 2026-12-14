@@ -750,7 +750,7 @@ pub(crate) fn note(report: &Report, stance: Stance) -> String {
             let _ = writeln!(text, "Fix the ## Handoff in {source},"); // writing to a String cannot fail
         }
         text.push_str(match stance {
-            Stance::Deny => "then end the turn again.\n",
+            Stance::Deny | Stance::Fix => "then end the turn again.\n",
             // `decide` is silent at observe: this arm is never shown.
             Stance::Advise | Stance::Observe => "then send the next: prompt again.\n",
         });
@@ -901,7 +901,7 @@ pub(crate) fn decide(report: &Report, stance: Stance) -> (Decision, &'static str
     match stance {
         Stance::Observe => (Decision::Silent, "observed"),
         Stance::Advise => (Decision::UserNote(note(report, stance)), "advised"),
-        Stance::Deny => (Decision::Continue(note(report, stance)), "denied"),
+        Stance::Deny | Stance::Fix => (Decision::Continue(note(report, stance)), "denied"),
     }
 }
 
