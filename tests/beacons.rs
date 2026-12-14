@@ -738,15 +738,14 @@ fn the_spool_rotates_past_one_mebibyte_and_the_ring_deletes_its_oldest_generatio
             .len()
     };
     let n = beacon::GENERATIONS;
-    let (g1, g2, last_kept) = (len(1), len(2), len(n - 1));
+    let before: Vec<u64> = (1..n).map(len).collect();
     let live = std::fs::metadata(rig.spool()).unwrap().len();
     let wanted = Rig::new("rotate-reference").hook(&denied_bash(), &[]);
     let out = rig.hook(&denied_bash(), ON);
-    assert_eq!(
-        (len(1), len(2), len(3), len(n)),
-        (live, g1, g2, last_kept),
-        "each generation moves up one; the oldest is replaced"
-    );
+    assert_eq!(len(1), live, ".1 is the old live file");
+    for k in 2..=n {
+        assert_eq!(len(k), before[k - 2], ".{k} is the old .{}", k - 1);
+    }
     assert!(!beacon::generation_path(&rig.data(), beacon::GENERATIONS + 1).exists());
     assert_eq!(
         rig.lines().len(),

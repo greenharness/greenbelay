@@ -155,8 +155,8 @@ reaches back less far in proportion. A beacon is
 never dropped for want of room, so a sender that is offline for longer than the
 ring holds loses the oldest beacons. A sender only reads: point a collector's
 filelog receiver at `beacons.jsonl*`, skip a malformed or unterminated line, and
-delete nothing. `greenbelay doctor` says how many rotated generations exist and
-how long ago the oldest was last written.
+delete nothing. `greenbelay doctor` says how many rotated generations exist, how
+many the ring keeps and how long ago the oldest was last written.
 
 ## What is deliberately not configurable
 

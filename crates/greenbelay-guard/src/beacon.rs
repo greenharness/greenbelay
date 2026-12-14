@@ -31,7 +31,8 @@
 //! The spool is a ring of generations that greenbelay alone prunes (blue-factory
 //! t42, t43). Past 1 MiB the active file is renamed to `beacons.jsonl.1`, the
 //! older `.1` to `.2`, and so on; the generation past [`GENERATIONS`] is
-//! deleted. The bound is by size (1 MiB each, so at most 33 MiB on disk, about three days of a busy machine), not by
+//! deleted. The bound is by size (1 MiB each, so at most 33 MiB on disk, about
+//! three days of a busy machine), not by
 //! age: a quiet machine keeps its beacons for as long as it stays quiet, and a
 //! bound by age is a setting the operator asks for. A beacon is never dropped
 //! for want of room, and nothing else reads or deletes a generation: a sender
@@ -216,7 +217,7 @@ fn file_len(path: &Path) -> u64 {
 /// Rotate the ring: delete the oldest generation, shift each one up, and move
 /// the live file to `.1`. Oldest first, so no step replaces a file that is
 /// still wanted; a failure part way leaves every beacon in some file, and the
-/// next rotation retries.
+/// next rotation retries (the disk ceiling holds only while rotation succeeds).
 fn rotate(dir: &Path, generations: usize) -> std::io::Result<()> {
     let oldest = generation_path(dir, generations);
     if oldest.symlink_metadata().is_ok() {

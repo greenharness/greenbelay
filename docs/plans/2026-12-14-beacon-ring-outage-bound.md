@@ -44,7 +44,12 @@ A heavier machine shortens the cover in proportion.
 
 ## Verification
 
-`cargo test -p greenbelay-guard` and `cargo test --test beacons`.
+- Input: a full 32-generation ring (generation `k` is `1000*k` bytes) and a live
+  file past 1 MiB, one denied-Bash hook. Expected: `.1` is the old live file,
+  `.k` is the old `.(k-1)` for every k to 32, no `.33`, the hook's verdict
+  unchanged, `doctor` says `32 rotated generations (keeps up to 32), oldest`.
+  Actual: `cargo test --test beacons` 33 passed.
+- `cargo test -p greenbelay-guard`: 1078 passed.
 
 ## Code review
 
