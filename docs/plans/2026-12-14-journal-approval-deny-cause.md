@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t49-journal-approval-deny-cause
 repos: [greenbelay]
 adrs: []
@@ -123,9 +123,16 @@ clean; `cargo fmt --check` clean.
   counted later. The excerpt carries the tail, not a fixed tag per cause site:
   a tag needs a field at about twenty `programme_cause` sites.
 
+## Implementation review
+
+- implementation-review: round 1 approve-with-changes, delta approve; fixed the flag argument (now `floor: Option<Stance>`) and the weak names; 15 candidates ruled.
+- backend, unix, tui: approve in round 1; low findings (stance reason comment, test collapse) folded in.
+- lang:rust: round 1 approve-with-changes, delta approve; `_ =>` in the test match is `deliberate: any other variant still fails the test`.
+- `deliberate: causes are refs and file paths, so no redaction of a cut cause`.
+
 ## Outcome
 
-Filled when the plan closes.
+The push-preview deny's journal line carries `cause: <tail>` for a ticket the programme pass rejects; stderr is unchanged. Tests, clippy and fmt pass on the pushed tree.
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix body-sha=fecb5347abaf -->
 
