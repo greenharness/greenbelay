@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t48-fix-rewrite-in-dontask
 repos: [greenbelay]
 adrs: []
@@ -29,3 +29,5 @@ prompt can be answered. In `dontAsk` it becomes a `deny` carrying the fix note.
 ## Verification
 
 - `cargo test` on the new tests and `only_bypass_mode_allows_a_rewrite`.
+
+- Observed: `a_fix_refuses_with_its_reason_in_dont_ask` and `a_fixed_agent_launch_refuses_in_dont_ask` pass: `deny`, no `updatedInput`.
