@@ -92,6 +92,22 @@ fn every_rewrite_made_no_longer_fires() {
     }
 }
 
+/// The fix note appends `effect` straight after the corrected command, so a
+/// non-empty one must bring its own `, `.
+#[test]
+fn every_effect_reads_as_a_clause() {
+    for (rule, _, _) in RULES {
+        let Rewrite::Command { effect, .. } = rule.rewrite else {
+            continue;
+        };
+        assert!(
+            effect.is_empty() || effect.starts_with(", "),
+            "{}: {effect:?}",
+            rule.id
+        );
+    }
+}
+
 /// Prints a spread of pairs per rule, for the hand check the plan asks for:
 /// `cargo test -p greenbelay-guard --test fix_backtest -- --ignored --nocapture`.
 #[test]

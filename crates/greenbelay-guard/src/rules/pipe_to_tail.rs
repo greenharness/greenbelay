@@ -68,8 +68,8 @@ pub const RULE: Rule = Rule {
     confirm: None,
     rewrite: crate::rules::Rewrite::Command {
         run: rewrite,
-        effect: "so the exit status is now the pipeline's last non-zero one, not always the last \
-                 command's",
+        effect: ", so the exit status is now the pipeline's last non-zero one, not always the \
+                 last command's",
     },
 };
 
@@ -246,17 +246,19 @@ const GREP_STOPS_EARLY: &[&str] = &[
     "--files-without-match",
 ];
 
-/// Whether `sink` can close the pipe before the mutating command is done
-/// writing. The writer then dies of SIGPIPE, which `pipefail` reports as a
-/// failure (141) of a push that may have succeeded: the rewrite would trade a
-/// hidden failure for a false one, so these keep the refusal. `tail` reads to
-/// the end, and so does a plain `grep`.
-fn closes_early(sink: &Simple) -> bool {
-    match sink.program() {
+/// Whether `stage`, a reader after the mutating command, can close the pipe
+/// before the writer is done. The writer then dies of SIGPIPE, which
+/// `pipefail` reports as a failure (141) of a push that may have succeeded:
+/// the rewrite would trade a hidden failure for a false one, so these keep the
+/// refusal. `tail` reads to the end, and so does a plain `grep`. Not
+/// exhaustive: `sed q` or an `awk` that exits are not recognised, and still
+/// get the rewrite.
+fn closes_early(stage: &Simple) -> bool {
+    match stage.program() {
         Some("head") => true,
         Some("grep") => {
-            ['q', 'm', 'l', 'L'].iter().any(|c| sink.has_short(*c))
-                || sink.args().iter().any(|w| {
+            ['q', 'm', 'l', 'L'].iter().any(|c| stage.has_short(*c))
+                || stage.args().iter().any(|w| {
                     !w.quoted
                         && GREP_STOPS_EARLY
                             .iter()
@@ -293,7 +295,11 @@ fn rewrite(command: &str, dialect: Dialect) -> Option<String> {
             .iter()
             .filter(|c| c.at >= finding.span.start && c.end <= finding.span.end)
             .collect();
-        if inside.iter().any(|c| rewrite::changes_shell(c)) || closes_early(inside.last()?) {
+        // Every reader after the writer, not only the last: a `head` in the
+        // middle closes the writer's pipe just the same.
+        if inside.iter().any(|c| rewrite::changes_shell(c))
+            || inside.iter().skip(1).any(|c| closes_early(c))
+        {
             return None;
         }
         // The first word, not the clause: a clause's `at` can include the
@@ -439,6 +445,9 @@ mod tests {
             "git push | grep -m1 ok",
             "git push | grep --max-count=1 ok",
             "git push | grep -il ok",
+            "git push | grep -vq ok",
+            "git push | grep --quiet ok",
+            "git push 2>&1 | head -2 | tail -1",
             "git push | tail; git tag v1 | head -1",
         ] {
             assert_eq!(fixed(command), None, "{command}");
@@ -455,7 +464,9 @@ mod tests {
 
     /// The point of the rewrite, run by the real shells: a failing push piped
     /// into `tail` exits 0 as written, and non-zero once corrected. A shell
-    /// that is not installed is skipped.
+    /// that is not installed is skipped. Unix only: on a Windows runner `bash`
+    /// can resolve to WSL's launcher, which is not the shell the tool runs.
+    #[cfg(unix)]
     #[test]
     fn the_corrected_pipeline_reports_the_failure() {
         let original = "git push 2>&1 | tail -1";

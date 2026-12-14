@@ -2084,12 +2084,13 @@ mod tests {
         fs::write(
             &journal_file,
             format!(
-                "{}\n{}{}{}{}",
+                "{}\n{}{}{}{}{}",
                 journal::FORMAT,
                 row(TUESDAY, "deny", "denied"),
                 row(TUESDAY + 1, "deny", "would-fix"),
                 row(TUESDAY + 2, "fix", "fixed"),
                 row(TUESDAY + 3, "fix", "fix-dropped"),
+                row(TUESDAY + 4, "fix", "fix-failed"),
             ),
         )
         .unwrap();
@@ -2102,8 +2103,8 @@ mod tests {
         );
         let r = &seen["r"];
         assert_eq!(
-            (r.denied, r.would_fix, r.fixed, r.fix_dropped),
-            (1, 1, 1, 1),
+            (r.denied, r.would_fix, r.fixed, r.fix_dropped, r.fix_failed),
+            (1, 1, 1, 1, 1),
             "{r:?}"
         );
         let _ = fs::remove_dir_all(&dir); // scratch cleanup

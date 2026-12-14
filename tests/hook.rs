@@ -5904,7 +5904,10 @@ fn a_fixed_pipe_to_tail_runs_under_pipefail() {
     let note = reply.reason();
     assert!(note.contains("fixed (pipe-to-tail)"), "{note}");
     assert!(
-        note.contains("exit status is now the pipeline's last non-zero one"),
+        note.contains(
+            "ls | head`, so the exit status is now the pipeline's last non-zero one, not always \
+             the last command's; to refuse instead"
+        ),
         "{note}"
     );
     assert!(
