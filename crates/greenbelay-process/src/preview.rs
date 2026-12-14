@@ -505,7 +505,9 @@ pub fn is_comment_line(line: &str) -> bool {
 pub enum Needs {
     /// An unapproved interface change; `mockup` when the commit carries a
     /// picked mockup (or cannot be told apart from one), held at deny.
-    Unapproved { mockup: bool },
+    /// `cause` is the programme cause the pass gave for the ticket the plan
+    /// names, when it rejected one: the journal's excerpt (t49).
+    Unapproved { mockup: bool, cause: Option<String> },
     /// An unapproved interface change on a drive's `prog/<slug>/<id>`
     /// branch whose first plan names no `ticket:`: the plan is the fix, not a
     /// person's approval, which a drive cannot ask for (t33).
@@ -574,7 +576,10 @@ pub fn needs_preview(
                         any_ui = true;
                         if !approved(&repo, &t.src) {
                             let Some(blocker) = blocker else {
-                                return Ok(Needs::Unapproved { mockup });
+                                return Ok(Needs::Unapproved {
+                                    mockup,
+                                    cause: None,
+                                });
                             };
                             let cause = blocker.cause();
                             eprintln!("cause: {}", cause.cause);
@@ -606,7 +611,10 @@ pub fn needs_preview(
                                     reason,
                                     fix,
                                 },
-                                Blocker::Ticket(_) => Needs::Unapproved { mockup },
+                                Blocker::Ticket(c) => Needs::Unapproved {
+                                    mockup,
+                                    cause: Some(c.cause),
+                                },
                                 Blocker::MissingPlan(cause) => Needs::TicketPlan {
                                     mockup,
                                     excerpt: format!("ticket-plan-missing {}", branch()),
