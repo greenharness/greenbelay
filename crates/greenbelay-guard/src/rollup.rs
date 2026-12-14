@@ -1304,7 +1304,7 @@ impl Report {
             .any(|rule| rule.fixed + rule.would_fix + rule.fix_dropped + rule.fix_failed > 0)
         {
             out.push_str(
-                "firings include fixed and fix-dropped; the split: greenbelay rollup --json\n",
+                "fix rows: firings count fixed and fix-dropped; split in greenbelay rollup --json\n",
             );
         }
         out
@@ -1540,6 +1540,7 @@ mod tests {
         assert_eq!(row["fix_failed"], 2);
         assert_eq!(row["firings"], 5);
         assert!(report.to_text(20).contains("greenbelay rollup --json"));
+        assert!(!report.to_json().contains("greenbelay rollup --json"));
     }
 
     #[test]

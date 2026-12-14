@@ -55,7 +55,7 @@ Rollback: revert the PR.
 
 ## Verification
 
-- Tests, in `rollup.rs` and `crates/greenbelay-guard/tests/beacons.rs`: one over folded rollup rows and one over raw journal rows, each with one of denied, fixed, would-fix, fix-dropped, fix-failed, build a report with `firings` = fixed + fix_dropped and the four JSON fields; the
+- Tests, in `rollup.rs` and `tests/beacons.rs`: one test over folded rollup rows and raw journal rows together, each with one of denied, fixed, would-fix, fix-dropped, fix-failed, build a report with `firings` = fixed + fix_dropped and the four JSON fields; the
   beacon test lists `fixed`/`fix-dropped` as `warn` and the two notes as none.
 - `rollup --json` with fix rows: stdout parses as JSON, stderr empty.
 - `cargo test -p greenbelay-guard` and `--test beacons`.
@@ -66,7 +66,7 @@ Rollback: revert the PR.
 
 ## Outcome
 
-Observed before the push: `cargo test -p greenbelay-guard --lib` and `cargo test --test beacons` pass. The new rollup test feeds folded rows (denied, fixed, would-fix, fix-dropped, fix-failed) plus raw journal rows of the four fix outcomes and gets fixed=2, would_fix=2, fix_dropped=2, fix_failed=2, firings=5, the text pointer line, and the JSON keys. The beacon table gains `fixed` and `fix-dropped` as `warn` and `would-fix` and `fix-failed` as no beacon.
+Observed before the push: the built binary on a scratch `CLAUDE_CONFIG_DIR` journal of 3 fixed, 1 denied, 1 fix-dropped, 1 would-fix, 1 fix-failed: `rollup --json` stdout parses with fixed 3, would_fix 1, fix_dropped 1, fix_failed 1, firings 5 (stderr only the existing no-transcripts warning), and the text table ends with the pointer line. `cargo test -p greenbelay-guard --lib` and `cargo test --test beacons` pass. The new rollup test feeds folded rows (denied, fixed, would-fix, fix-dropped, fix-failed) plus raw journal rows of the four fix outcomes and gets fixed=2, would_fix=2, fix_dropped=2, fix_failed=2, firings=5, the text pointer line, and the JSON keys. The beacon table gains `fixed` and `fix-dropped` as `warn` and `would-fix` and `fix-failed` as no beacon.
 
 ## Decision log
 

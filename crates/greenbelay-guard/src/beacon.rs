@@ -180,7 +180,7 @@ impl Verdict {
             Some(bucket) => Some(Verdict::of(bucket)),
             None => match journal::FixNote::of(outcome) {
                 Some(journal::FixNote::Fixed | journal::FixNote::Dropped) => Some(Verdict::Warn),
-                _ => None,
+                Some(journal::FixNote::WouldFix | journal::FixNote::Failed) | None => None,
             },
         }
     }
