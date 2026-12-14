@@ -139,9 +139,16 @@ fn snapshots() -> &'static Mutex<Snapshots> {
     CELL.get_or_init(|| Mutex::new([None, None]))
 }
 
+/// The migration's done-marker was written or removed in this process: the
+/// next read asks again.
+pub(crate) fn marker_changed() {
+    MIGRATED.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Drop the snapshots, so the next read sees a value this process just
 /// wrote (`graduate`).
 pub fn forget() {
+    MIGRATED.store(0, std::sync::atomic::Ordering::Relaxed);
     if let Ok(mut s) = snapshots().lock() {
         *s = [None, None];
     }
@@ -159,11 +166,29 @@ fn both_prefixes_pattern() -> String {
 }
 
 /// Whether the migration's done-marker exists on this machine, resolved
-/// against the process environment at each call (one stat, and it is asked
-/// only when a new key is absent).
+/// against the process environment once per process (one stat, asked only
+/// when a new key is absent) and again after `forget` or `marker_changed`.
 fn migration_done() -> bool {
-    crate::migrate::Env::from_process().is_some_and(|env| crate::migrate::done(&env))
+    memoised(&MIGRATED, || {
+        crate::migrate::Env::from_process().is_some_and(|env| crate::migrate::done(&env))
+    })
 }
+
+/// `ask`'s answer, kept in `cell` (0 unknown, 1 no, 2 yes) until it is reset.
+fn memoised(cell: &std::sync::atomic::AtomicU8, ask: impl FnOnce() -> bool) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    match cell.load(Relaxed) {
+        0 => {
+            let answer = ask();
+            cell.store(if answer { 2 } else { 1 }, Relaxed);
+            answer
+        }
+        known => known == 2,
+    }
+}
+
+/// 0 unknown, 1 not done, 2 done.
+static MIGRATED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// The key to read in one snapshot: `key` itself when it is present, or
 /// when the migration is done; otherwise its old-name twin when that is
@@ -173,8 +198,7 @@ fn effective_key(
     key: &str,
     migrated: &dyn Fn() -> bool,
 ) -> String {
-    let want = canonical(key);
-    if keys.iter().any(|(k, _)| canonical(k) == want) {
+    if keys.iter().any(|(k, _)| same_key(k, key)) {
         return key.to_string();
     }
     let Some(rest) = key.strip_prefix(PREFIX) else {
@@ -184,8 +208,7 @@ fn effective_key(
         return key.to_string();
     }
     let old_key = format!("{}{rest}", crate::names::old::CONFIG_PREFIX);
-    let old_want = canonical(&old_key);
-    if keys.iter().any(|(k, _)| canonical(k) == old_want) {
+    if keys.iter().any(|(k, _)| same_key(k, &old_key)) {
         old_key
     } else {
         key.to_string()
@@ -249,7 +272,9 @@ fn parse_null(raw: &str) -> Vec<(String, Option<String>)> {
 }
 
 /// Git's key equality: section and variable name ignore case, the
-/// subsection between them does not.
+/// subsection between them does not. `same_key` is the live comparison;
+/// this is the reference its test checks it against.
+#[cfg(test)]
 fn canonical(key: &str) -> String {
     match (key.find('.'), key.rfind('.')) {
         (Some(first), Some(last)) if first < last => format!(
@@ -259,6 +284,19 @@ fn canonical(key: &str) -> String {
             key[last..].to_ascii_lowercase()
         ),
         _ => key.to_ascii_lowercase(),
+    }
+}
+
+/// `canonical(a) == canonical(b)` without building either string: a lookup
+/// compares against every key of a snapshot, and a `harness.load` makes ~800.
+fn same_key(a: &str, b: &str) -> bool {
+    match (a.find('.'), a.rfind('.'), b.find('.'), b.rfind('.')) {
+        (Some(af), Some(al), Some(bf), Some(bl)) if af < al && bf < bl => {
+            a[..af].eq_ignore_ascii_case(&b[..bf])
+                && a[af..al] == b[bf..bl]
+                && a[al..].eq_ignore_ascii_case(&b[bl..])
+        }
+        _ => a.eq_ignore_ascii_case(b),
     }
 }
 
@@ -275,8 +313,7 @@ fn lookup(scope_index: usize, scope: &str, key: &str) -> (String, Value<Option<S
         Snapshot::Refused(why) => (key.to_string(), Value::Bad { why: why.clone() }),
         Snapshot::Keys(keys) => {
             let used = effective_key(keys, key, &migration_done);
-            let want = canonical(&used);
-            let found = match keys.iter().rev().find(|(k, _)| canonical(k) == want) {
+            let found = match keys.iter().rev().find(|(k, _)| same_key(k, &used)) {
                 Some((_, v)) => Value::Set(v.clone()),
                 None => Value::Unset,
             };
@@ -295,10 +332,10 @@ fn values_in(
     match snap {
         Snapshot::Refused(why) => Err(why.clone()),
         Snapshot::Keys(keys) => {
-            let want = canonical(&effective_key(keys, key, migrated));
+            let used = effective_key(keys, key, migrated);
             Ok(keys
                 .iter()
-                .filter(|(k, _)| canonical(k) == want)
+                .filter(|(k, _)| same_key(k, &used))
                 .map(|(_, v)| v.clone().unwrap_or_default())
                 .collect())
         }
@@ -580,6 +617,54 @@ pub fn duration_or(key: &str, default: std::time::Duration) -> std::time::Durati
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_memoised_answer_is_asked_once_until_reset() {
+        let cell = std::sync::atomic::AtomicU8::new(0);
+        let counter = std::cell::Cell::new(0);
+        let asked = &counter;
+        let ask = |answer: bool| {
+            move || {
+                asked.set(asked.get() + 1);
+                answer
+            }
+        };
+        assert!(!memoised(&cell, ask(false)));
+        assert!(!memoised(&cell, ask(true)), "kept");
+        assert_eq!(asked.get(), 1);
+        cell.store(0, std::sync::atomic::Ordering::Relaxed);
+        assert!(memoised(&cell, ask(true)));
+        assert!(memoised(&cell, ask(false)), "kept");
+        assert_eq!(asked.get(), 2);
+    }
+
+    #[test]
+    fn same_key_agrees_with_canonical() {
+        let keys = [
+            "greenbelay.agentsMdNotice",
+            "greenbelay.agentsmdnotice",
+            "GREENBELAY.pipe-to-tail.Stance",
+            "greenbelay.Pipe-to-tail.stance",
+            "greenbelay.pipe-to-tail.stance",
+            "other.agent.x",
+            "plain",
+            "Plain",
+            "a.b",
+            "a.b.c.D",
+            "a..b",
+            ".a",
+            "a.",
+        ];
+        for a in keys {
+            for b in keys {
+                assert_eq!(
+                    super::same_key(a, b),
+                    canonical(a) == canonical(b),
+                    "{a} {b}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn durations_take_a_unit_or_mean_seconds() {

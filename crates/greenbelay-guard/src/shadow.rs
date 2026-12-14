@@ -124,6 +124,30 @@ pub fn seed_in(dir: &Path) -> Option<[u8; SEED_LEN]> {
     }
 }
 
+/// [`seed_in`], asked once per directory: the seed never changes once made,
+/// and a `harness.load` asks for it once per rule, each ask three syscalls.
+/// A failure is not kept.
+fn seed_kept(dir: &Path) -> Option<[u8; SEED_LEN]> {
+    static KEPT: Mutex<Option<(std::path::PathBuf, [u8; SEED_LEN])>> = Mutex::new(None);
+    keep_seed(&KEPT, dir, seed_in)
+}
+
+fn keep_seed(
+    cell: &Mutex<Option<(std::path::PathBuf, [u8; SEED_LEN])>>,
+    dir: &Path,
+    ask: impl FnOnce(&Path) -> Option<[u8; SEED_LEN]>,
+) -> Option<[u8; SEED_LEN]> {
+    let mut kept = cell.lock().ok()?;
+    if let Some((path, seed)) = kept.as_ref() {
+        if path == dir {
+            return Some(*seed);
+        }
+    }
+    let seed = ask(dir)?;
+    *kept = Some((dir.to_path_buf(), seed));
+    Some(seed)
+}
+
 fn create_new(path: &Path) -> std::io::Result<[u8; SEED_LEN]> {
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
@@ -190,7 +214,7 @@ pub fn drops(id: &str, irreversible: bool) -> bool {
     if rate == Rate::Off || matches!(rate, Rate::Bad(_)) {
         return false;
     }
-    let Some(seed) = crate::journal::dir().and_then(|d| seed_in(&d)) else {
+    let Some(seed) = crate::journal::dir().and_then(|d| seed_kept(&d)) else {
         return false;
     };
     let shadow = in_arm(&rate, irreversible, &seed, id, session);
@@ -210,6 +234,31 @@ pub fn is_marked(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_seed_is_asked_once_per_directory_and_a_failure_is_not_kept() {
+        let cell = Mutex::new(None);
+        let asks = std::cell::Cell::new(0);
+        let ask = |seed: Option<u8>| {
+            let asks = &asks;
+            move |_: &Path| {
+                asks.set(asks.get() + 1);
+                seed.map(|b| [b; SEED_LEN])
+            }
+        };
+        let one = Path::new("/one");
+        assert_eq!(keep_seed(&cell, one, ask(None)), None);
+        assert_eq!(keep_seed(&cell, one, ask(Some(1))), Some([1; SEED_LEN]));
+        assert_eq!(
+            keep_seed(&cell, one, ask(Some(2))),
+            Some([1; SEED_LEN]),
+            "kept"
+        );
+        assert_eq!(asks.get(), 2);
+        let two = Path::new("/two");
+        assert_eq!(keep_seed(&cell, two, ask(Some(3))), Some([3; SEED_LEN]));
+        assert_eq!(asks.get(), 3);
+    }
 
     #[test]
     fn rates_parse_and_bad_ones_are_off() {
