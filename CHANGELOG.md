@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+minor: `pipe-to-tail` can hold stance `fix`: each pipeline it fires on runs as `( set -o pipefail; <pipeline> )`, so a failed push reports its failure, and the note says the exit status is now the first failure in the pipeline. A pipeline inside a substitution, or one holding a `cd`, an `exec` or a bare assignment, is refused as before. The rule stays at `deny` and journals `would-fix`. `greenbelay status` now counts `fixed`, `fix-dropped` and `would-fix` per rule, and the roll-up keeps those records when it folds the journal. A sanitized replay of 374 real firings (`crates/greenbelay-guard/tests/fixtures/fix-backtest.jsonl`) checks that every rewrite of the three Bash rewriters stops the rule firing.
+
 minor: the beacon spool ring keeps 32 rotated generations, not 4 (blue-factory t90): at most 33 MiB on disk, about 75 hours of a busy laptop (0.44 MB an hour) instead of 11, so a sender down over a weekend loses nothing. `greenbelay doctor` says `N rotated generations (keeps up to 32), oldest <age>`.
 
 minor: `agent-preferred-model` can hold stance `fix`: an `Agent` or `Task` launch that would be advised sets the definition's `preferred-model` as `model` through `updatedInput` (`allow` only in `bypassPermissions`, `ask` otherwise), keeps every other field, and notes the model chosen and the `model-fallback:` way out. A preference the tool does not take (not `sonnet`, `opus`, `haiku` or `fable`) is refused instead. The rule stays at `advise` and journals `would-fix`. `Rule.rewrite` is now an enum (`None`, `Command`, `InHook`) and `Stance::refuses()` names the refusing stances.

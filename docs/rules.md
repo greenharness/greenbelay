@@ -253,6 +253,14 @@ command on its own, read its output afterwards, and then verify the *effect*
 accepted — the rule fires on the shape, and the reason names all three ways
 out.
 
+At stance `fix` the rule corrects the call instead of refusing it: each
+pipeline it fires on runs as `( set -o pipefail; <pipeline> )`, so its status is
+the first failure in it, and other pipelines and the shell's own options are
+untouched. The note says the exit status changed meaning. A pipeline inside a
+substitution, or one holding a `cd`, an `exec` or a bare assignment that the
+subshell would discard, is refused as before. The rule ships at `deny` and
+journals `would-fix` until its default moves.
+
 ## Asking about one command
 
 ```sh
