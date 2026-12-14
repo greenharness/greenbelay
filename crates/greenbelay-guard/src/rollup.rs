@@ -1021,6 +1021,13 @@ pub struct RuleReport {
     pub advised: u64,
     pub watched: u64,
     pub unconfirmed: u64,
+    /// Correction records (stance `fix`, ADR-0108 notes): `fixed` and
+    /// `fix_dropped` are a firing's only record; `would_fix` and `fix_failed`
+    /// sit beside another record and are not firings of their own.
+    pub fixed: u64,
+    pub would_fix: u64,
+    pub fix_dropped: u64,
+    pub fix_failed: u64,
     pub tool: Tool,
     pub calls: Option<u64>,
     pub replay: String,
@@ -1030,7 +1037,7 @@ pub struct RuleReport {
 
 impl RuleReport {
     pub fn firings(&self) -> u64 {
-        self.denied + self.advised + self.watched + self.unconfirmed
+        self.denied + self.advised + self.watched + self.unconfirmed + self.fixed + self.fix_dropped
     }
 
     /// Firings per 1,000 calls; unknown when the calls are, and when there are
@@ -1061,6 +1068,10 @@ struct Buckets {
     advised: u64,
     watched: u64,
     unconfirmed: u64,
+    fixed: u64,
+    would_fix: u64,
+    fix_dropped: u64,
+    fix_failed: u64,
 }
 
 impl Buckets {
@@ -1070,7 +1081,13 @@ impl Buckets {
             Some(Bucket::Denied) => self.denied += count,
             Some(Bucket::Advised) => self.advised += count,
             Some(Bucket::Watched) => self.watched += count,
-            None => {}
+            None => match journal::FixNote::of(outcome) {
+                Some(journal::FixNote::Fixed) => self.fixed += count,
+                Some(journal::FixNote::WouldFix) => self.would_fix += count,
+                Some(journal::FixNote::Dropped) => self.fix_dropped += count,
+                Some(journal::FixNote::Failed) => self.fix_failed += count,
+                None => {}
+            },
         }
     }
 }
@@ -1126,7 +1143,10 @@ pub fn build(
         }
     }
     for row in &counted.journal {
-        if row.arm == Arm::Live && Bucket::of(&row.stance, &row.outcome).is_some() {
+        if row.arm == Arm::Live
+            && (Bucket::of(&row.stance, &row.outcome).is_some()
+                || journal::FixNote::of(&row.outcome).is_some())
+        {
             firings
                 .entry((week_of(row.ts), row.rule.as_str()))
                 .or_default()
@@ -1176,6 +1196,10 @@ pub fn build(
                         advised: found.advised,
                         watched: found.watched,
                         unconfirmed: found.unconfirmed,
+                        fixed: found.fixed,
+                        would_fix: found.would_fix,
+                        fix_dropped: found.fix_dropped,
+                        fix_failed: found.fix_failed,
                         tool,
                         calls: if starts_before_coverage {
                             None
@@ -1219,6 +1243,10 @@ impl Report {
                             "advised": rule.advised,
                             "watched": rule.watched,
                             "unconfirmed": rule.unconfirmed,
+                            "fixed": rule.fixed,
+                            "would_fix": rule.would_fix,
+                            "fix_dropped": rule.fix_dropped,
+                            "fix_failed": rule.fix_failed,
                             "tool": rule.tool.label(),
                             "calls": rule.calls,
                             "rate": rule.rate().map(|rate| (rate * 10.0).round() / 10.0),
@@ -1268,6 +1296,16 @@ impl Report {
                     rule.firings()
                 ));
             }
+        }
+        if self
+            .weeks
+            .iter()
+            .flat_map(|week| &week.rules)
+            .any(|rule| rule.fixed + rule.would_fix + rule.fix_dropped + rule.fix_failed > 0)
+        {
+            out.push_str(
+                "fix rows: firings count fixed and fix-dropped; split in greenbelay rollup --json\n",
+            );
         }
         out
     }
@@ -1442,6 +1480,67 @@ mod tests {
         );
         let json: serde_json::Value = serde_json::from_str(&report.to_json()).unwrap();
         assert_eq!(json["weeks"][0]["rules"][0]["checks"]["missing"], 2);
+    }
+
+    #[test]
+    fn fix_rows_count_in_the_report_folded_and_raw() {
+        let mut rollup = Rollup::default();
+        rollup.fold_text(
+            &check_text(&[
+                (TUESDAY, "deny", "denied", "-"),
+                (TUESDAY + 1, "fix", "fixed", "-"),
+                (TUESDAY + 2, "advise", "would-fix", "-"),
+                (TUESDAY + 3, "fix", "fix-dropped", "-"),
+                (TUESDAY + 4, "deny", "fix-failed", "-"),
+            ]),
+            TUESDAY + 100,
+        );
+        let raw = |outcome: &str| {
+            journal::fixed_fields(&format!(
+                "F {} push-browser-check fix {outcome} sess repo default arm=live",
+                TUESDAY + 50
+            ))
+            .expect("a record")
+        };
+        let counted = Counted {
+            rollup,
+            journal: vec![
+                raw("fixed"),
+                raw("would-fix"),
+                raw("fix-dropped"),
+                raw("fix-failed"),
+            ],
+            ..Default::default()
+        };
+        let known = [Known {
+            id: "push-browser-check",
+            replay: "none",
+        }];
+        let report = build(
+            &counted,
+            &Calls::new(),
+            &known,
+            MONDAY_DAY + 1,
+            &[MONDAY_DAY],
+        );
+        let rule = &report.weeks[0].rules[0];
+        assert_eq!(
+            (
+                rule.fixed,
+                rule.would_fix,
+                rule.fix_dropped,
+                rule.fix_failed
+            ),
+            (2, 2, 2, 2)
+        );
+        assert_eq!(rule.firings(), 1 + 2 + 2, "denied + fixed + fix-dropped");
+        let json: serde_json::Value = serde_json::from_str(&report.to_json()).unwrap();
+        let row = &json["weeks"][0]["rules"][0];
+        assert_eq!(row["fixed"], 2);
+        assert_eq!(row["fix_failed"], 2);
+        assert_eq!(row["firings"], 5);
+        assert!(report.to_text(20).contains("greenbelay rollup --json"));
+        assert!(!report.to_json().contains("greenbelay rollup --json"));
     }
 
     #[test]

@@ -170,6 +170,21 @@ impl Verdict {
         }
     }
 
+    /// The beacon verdict of a journal record: its bucket's, or `warn` for a
+    /// correction that is a firing's only record (`fixed`, `fix-dropped`: the
+    /// enum is the receiver's contract, so no new value). `None` for notes,
+    /// `would-fix` and `fix-failed` included: each sits beside a record that
+    /// emits on its own.
+    pub fn of_record(stance: &str, outcome: &str) -> Option<Verdict> {
+        match Bucket::of(stance, outcome) {
+            Some(bucket) => Some(Verdict::of(bucket)),
+            None => match journal::FixNote::of(outcome) {
+                Some(journal::FixNote::Fixed | journal::FixNote::Dropped) => Some(Verdict::Warn),
+                Some(journal::FixNote::WouldFix | journal::FixNote::Failed) | None => None,
+            },
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Verdict::Pass => "pass",
@@ -489,9 +504,9 @@ pub fn fire_line(
 }
 
 /// Spool one `harness.fire` for a journal record, when the record is a firing
-/// (`Bucket::of` is `Some`) and the operator consented. Notes emit nothing.
+/// (`Verdict::of_record` is `Some`) and the operator consented. Notes emit nothing.
 pub fn fire(dir: &Path, env: Env, entry: &journal::Entry) {
-    let Some(bucket) = Bucket::of(entry.stance, entry.outcome) else {
+    let Some(verdict) = Verdict::of_record(entry.stance, entry.outcome) else {
         return;
     };
     if entry.session.is_empty() || entry.rule.is_empty() {
@@ -502,7 +517,7 @@ pub fn fire(dir: &Path, env: Env, entry: &journal::Entry) {
     }
     let line = fire_line(
         entry,
-        Verdict::of(bucket),
+        verdict,
         journal::Arm::of_part(entry.rule).name(),
         &event_id(),
         &rfc3339(now_seconds()),
