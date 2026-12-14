@@ -4497,32 +4497,33 @@ fn run_status() -> ExitCode {
 /// rule watching a convention being followed, and that is the sentence that
 /// tells a reader whether the rule is precise or merely quiet.
 fn describe_seen(seen: Option<&journal::Seen>) -> String {
-    let Some(s) = seen.filter(|s| s.total() > 0 || s.would_fix > 0) else {
+    let Some(tally) = seen.filter(|t| t.total() > 0 || t.would_fix > 0 || t.fix_failed > 0) else {
         return "-".to_string();
     };
     let mut parts = Vec::new();
     for (n, what) in [
-        (s.fixed, "fixed"),
-        (s.denied, "denied"),
-        (s.advised, "advised"),
-        (s.watched, "watched"),
-        (s.fix_dropped, "fix-dropped"),
-        (s.would_fix, "would-fix"),
+        (tally.fixed, "fixed"),
+        (tally.denied, "denied"),
+        (tally.advised, "advised"),
+        (tally.watched, "watched"),
+        (tally.fix_dropped, "fix-dropped"),
+        (tally.fix_failed, "fix-failed"),
+        (tally.would_fix, "would-fix"),
     ] {
         if n > 0 {
             parts.push(format!("{n} {what}"));
         }
     }
-    if s.unconfirmed > 0 {
-        match s.top_reason() {
+    if tally.unconfirmed > 0 {
+        match tally.top_reason() {
             // Records written before the reason was carried say `skipped`,
             // which is not a reason. Show the count and nothing invented.
             Some((why, n)) if why != "skipped" => parts.push(format!(
                 "{} unconfirmed ({} \u{d7}{n})",
-                s.unconfirmed,
+                tally.unconfirmed,
                 why.replace('_', " ")
             )),
-            _ => parts.push(format!("{} unconfirmed", s.unconfirmed)),
+            _ => parts.push(format!("{} unconfirmed", tally.unconfirmed)),
         }
     }
     parts.join(", ")

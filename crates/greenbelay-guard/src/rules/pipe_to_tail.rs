@@ -48,7 +48,9 @@ pub const RULE: Rule = Rule {
     // It fires on roughly one Bash call in twenty-two, which is a lot for a
     // refusal. That is survivable only because the remedy is trivial (run the
     // command bare) and the refusal carries it. If it turns out to be wrong,
-    // demotion is one command and takes effect immediately:
+    // demotion is one command and takes effect immediately (it silences the
+    // rule; the fix note's own `stance deny` is the other way, back to the
+    // refusal from `fix`):
     //
     //     git config --global greenbelay.pipe-to-tail.stance observe
     //
@@ -64,7 +66,11 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Analysis(examine),
     confirm: None,
-    rewrite: crate::rules::Rewrite::Command(rewrite),
+    rewrite: crate::rules::Rewrite::Command {
+        run: rewrite,
+        effect: "so the exit status is now the pipeline's last non-zero one, not always the last \
+                 command's",
+    },
 };
 
 /// Commands that change something, by program and subcommand.
@@ -231,21 +237,45 @@ fn findings(input: &Input) -> Vec<Finding> {
 /// The clause that turns `pipefail` on; the rewrite adds it and nothing else.
 const PIPEFAIL: [&str; 3] = ["set", "-o", "pipefail"];
 
-/// Programs whose effect on the shell itself would stop at the subshell's
-/// closing parenthesis.
-const SHELL_STATE: &[&str] = &[
-    "cd", "pushd", "popd", "exec", "export", "unset", "set", "setopt", "unsetopt", "source", ".",
-    "alias", "trap", "ulimit", "umask", "shopt", "declare", "typeset", "local", "readonly", "eval",
+/// `grep` flags that make it stop reading at a match, or never print one.
+const GREP_STOPS_EARLY: &[&str] = &[
+    "--quiet",
+    "--silent",
+    "--max-count",
+    "--files-with-matches",
+    "--files-without-match",
 ];
 
+/// Whether `sink` can close the pipe before the mutating command is done
+/// writing. The writer then dies of SIGPIPE, which `pipefail` reports as a
+/// failure (141) of a push that may have succeeded: the rewrite would trade a
+/// hidden failure for a false one, so these keep the refusal. `tail` reads to
+/// the end, and so does a plain `grep`.
+fn closes_early(sink: &Simple) -> bool {
+    match sink.program() {
+        Some("head") => true,
+        Some("grep") => {
+            ['q', 'm', 'l', 'L'].iter().any(|c| sink.has_short(*c))
+                || sink.args().iter().any(|w| {
+                    !w.quoted
+                        && GREP_STOPS_EARLY
+                            .iter()
+                            .any(|flag| w.text == *flag || w.text.starts_with(&format!("{flag}=")))
+                })
+        }
+        _ => false,
+    }
+}
+
 /// The command with each pipeline this rule fires on run as
-/// `( set -o pipefail; <pipeline> )`, so its status is the first failure in
-/// it, and nothing outside it — other pipelines, the shell's own options — is
-/// touched. `None` when that cannot be done without changing meaning: another
-/// shell than zsh or bash, a pipeline inside a substitution, one whose
+/// `( set -o pipefail; <pipeline> )`, so its status is the last non-zero one
+/// in it, and nothing outside it — other pipelines, the shell's own options —
+/// is touched. `None` when that cannot be done without changing meaning:
+/// another shell than zsh or bash, a pipeline inside a substitution, one whose
 /// clauses change the shell's state (a `cd`, an `exec`, a bare assignment)
-/// that the subshell would discard, or a result that still fires or whose
-/// argv differs by more than the added `set -o pipefail`.
+/// that the subshell would discard, a sink that can close the pipe early
+/// ([`closes_early`]), or a result that still fires or whose argv differs by
+/// more than the added `set -o pipefail`.
 fn rewrite(command: &str, dialect: Dialect) -> Option<String> {
     if !matches!(dialect, Dialect::Zsh | Dialect::Bash) {
         return None;
@@ -263,7 +293,7 @@ fn rewrite(command: &str, dialect: Dialect) -> Option<String> {
             .iter()
             .filter(|c| c.at >= finding.span.start && c.end <= finding.span.end)
             .collect();
-        if inside.iter().any(|c| changes_shell(c)) {
+        if inside.iter().any(|c| rewrite::changes_shell(c)) || closes_early(inside.last()?) {
             return None;
         }
         // The first word, not the clause: a clause's `at` can include the
@@ -286,31 +316,16 @@ fn rewrite(command: &str, dialect: Dialect) -> Option<String> {
     if !findings(&Input::new(&fixed, dialect, &after)).is_empty() {
         return None;
     }
-    let text = |_: &Simple, w: &Word| w.text.clone();
-    let before_argv = rewrite::argv(&parsed, text);
-    let after_argv = rewrite::argv(&after, text);
-    let is_pipefail = |argv: &Vec<String>| argv.iter().map(String::as_str).eq(PIPEFAIL);
+    let word_text = |_: &Simple, w: &Word| w.text.clone();
+    let before_argv = rewrite::argv(&parsed, word_text);
+    let after_argv = rewrite::argv(&after, word_text);
+    let is_pipefail = |argv: &[String]| argv.iter().map(String::as_str).eq(PIPEFAIL);
     let count = |argv: &[Vec<String>]| argv.iter().filter(|a| is_pipefail(a)).count();
     let inserted = count(&after_argv).checked_sub(count(&before_argv));
     let strip = |argv: Vec<Vec<String>>| -> Vec<Vec<String>> {
         argv.into_iter().filter(|a| !is_pipefail(a)).collect()
     };
     (inserted == Some(added) && strip(before_argv) == strip(after_argv)).then_some(fixed)
-}
-
-/// Whether running `clause` in a subshell would lose an effect it has on the
-/// shell: a state-changing builtin, a bare assignment, or a clause inside a
-/// substitution (wrapping there could turn `$(` into `$((`). An unreadable
-/// clause is judged as changing it.
-fn changes_shell(clause: &Simple) -> bool {
-    if clause.opaque.is_some() || clause.nested.is_some() {
-        return true;
-    }
-    match clause.program() {
-        Some(program) => SHELL_STATE.contains(&program),
-        // Words but no program: only assignments, which the subshell drops.
-        None => !clause.words.is_empty(),
-    }
 }
 
 /// Whether the shell definitely has `pipefail` on where `cmd`'s pipeline runs.
@@ -369,8 +384,15 @@ mod tests {
             Some("cd repo && ( set -o pipefail; git push | tail -2 ); ls | head")
         );
         assert_eq!(
-            fixed("git push | tail; git tag v1 | head -1").as_deref(),
-            Some("( set -o pipefail; git push | tail ); ( set -o pipefail; git tag v1 | head -1 )")
+            fixed("git push | tail; git tag v1 | grep -v x").as_deref(),
+            Some(
+                "( set -o pipefail; git push | tail ); ( set -o pipefail; git tag v1 | grep -v x )"
+            )
+        );
+        // The background `&` stays outside: the whole subshell runs in it.
+        assert_eq!(
+            fixed("git push | tail &").as_deref(),
+            Some("( set -o pipefail; git push | tail ) &")
         );
         // Blanks around the pipeline stay outside the parentheses.
         assert_eq!(
@@ -407,6 +429,23 @@ mod tests {
         assert_eq!(fixed("echo msg | git commit -F -"), None);
     }
 
+    /// Under `pipefail` a sink that stops reading kills the writer with
+    /// SIGPIPE, and a push that went through would report 141.
+    #[test]
+    fn a_sink_that_closes_the_pipe_early_is_left_to_the_refusal() {
+        for command in [
+            "git push 2>&1 | head -3",
+            "git push | grep -q ok",
+            "git push | grep -m1 ok",
+            "git push | grep --max-count=1 ok",
+            "git push | grep -il ok",
+            "git push | tail; git tag v1 | head -1",
+        ] {
+            assert_eq!(fixed(command), None, "{command}");
+        }
+        assert!(fixed("git push 2>&1 | grep -v progress").is_some());
+    }
+
     #[test]
     fn a_pipeline_in_a_substitution_or_another_shell_is_left_to_the_refusal() {
         // `$(` followed by `(` would read as arithmetic.
@@ -423,6 +462,9 @@ mod tests {
         let after = fixed(original).unwrap();
         let mixed = fixed("git push 2>&1 | tail -1; true | head -1").unwrap();
         assert!(mixed.ends_with("; true | head -1"), "{mixed}");
+        // A failed push now stops the `&&` after it, as a bare push would.
+        let chained = fixed("git push 2>&1 | tail -1 && echo next").unwrap();
+        let mut ran = 0;
         for shell in ["zsh", "bash"] {
             let run = |command: &str| {
                 std::process::Command::new(shell)
@@ -434,13 +476,26 @@ mod tests {
                     .map(|out| out.status.code())
             };
             let Some(as_written) = run(original) else {
+                eprintln!("{shell} is not installed: skipped");
                 continue;
             };
+            ran += 1;
             assert_eq!(as_written, Some(0), "{shell}: {original}");
-            assert_ne!(run(&after).flatten(), Some(0), "{shell}: {after}");
+            // 128 is git's own `not a git repository`, so the status is git's.
+            assert_eq!(run(&after).flatten(), Some(128), "{shell}: {after}");
             // A later pipeline is untouched, and keeps the last word.
             assert_eq!(run(&mixed).flatten(), Some(0), "{shell}: {mixed}");
+            let printed = std::process::Command::new(shell)
+                .args(["-c", &chained])
+                .env("GIT_DIR", "/nonexistent/greenbelay-test")
+                .output()
+                .expect("the shell ran a moment ago");
+            assert!(
+                !String::from_utf8_lossy(&printed.stdout).contains("next"),
+                "{shell}: {chained}"
+            );
         }
+        assert!(ran > 0, "neither zsh nor bash is installed");
     }
 
     #[test]

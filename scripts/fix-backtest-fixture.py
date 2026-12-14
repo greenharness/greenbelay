@@ -42,10 +42,10 @@ def sanitize(command: str) -> str:
     mapping: dict[str, str] = {}
     out = []
     last = 0
-    for m in WORD.finditer(command):
-        out.append(command[last : m.start()])
-        token = m.group(0)
-        before = command[: m.start()]
+    for word in WORD.finditer(command):
+        out.append(command[last : word.start()])
+        token = word.group(0)
+        before = command[: word.start()]
         is_flag = bool(re.search(r"(^|[\s=])--?$", before))
         if token in KEEP or is_flag or (token.isdigit() and len(token) <= 4):
             out.append(token)
@@ -53,14 +53,14 @@ def sanitize(command: str) -> str:
             if token not in mapping:
                 mapping[token] = f"w{len(mapping) + 1}"
             out.append(mapping[token])
-        last = m.end()
+        last = word.end()
     out.append(command[last:])
     return "".join(out)
 
 
 def fired(command: str) -> frozenset:
     try:
-        result = subprocess.run(
+        checked = subprocess.run(
             ["greenbelay", "check", "--dialect", "zsh", command],
             capture_output=True,
             text=True,
@@ -70,7 +70,7 @@ def fired(command: str) -> frozenset:
     except subprocess.TimeoutExpired:
         return frozenset({"timeout"})
     ids = set()
-    for line in result.stdout.splitlines():
+    for line in checked.stdout.splitlines():
         head = line.split(" [", 1)[0]
         if head in RULES:
             ids.add(head)
@@ -110,27 +110,28 @@ def main() -> None:
         after = list(pool.map(fired, [s for _, s in pairs]))
     kept: dict[str, frozenset] = {}
     dropped = 0
-    for (_, s), b, a in zip(pairs, before, after):
-        if not b:
+    for (_, sanitized), fired_before, fired_after in zip(pairs, before, after):
+        if not fired_before:
             continue
-        if a != b:
+        if fired_after != fired_before:
             dropped += 1
             continue
-        kept.setdefault(s, a)
+        kept.setdefault(sanitized, fired_after)
     per_rule = {r: 0 for r in RULES}
     out = []
-    for s, ids in sorted(kept.items()):
+    for sanitized, ids in sorted(kept.items()):
         if all(per_rule[r] >= cap for r in ids):
             continue
         for r in ids:
             per_rule[r] += 1
-        out.append(s)
+        out.append(sanitized)
     with open(dst, "w") as f:
-        for s in out:
-            f.write(json.dumps(s) + "\n")
+        for sanitized in out:
+            f.write(json.dumps(sanitized) + "\n")
     print(
         f"candidates {len(commands)}, fired {sum(1 for b in before if b)}, "
-        f"sanitized form fired differently {dropped}, kept {len(out)}, per rule {per_rule}"
+        f"sanitized form fired differently {dropped}, kept {len(out)}, per rule {per_rule}",
+        file=sys.stderr,
     )
 
 

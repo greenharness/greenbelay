@@ -157,24 +157,43 @@ pub struct Seen {
     /// A correction made but dropped because another rule refused the call:
     /// the firing's only record.
     pub fix_dropped: u64,
+    /// The rule held `fix` but its rewrite could not be made, so the call was
+    /// refused. Written BESIDE that refusal's `denied` record.
+    pub fix_failed: u64,
+}
+
+/// The outcome words of correction records: the hook writes them, and
+/// [`FixNote::of`] reads them back.
+pub mod outcome {
+    pub const FIXED: &str = "fixed";
+    pub const WOULD_FIX: &str = "would-fix";
+    pub const FIX_DROPPED: &str = "fix-dropped";
+    pub const FIX_FAILED: &str = "fix-failed";
 }
 
 /// What a correction record says, by outcome; `None` for any other record.
-/// Outside [`Bucket`] on purpose: a `would-fix` record sits beside the
-/// firing's own, and the beacon and the report count buckets as firings.
+/// Outside [`Bucket`] on purpose: `would-fix` and `fix-failed` sit beside the
+/// firing's own record, and the beacon and the report count buckets as
+/// firings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FixNote {
+pub(crate) enum FixNote {
+    /// `fixed`: the call was corrected.
     Fixed,
+    /// `would-fix`: a correction was possible below stance `fix`.
     WouldFix,
+    /// `fix-dropped`: corrected, then refused by another rule.
     Dropped,
+    /// `fix-failed`: at `fix`, but the rewrite could not be made.
+    Failed,
 }
 
 impl FixNote {
-    pub fn of(outcome: &str) -> Option<FixNote> {
-        match outcome {
-            "fixed" => Some(FixNote::Fixed),
-            "would-fix" => Some(FixNote::WouldFix),
-            "fix-dropped" => Some(FixNote::Dropped),
+    pub(crate) fn of(outcome_word: &str) -> Option<FixNote> {
+        match outcome_word {
+            outcome::FIXED => Some(FixNote::Fixed),
+            outcome::WOULD_FIX => Some(FixNote::WouldFix),
+            outcome::FIX_DROPPED => Some(FixNote::Dropped),
+            outcome::FIX_FAILED => Some(FixNote::Failed),
             _ => None,
         }
     }
@@ -239,6 +258,7 @@ impl Seen {
                 Some(FixNote::Dropped) => {
                     self.fix_dropped = self.fix_dropped.saturating_add(records)
                 }
+                Some(FixNote::Failed) => self.fix_failed = self.fix_failed.saturating_add(records),
                 None => {}
             },
         }
@@ -1696,10 +1716,21 @@ mod tests {
         seen.count("deny", "would-fix", 2);
         seen.count("fix", "fixed", 3);
         seen.count("fix", "fix-dropped", 1);
+        seen.count("fix", "fix-failed", 1);
         assert_eq!(
-            (seen.denied, seen.would_fix, seen.fixed, seen.fix_dropped),
-            (2, 2, 3, 1)
+            (
+                seen.denied,
+                seen.would_fix,
+                seen.fixed,
+                seen.fix_dropped,
+                seen.fix_failed
+            ),
+            (2, 2, 3, 1, 1)
         );
-        assert_eq!(seen.total(), 6, "would-fix sits beside a denied record");
+        assert_eq!(
+            seen.total(),
+            6,
+            "would-fix and fix-failed sit beside a denied record"
+        );
     }
 }

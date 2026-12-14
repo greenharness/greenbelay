@@ -42,6 +42,30 @@ pub fn single_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
+/// Programs whose effect on the shell itself would stop at a subshell's
+/// closing parenthesis. A denylist: a function call that changes state is not
+/// on it, which matters only for the clauses of a pipeline a rewriter wraps.
+const SHELL_STATE: &[&str] = &[
+    "cd", "pushd", "popd", "exec", "export", "unset", "set", "setopt", "unsetopt", "source", ".",
+    "alias", "trap", "ulimit", "umask", "shopt", "declare", "typeset", "local", "readonly", "eval",
+    "read", "wait", "fg", "bg",
+];
+
+/// Whether running `clause` in a subshell would lose an effect it has on the
+/// shell: a state-changing builtin, a bare assignment, or a clause inside a
+/// substitution (wrapping there could turn `$(` into `$((`). An unreadable
+/// clause is judged as changing it.
+pub fn changes_shell(clause: &Simple) -> bool {
+    if clause.opaque.is_some() || clause.nested.is_some() {
+        return true;
+    }
+    match clause.program() {
+        Some(program) => SHELL_STATE.contains(&program),
+        // Words but no program: only assignments, which the subshell drops.
+        None => !clause.words.is_empty(),
+    }
+}
+
 /// The unquoted text of every word of every clause, `normalised` per word.
 /// Two commands with the same list run the same argv under any shell that
 /// reads their quoting the same way.

@@ -255,10 +255,13 @@ out.
 
 At stance `fix` the rule corrects the call instead of refusing it: each
 pipeline it fires on runs as `( set -o pipefail; <pipeline> )`, so its status is
-the first failure in it, and other pipelines and the shell's own options are
-untouched. The note says the exit status changed meaning. A pipeline inside a
-substitution, or one holding a `cd`, an `exec` or a bare assignment that the
-subshell would discard, is refused as before. The rule ships at `deny` and
+the last non-zero one in it, and other pipelines and the shell's own options
+are untouched. The note says the exit status changed meaning. A pipeline inside
+a substitution, or one holding a `cd`, an `exec` or a bare assignment that the
+subshell would discard, is refused as before; so is one whose sink can close
+the pipe early (`head`, or `grep` with `-q`, `-m`, `-l` or `-L`), because the
+writer would then die of SIGPIPE and a push that went through would report
+141. The rule ships at `deny` and
 journals `would-fix` until its default moves.
 
 ## Asking about one command

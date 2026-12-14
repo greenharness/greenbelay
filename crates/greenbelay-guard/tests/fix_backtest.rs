@@ -25,7 +25,9 @@ const RULES: [(&Rule, usize, usize); 3] = [
     (&rules::glob_in_flag_value::RULE, 100, MIN_GLOB),
     (&rules::equals_separator::RULE, 50, MIN_EQUALS),
 ];
-const MIN_PIPE: usize = 95;
+/// Measured 125 of 150 (83%): a `head` or early-exiting `grep` sink keeps
+/// the refusal, since under `pipefail` it would report SIGPIPE (141).
+const MIN_PIPE: usize = 80;
 const MIN_GLOB: usize = 95;
 const MIN_EQUALS: usize = 95;
 
@@ -46,7 +48,7 @@ fn fires(rule: &Rule, command: &str) -> bool {
 fn every_rewrite_made_no_longer_fires() {
     let commands = commands();
     for (rule, at_least, min_share) in RULES {
-        let Rewrite::Command(rewrite) = rule.rewrite else {
+        let Rewrite::Command { run: rewrite, .. } = rule.rewrite else {
             panic!("{} has no command rewriter", rule.id);
         };
         let (mut fired, mut made) = (0usize, 0usize);
@@ -90,16 +92,14 @@ fn every_rewrite_made_no_longer_fires() {
     }
 }
 
-/// `GREENBELAY_FIX_SAMPLES=1` prints a spread of pairs per rule, for the
-/// hand check the plan asks for.
+/// Prints a spread of pairs per rule, for the hand check the plan asks for:
+/// `cargo test -p greenbelay-guard --test fix_backtest -- --ignored --nocapture`.
 #[test]
+#[ignore = "prints samples for a hand check; asserts nothing"]
 fn samples_for_the_hand_check() {
-    if std::env::var_os("GREENBELAY_FIX_SAMPLES").is_none() {
-        return;
-    }
     let commands = commands();
     for (rule, _, _) in RULES {
-        let Rewrite::Command(rewrite) = rule.rewrite else {
+        let Rewrite::Command { run: rewrite, .. } = rule.rewrite else {
             continue;
         };
         let pairs: Vec<(String, Option<String>)> = commands

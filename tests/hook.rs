@@ -5904,7 +5904,7 @@ fn a_fixed_pipe_to_tail_runs_under_pipefail() {
     let note = reply.reason();
     assert!(note.contains("fixed (pipe-to-tail)"), "{note}");
     assert!(
-        note.contains("exit status is now the first failure"),
+        note.contains("exit status is now the pipeline's last non-zero one"),
         "{note}"
     );
     assert!(
@@ -6020,7 +6020,27 @@ fn only_a_fix_stance_rewrite_emits_allow_or_updated_input() {
 #[test]
 fn a_fix_on_a_rule_without_a_rewriter_refuses() {
     let reply = send_at_stance(
-        &bash_in_mode("git push origin main | tail -3", "bypassPermissions"),
+        &bash_in_mode("git commit --no-verify -m x", "bypassPermissions"),
+        "no-verify",
+        "fix",
+    );
+    assert_eq!(
+        reply.decision().as_deref(),
+        Some("deny"),
+        "{}",
+        reply.stdout
+    );
+    assert!(!reply.stdout.contains("updatedInput"));
+}
+
+/// A rewriter that declines at `fix` leaves the refusal, and journals
+/// `fix-failed` beside it so the corrections not made can be counted.
+#[cfg(unix)]
+#[test]
+fn a_fix_that_cannot_be_made_refuses_and_journals_fix_failed() {
+    let before = journal_count("pipe-to-tail", "fix", "fix-failed");
+    let reply = send_at_stance(
+        &bash_in_mode("git push origin main 2>&1 | head -3", "bypassPermissions"),
         "pipe-to-tail",
         "fix",
     );
@@ -6031,6 +6051,10 @@ fn a_fix_on_a_rule_without_a_rewriter_refuses() {
         reply.stdout
     );
     assert!(!reply.stdout.contains("updatedInput"));
+    assert_eq!(
+        journal_count("pipe-to-tail", "fix", "fix-failed"),
+        before + 1
+    );
 }
 
 /// A rule with a rewriter that fires at another stance records what the
