@@ -82,7 +82,15 @@ Reached when no ticket here is open.
   or timeouts); a longer allowance or a second label does not help, CI needs
   nothing, and a stalled release is [t47](t47-release-reruns-unacquired-macos.md) (#492).
 
+- [t48](t48-fix-rewrite-in-dontask.md): a `fix` rewrite in `dontAsk` is a
+  `deny` carrying the fix note and the corrected input, for Bash and Agent; a
+  headless `-p` run cannot be told apart and keeps `ask`; what a live
+  default-mode session shows for an Agent launch under `ask` + `updatedInput`
+  is [t59](t59-agent-ask-updatedinput-live.md) (#509).
+
 ## Handoff
+
+2026-12-14: t48 closed (#509): a `fix` rewrite in `dontAsk` goes out as a `deny` with the fix note and the full corrected input, not an `ask` nobody can answer; `allow` was rejected. Filed t59 (what a live default-mode session shows for an Agent launch under `ask` + `updatedInput`), the one item its Resolution left unobserved. Nothing in Not yet specified or Out of scope changed.
 
 2026-12-14: t47 closed (#506): a `Release rerun` workflow reruns a Release run's failed jobs once when every failed job was never given a runner; a real failure is never rerun. Filed t54 (a `workflow_dispatch` dry run), t55 (a `concurrency` key on the run id) and t56 (check the workflow's first real stalled release), the three carried or unchecked items in its Resolution. Nothing in Not yet specified or Out of scope changed.
 
