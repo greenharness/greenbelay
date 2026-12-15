@@ -65,3 +65,13 @@ Release run's attempt 1 with the same script and reruns nothing.
 
 Round 1: architect, backend, lang:rust (no Rust in scope), platform, po, tui, unix all approve-with-changes (low/medium: verification wording, dry-run lines, accepted risks). Round 2: backend approve-with-changes (expected line per input; `run_id=1` 404 case), carried into implementation.
 <!-- panel: repos=greenbelay adds=ops reviewers=architect,backend,lang:rust,platform,po,tui,unix body-sha=51552cfabff8 -->
+
+## Verification record
+
+Observed before the push (stub `gh`, the step's shell extracted from the workflow):
+
+- Dry run, real-failure jobs: `run 5: skip: real failure in a`, then `dry run: would not rerun; nothing rerun`, exit 0, `gh run rerun` never called.
+- `run_id=abc`: exit 2 with the usage in the summary, no API call.
+- `gh api` fails (a missing run): exit 3, the cause and usage in the summary. Unparsable jobs: exit 3, `err.txt` shown, no rerun.
+- `bash -n` ok; the YAML loads; `python3 -I scripts/test_release_rerun.py` OK.
+- Pending until after merge (GitHub lists a dispatch only then): the dispatches on a stalled run, a real-failure or successful run, and `abc`.

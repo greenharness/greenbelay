@@ -57,15 +57,19 @@ jobs:
         run: |
           case "$RUN_ID" in ''|*[!0-9]*) echo "run_id must be digits: $RUN_ID (usage: gh workflow run release-rerun.yaml --ref <branch> -f run_id=<digits>)" | tee -a "$GITHUB_STEP_SUMMARY" >&2; exit 2;; esac
           gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/1/jobs?per_page=100" \
-            --jq '.jobs[]' | jq -s '.' > jobs.json
+            --jq '.jobs[]' | jq -s '.' > jobs.json || {
+            echo "run $RUN_ID: cannot read attempt 1 jobs (not found, or not a run of this repository); usage: gh workflow run release-rerun.yaml --ref <branch> -f run_id=<digits>" | tee -a "$GITHUB_STEP_SUMMARY" >&2
+            exit 3
+          }
           rc=0
-          out=$(python3 -I scripts/release_rerun.py jobs.json) || rc=$?
+          out=$(python3 -I scripts/release_rerun.py jobs.json 2>err.txt) || rc=$?
           echo "run $RUN_ID: ${out:-no decision (exit $rc)}" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ ! -s err.txt ] || cat err.txt >&2
           if [ "$DRY_RUN" = true ]; then
             case "$rc" in
               0) echo "dry run: would rerun the failed jobs; nothing rerun" ;;
               1) echo "dry run: would not rerun; nothing rerun" ;;
-              *) echo "dry run failed (exit $rc): see the job log; usage: gh workflow run release-rerun.yaml --ref <branch> -f run_id=<digits>" ;;
+              *) echo "dry run failed (exit $rc): $(cat err.txt); usage: gh workflow run release-rerun.yaml --ref <branch> -f run_id=<digits>" ;;
             esac | tee -a "$GITHUB_STEP_SUMMARY"
             [ "$rc" -le 1 ] || exit "$rc"
           elif [ "$rc" -eq 0 ]; then
