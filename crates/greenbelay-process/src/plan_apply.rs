@@ -689,10 +689,7 @@ fn apply(opts: &Opts, real: &Path, findings: &[Finding]) -> Done {
     let _lock = if dry {
         None
     } else {
-        Some(
-            review_outcomes::lock(&store.join("outcomes.jsonl.lock"))
-                .map_err(|e| Fail::Io(format!("cannot lock the ledger: {e}")))?,
-        )
+        Some(review_outcomes::lock_ledger(&store).map_err(Fail::Io)?)
     };
     let text = read_plan(real)?;
     let before = sha_of(&text)?;
@@ -879,8 +876,7 @@ fn fallback(opts: &Opts, real: &Path, findings: &[Finding]) -> Done {
     let plan_path = real.to_string_lossy().into_owned();
     let store = store()?;
     let ledger = store.join("outcomes.jsonl");
-    let _lock = review_outcomes::lock(&store.join("outcomes.jsonl.lock"))
-        .map_err(|e| Fail::Io(format!("cannot lock the ledger: {e}")))?;
+    let _lock = review_outcomes::lock_ledger(&store).map_err(Fail::Io)?;
     let text = read_plan(real)?;
     let current = sha_of(&text)?;
     let (transcript, launches) = load(opts, &plan_path, &current)?;
