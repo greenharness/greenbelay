@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+minor: `plan-panel`'s `counts=` gains `custom-code:<phases|->` (phase numbers joined with `+`) and `stock-option:yes|no`, between `steps` and `merge-candidates` (follow-ups f245): the trigger of `change.custom-code-names-its-stock-option` (ADR-0106) for the backend seat. A phase counts when it names a `.sh`, `.py`, `.ts`, `.go` or `.rs` file outside test and fixture paths, or a Dockerfile; the seat decides whether the file is new. The `Counts` JSON gains `custom_code` and `stock_option`. Readers take keys by name.
+
 minor: the weekly roll-up (`greenbelay rollup`) and the `harness.fire` beacon count the correction rows of a rule at stance `fix` (follow-ups t52): `firings` and `rate/1000` include `fixed` and `fix-dropped`, `--json` gains `fixed`, `would_fix`, `fix_dropped` and `fix_failed`, and `fixed` and `fix-dropped` beacon as `warn` (the verdict enum is unchanged); `would-fix` and `fix-failed` beacon nothing.
 
 fix: `pipe-to-tail` no longer fires on the help of a mutating command: `amont land --help 2>&1 | head -40`, `git push -h | head`. Whole unquoted `--help` and `-h` tokens before `--` are exempt, like `--dry-run`; a quoted one, a cluster such as `-ah`, or one after `--` still fires. `-h` taken as a flag's value (`git commit -m --help`) is exempted too, a known miss.
