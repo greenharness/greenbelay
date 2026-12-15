@@ -2796,7 +2796,7 @@ mod tests {
         let merge = token.find(",merge-candidates:").expect("merge-candidates");
         assert!(words < steps && steps < merge, "{token}");
         assert!(
-            token.contains(",steps:2,custom-code:-,stock-option:no,merge-candidates:"),
+            token.contains(",steps:2,custom-code:1,stock-option:no,merge-candidates:"),
             "{token}"
         );
         let none = counts(
