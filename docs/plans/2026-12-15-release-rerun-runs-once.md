@@ -52,7 +52,7 @@ Two triggers for one Release run take turns, and the second finds attempt 2 and 
 
 ## Phases
 
-- [ ] Phase 1 — concurrency key and live attempt check, and update the header comment's "Once means attempt 1 only" to describe the group and the live check: `.github/workflows/release-rerun.yaml`; ticket Resolution.
+- [x] Phase 1 — concurrency key and live attempt check, and update the header comment's "Once means attempt 1 only" to describe the group and the live check: `.github/workflows/release-rerun.yaml`; ticket Resolution.
 
 ## Verification
 
@@ -60,5 +60,24 @@ Two triggers for one Release run take turns, and the second finds attempt 2 and 
 - Piloted run of the step's shell (the `run:` block extracted with `yq '.jobs.rerun.steps[1].run'`) with a stub `gh` on PATH: `run_attempt` 1 with a jobs list of one unacquired job → the stub logs `run rerun`; `run_attempt` 2 → `already rerun (attempt 2)`, exit 0, no `run rerun` call.
 - Not checked before merge: the workflow itself (`workflow_run` runs from the default branch). After merge, on the next stall: `gh run list --workflow=release-rerun.yaml`; re-running that run by hand prints `already rerun (attempt 2)`. No earlier live check exists: `gh run list --workflow=release-rerun.yaml` lists no run yet (2026-12-15), and a run for a successful Release would be skipped by the job `if` and prove nothing about the group.
 - Revert: remove the `concurrency` block and the attempt check.
+
+## Observed results
+
+| Check | Input | Expected | Actual |
+|---|---|---|---|
+| lint | `actionlint .github/workflows/release-rerun.yaml` | passes | exit 0 |
+| fresh | unacquired job; live attempt reads 1, then 2 | one rerun, exit 0 | 1 rerun, 2 live reads, exit 0 |
+| late visible | reads 1, then 1, 1, 2 | one rerun, polls, exit 0 | 1 rerun, 4 reads, 2 sleeps, exit 0 |
+| already rerun | reads 2 | `already rerun (attempt 2)`, no rerun, exit 0 | as expected, exit 0 |
+| never visible | reads stay 1 (sleep stubbed) | `::error::`, non-zero | 1 rerun, 25 reads, 24 sleeps, `::error::`, exit 1 |
+| read fails | live read exits 1 | non-zero, no rerun | exit 1, 0 reruns |
+| real failure | a failed `test` job | skip, no live read | `skip: real failure in test`, 0 reads, exit 0 |
+
+Each case ran the step's `run:` block (extracted with `yq '.jobs.rerun.steps[1].run'`) under `bash --noprofile --norc -eo pipefail`, with a stub `gh` and a stub `sleep` on PATH. Not checked before merge: the workflow itself (`workflow_run` runs from the default branch); first real check is the next stall.
+
+## Decision log
+
+- 2026-12-15: carried from the panel: the stub cases above cover the poll and the failed read; the poll reads every 5 s. The Picture draws the live check before classify; the workflow classifies first (Behaviour's order); the Picture is left as reviewed.
+- 2026-12-15: t54 (dry-run dispatch) edits the same file; whichever merges second rebases. The check sits in the rerun branch only, so t54's dry-run branch never reaches it.
 
 <!-- panel: repos=greenbelay adds= reviewers=backend,platform body-sha=f4a536a47eb6 -->
