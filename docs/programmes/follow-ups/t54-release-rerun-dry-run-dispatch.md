@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -26,3 +26,12 @@ before it meets a real stall?
 
 - A PR that adds a `workflow_dispatch` input for a run id, which reports the
   classifier decision and reruns nothing, or a written reason it is not needed.
+
+## Resolution
+
+gist: `release-rerun.yaml` gains a `workflow_dispatch` dry run: given a Release run id it classifies attempt 1 with the same script, prints what a real run would do, and reruns nothing.
+
+- Input `run_id` (digits, else exit 2); a dispatch checks out the dispatched ref, so a branch's `scripts/release_rerun.py` is the one exercised (`gh workflow run release-rerun.yaml --ref <branch> -f run_id=<id>`). The `workflow_run` path is unchanged.
+- The step prints `dry run: would rerun the failed jobs; nothing rerun` (exit 0) or `dry run: would not rerun; nothing rerun` (exit 1), fails on exit 2 or 3, and never calls `gh run rerun`.
+- Checked locally with a stub `gh`: dry run never reruns, `abc` exits 2, `bash -n` and a YAML load pass. The first real dispatch is possible only after merge (GitHub lists a dispatch trigger once the file is on the default branch): `gh workflow run release-rerun.yaml -f run_id=<a Release run>`.
+- Plan: docs/plans/2026-12-15-release-rerun-dry-run-dispatch.md.
