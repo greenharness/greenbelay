@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/feature-map/t22-review-reads-the-block
 repos: [greenbelay, skills, decisions]
 adrs: [ADR-0093, ADR-0099]
@@ -103,7 +103,7 @@ After this plan:
 - [x] Phase 1 — placement and the delta block: `crates/greenbelay-process/src/review_brief.rs`, `tests/review_brief.rs`
 - [x] Phase 2 — the drift line in the push check: `crates/greenbelay-process/src/implementation_review.rs`, `tests/implementation_review.rs`, `CHANGELOG.md` (`## Unreleased`; greenbelay has no `changes/`)
 - [x] Phase 3 — the agent contract, in skills: `parts/workflow/agents/implementation-review.md`. Merge it, then install the merged file to `~/.claude/agents/implementation-review.md` by writing a temp file in that directory and renaming it over the target (never a bare `cp`), and check its sha matches the merged file before the greenbelay release. A release that holds before the contract is installed would hold relais pushes on reviewers that were never told, and the hold repeats on every machine whose agent file is old; release only once it is installed wherever relais pushes run.
-- [ ] Phase 4 — release greenbelay through `tag-release` (its release PR edits `CHANGELOG.md` and `Cargo.toml`), then `brew upgrade greenbelay` on this machine.
+- [x] Phase 4 — release greenbelay through `tag-release` (its release PR edits `CHANGELOG.md` and `Cargo.toml`), then `brew upgrade greenbelay` on this machine. Shipped as greenbelay 6.29.0 (#436) and installed here.
 - [x] Phase 5 — decisions: `docs/adr/0099-the-review-reads-the-drift-block-first.md` replaces `harness.feature-map` (ADR-0093) with its choice restated whole and three clauses changed (the third: the output is the `Drift:` summary after `Candidates:`, then one `drift |` line per finding grouped by root decision, replacing "one line per root decision at the end of Findings"): the block sits after the brief's header lines, delta briefs included, instead of "after the decisions block"; and a result without the `Drift:` line is a format failure the implementation-review push check holds as it holds a result with no verdict, once per tree. `docs/adr/HEADS.md` regenerated (`greentopo heads --write`). It merges before Phase 4's release, in its own PR on `prog/feature-map/t22-review-reads-the-block`, so the corpus never contradicts a shipped hold; the ticket's Resolution follows in the closing PR.
 
 ## Decision log

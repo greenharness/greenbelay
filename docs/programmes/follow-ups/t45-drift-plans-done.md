@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -20,3 +20,9 @@ Two plans still read as unfinished though their work shipped. `docs/plans/2026-1
 ## Answer looks like
 
 A merged docs pull request in which both plans read `status: done` and every phase is ticked, each naming its release.
+
+## Resolution
+
+gist: both plans marked `status: done`, their release phases ticked, releases named (6.29.0 #436; 6.28.1 #435).
+
+The drift-block plan's Phase 4 is ticked with greenbelay 6.29.0 (#436); the unmapped-test-paths plan's Phase 2 with greenbelay 6.28.1 (release PR #435). Docs only, no plan of its own.
