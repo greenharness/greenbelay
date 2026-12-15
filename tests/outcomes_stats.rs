@@ -551,7 +551,7 @@ fn record_on_a_held_ledger_exits_within_the_budget_then_succeeds() {
     let o = c.wait_with_output().unwrap();
     let said = String::from_utf8_lossy(&o.stderr).into_owned();
     assert!(start.elapsed() < std::time::Duration::from_secs(5));
-    assert_ne!(o.status.code(), Some(0), "{said}");
+    assert_eq!(o.status.code(), Some(1), "{said}");
     assert!(said.contains("outcomes.jsonl.lock"), "{said}");
     assert!(said.contains("nothing was recorded"), "{said}");
     assert!(!ledger.exists() || std::fs::read_to_string(&ledger).unwrap().is_empty());

@@ -1115,15 +1115,37 @@ fn apply_on_a_held_ledger_exits_within_the_budget_then_succeeds() {
         })
         .unwrap();
     assert!(start.elapsed() < std::time::Duration::from_secs(5));
-    assert_ne!(o.status.code(), Some(0), "{}", err(&o));
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
     assert!(err(&o).contains("outcomes.jsonl.lock"), "{}", err(&o));
     assert!(err(&o).contains("nothing was recorded"), "{}", err(&o));
     assert!(err(&o).contains("no holder recorded"), "{}", err(&o));
     assert_eq!(w.text(), before);
     assert!(w.rows().is_empty());
 
+    // A recorded holder is named, as stale.
+    let holder = store.join("outcomes.jsonl.lock.holder");
+    std::fs::write(&holder, "424242\n").unwrap();
+    let mut c = w
+        .bin()
+        .env("GREENBELAY_RECORD_LOCK_BUDGET_MS", "100")
+        .arg("plan-apply")
+        .arg("--transcript")
+        .arg(&t)
+        .arg(&w.plan)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    c.stdin.take().unwrap().write_all(F1.as_bytes()).unwrap();
+    let o = c.wait_with_output().unwrap();
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+    assert!(err(&o).contains("424242"), "{}", err(&o));
+    assert!(err(&o).contains("may be stale"), "{}", err(&o));
+
     drop(held);
     let o = w.run(&[], F1);
     assert_eq!(o.status.code(), Some(0), "{}", err(&o));
     assert_eq!(w.rows().len(), 1);
+    assert!(!holder.exists());
 }

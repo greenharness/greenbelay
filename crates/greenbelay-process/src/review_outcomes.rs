@@ -608,11 +608,12 @@ fn parse_hook_lock_budget(raw: Option<&str>) -> std::time::Duration {
         .min(HOOK_LOCK_BUDGET)
 }
 
-/// Names the process holding [`LOCK_FILE`], written by `record` once it has
-/// the lock; other lockers do not write it, so it may be stale or absent.
+/// Names the process holding [`LOCK_FILE`], written by [`lock_ledger`] once it
+/// has the lock; the hook does not write it, so it may be stale or absent.
 const HOLDER_FILE: &str = "outcomes.jsonl.lock.holder";
 
-/// The longest `plan-review record` waits for the ledger lock.
+/// The longest `plan-review record`, `plan-apply` and `implementation-review
+/// record` wait for the ledger lock.
 const RECORD_LOCK_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// [`RECORD_LOCK_BUDGET`], or a shorter `GREENBELAY_RECORD_LOCK_BUDGET_MS`
@@ -869,15 +870,37 @@ fn prepare_store() -> Result<PathBuf, String> {
     Ok(store)
 }
 
+/// The held ledger lock. Dropping it removes the holder file, then releases
+/// the lock (fields drop after `drop`).
+pub(crate) struct LedgerLock {
+    _file: std::fs::File,
+    holder: PathBuf,
+}
+
+impl Drop for LedgerLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.holder); // best effort: a stale file is labelled as such in the timeout message
+    }
+}
+
 /// Take the ledger lock in `store` within [`record_lock_budget`]. A held
 /// ledger is an error naming the lock and the last recorded holder, with
 /// nothing recorded; the callers of `plan-review record`, `plan-apply` and
 /// `implementation-review record` share it.
-pub(crate) fn lock_ledger(store: &Path) -> Result<std::fs::File, String> {
+pub(crate) fn lock_ledger(store: &Path) -> Result<LedgerLock, String> {
     let lock_path = store.join(LOCK_FILE);
     let budget = record_lock_budget();
     match greenbelay_guard::lock::lock_within(&lock_path, budget) {
-        Ok(Some(l)) => Ok(l),
+        Ok(Some(file)) => {
+            // Only while the lock is held. A panic leaves the file behind,
+            // which the timeout message already calls possibly stale.
+            let holder = store.join(HOLDER_FILE);
+            let _ = std::fs::write(&holder, format!("{}\n", std::process::id())); // best effort: a failed write only loses the holder's name
+            Ok(LedgerLock {
+                _file: file,
+                holder,
+            })
+        }
         Ok(None) => {
             let who = std::fs::read_to_string(store.join(HOLDER_FILE))
                 .ok()
@@ -904,15 +927,8 @@ fn record(
     findings: &[serde_json::Value],
 ) -> Result<(String, u8), String> {
     let store = prepare_store()?;
-    let holder_path = store.join(HOLDER_FILE);
-    let held = lock_ledger(&store)?;
-    // Only while the lock is held. A panic in `record_locked` leaves the file
-    // behind, which the message already calls possibly stale.
-    let _ = std::fs::write(&holder_path, format!("{}\n", std::process::id())); // best effort: a failed write only loses the holder's name
-    let done = record_locked(&store, plan, transcript, findings);
-    let _ = std::fs::remove_file(&holder_path); // best effort: a stale file is labelled as such in the timeout message
-    drop(held);
-    done
+    let _held = lock_ledger(&store)?;
+    record_locked(&store, plan, transcript, findings)
 }
 
 /// `record` with the ledger lock already held by the caller.
