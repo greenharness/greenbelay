@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::review_outcomes::{
-    is_impl_schema, lock, now, open_ledger, read_rows, IMPL_SCHEMA as SCHEMA, SEVERITIES,
+    is_impl_schema, now, open_ledger, read_rows, IMPL_SCHEMA as SCHEMA, SEVERITIES,
 };
 
 pub const USAGE: &str = concat!(
@@ -181,8 +181,7 @@ fn record(plan: &Path, verdict: &str, findings: Vec<serde_json::Value>) -> Resul
     crate::plan_review::private_dir(&dir)
         .ok_or_else(|| format!("cannot create {}", dir.display()))?;
     let ledger = dir.join("outcomes.jsonl");
-    let _lock = lock(&dir.join("outcomes.jsonl.lock"))
-        .map_err(|e| format!("cannot lock the ledger: {e}"))?;
+    let _lock = crate::review_outcomes::lock_ledger(&dir)?;
     let earlier = read_rows(&ledger)
         .map_err(|e| format!("cannot read {}: {e}", ledger.display()))?
         .iter()

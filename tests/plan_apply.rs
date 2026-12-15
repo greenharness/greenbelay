@@ -1072,3 +1072,58 @@ fn markup_escaped_old_string_does_not_match_a_raw_plan() {
     assert!(said.contains("unmatched backend#1: absent\n"), "{said}");
     assert_eq!(w.text(), before);
 }
+
+#[cfg(unix)]
+#[test]
+fn apply_on_a_held_ledger_exits_within_the_budget_then_succeeds() {
+    use std::os::unix::io::AsRawFd;
+    extern "C" {
+        fn flock(fd: i32, op: i32) -> i32;
+    }
+    let mut w = World::new("held-ledger");
+    w.review(
+        "backend",
+        "a1",
+        &patches(&[(1, "alpha beta", "ALPHA BETA")]),
+    );
+    let store = w.root.join("claude/greenbelay/plan-review");
+    std::fs::create_dir_all(&store).unwrap();
+    let held = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(store.join("outcomes.jsonl.lock"))
+        .unwrap();
+    assert_eq!(unsafe { flock(held.as_raw_fd(), 2) }, 0);
+    let t = w.transcript();
+    let before = w.text();
+
+    let start = std::time::Instant::now();
+    let o = w
+        .bin()
+        .env("GREENBELAY_RECORD_LOCK_BUDGET_MS", "200")
+        .arg("plan-apply")
+        .arg("--transcript")
+        .arg(&t)
+        .arg(&w.plan)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map(|mut c| {
+            c.stdin.take().unwrap().write_all(F1.as_bytes()).unwrap();
+            c.wait_with_output().unwrap()
+        })
+        .unwrap();
+    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    assert_ne!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(err(&o).contains("outcomes.jsonl.lock"), "{}", err(&o));
+    assert!(err(&o).contains("nothing was recorded"), "{}", err(&o));
+    assert!(err(&o).contains("no holder recorded"), "{}", err(&o));
+    assert_eq!(w.text(), before);
+    assert!(w.rows().is_empty());
+
+    drop(held);
+    let o = w.run(&[], F1);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert_eq!(w.rows().len(), 1);
+}

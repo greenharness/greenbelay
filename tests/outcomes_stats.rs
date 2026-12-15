@@ -504,3 +504,64 @@ fn stats_counts_old_rows_and_lists_verdicts_without_findings() {
     );
     assert!(!text.contains("no-parsed-findings\trust"), "{text}");
 }
+
+#[cfg(unix)]
+#[test]
+fn record_on_a_held_ledger_exits_within_the_budget_then_succeeds() {
+    use std::os::unix::io::AsRawFd;
+    extern "C" {
+        fn flock(fd: i32, op: i32) -> i32;
+    }
+    let r = root("record-held");
+    let repo = r.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    std::fs::write(repo.join("a.txt"), "a").unwrap();
+    git(&repo, &["add", "a.txt"]);
+    git(&repo, &["commit", "-q", "-m", "a"]);
+    let plan = std::fs::canonicalize(&repo).unwrap().join("p.md");
+    std::fs::write(&plan, "# p\n").unwrap();
+    let plan = plan.to_str().unwrap();
+    let dir = r.join("claude/greenbelay/implementation-review-outcomes");
+    let ledger = dir.join("outcomes.jsonl");
+    let held = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("outcomes.jsonl.lock"))
+        .unwrap();
+    assert_eq!(unsafe { flock(held.as_raw_fd(), 2) }, 0);
+
+    let start = std::time::Instant::now();
+    let mut c = bin(&r)
+        .env("GREENBELAY_RECORD_LOCK_BUDGET_MS", "200")
+        .current_dir(&repo)
+        .args([
+            "implementation-review",
+            "record",
+            plan,
+            "--verdict",
+            "approve",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(c.stdin.take());
+    let o = c.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    assert_ne!(o.status.code(), Some(0), "{said}");
+    assert!(said.contains("outcomes.jsonl.lock"), "{said}");
+    assert!(said.contains("nothing was recorded"), "{said}");
+    assert!(!ledger.exists() || std::fs::read_to_string(&ledger).unwrap().is_empty());
+
+    drop(held);
+    let ok = record(&r, &repo, &[plan, "--verdict", "approve"], "");
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    assert_eq!(std::fs::read_to_string(&ledger).unwrap().lines().count(), 1);
+}

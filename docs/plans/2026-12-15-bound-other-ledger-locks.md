@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 branch: prog/follow-ups/t58-bound-other-ledger-locks
 repos: [greenbelay]
 adrs: []
@@ -46,7 +46,7 @@ and records nothing, as `plan-review record` does since t53 (#520).
 
 ## Phases
 
-- [ ] Phase 1 — helper, three call sites, a test per command: `crates/greenbelay-process/src/{review_outcomes,plan_apply,impl_review_outcomes}.rs`, `tests/plan_apply.rs`, `tests/outcomes_stats.rs`.
+- [x] Phase 1 — helper, three call sites, a test per command: `crates/greenbelay-process/src/{review_outcomes,plan_apply,impl_review_outcomes}.rs`, `tests/plan_apply.rs`, `tests/outcomes_stats.rs`.
 
 ## Verification
 
