@@ -10,12 +10,22 @@ name: Release rerun
 # failure and is never rerun. Once means attempt 1 only: the rerun is attempt
 # 2, which this workflow ignores, so a second stall waits for a person.
 #
-# `workflow_run` workflows run from the default branch's copy of this file.
+# `workflow_run` workflows run from the default branch's copy of this file, so
+# a change to the logic meets no real stall before it merges. To check it first,
+# dispatch this workflow on a branch with a Release run id: it reads that run's
+# attempt 1, prints the decision and reruns nothing (a dry run, always).
+#   gh workflow run release-rerun.yaml --ref <branch> -f run_id=<id>
 
 on:
   workflow_run:
     workflows: [Release]
     types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Release run id to classify (dry run, nothing is rerun)"
+        required: true
+        type: string
 
 permissions:
   actions: write
@@ -24,9 +34,10 @@ permissions:
 jobs:
   rerun:
     if: >-
-      github.event.workflow_run.conclusion != 'success' &&
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion != 'success' &&
       github.event.workflow_run.conclusion != 'skipped' &&
-      github.event.workflow_run.run_attempt == 1
+      github.event.workflow_run.run_attempt == 1)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     defaults:
@@ -35,20 +46,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.repository.default_branch }}
           sparse-checkout: scripts
       - name: Rerun when only unacquired jobs failed
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' }}
           REPO: ${{ github.repository }}
         run: |
+          case "$RUN_ID" in ''|*[!0-9]*) echo "run_id must be digits: $RUN_ID (usage: gh workflow run release-rerun.yaml --ref <branch> -f run_id=<digits>)" | tee -a "$GITHUB_STEP_SUMMARY" >&2; exit 2;; esac
           gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/1/jobs?per_page=100" \
             --jq '.jobs[]' | jq -s '.' > jobs.json
           rc=0
           out=$(python3 -I scripts/release_rerun.py jobs.json) || rc=$?
           echo "run $RUN_ID: ${out:-no decision (exit $rc)}" | tee -a "$GITHUB_STEP_SUMMARY"
-          if [ "$rc" -eq 0 ]; then
+          if [ "$DRY_RUN" = true ]; then
+            case "$rc" in
+              0) echo "dry run: would rerun the failed jobs; nothing rerun" ;;
+              1) echo "dry run: would not rerun; nothing rerun" ;;
+              *) echo "dry run failed (exit $rc): see the job log; usage: gh workflow run release-rerun.yaml --ref <branch> -f run_id=<digits>" ;;
+            esac | tee -a "$GITHUB_STEP_SUMMARY"
+            [ "$rc" -le 1 ] || exit "$rc"
+          elif [ "$rc" -eq 0 ]; then
             gh run rerun "$RUN_ID" --failed --repo "$REPO"
           elif [ "$rc" -ne 1 ]; then
             exit "$rc"

@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 branch: prog/follow-ups/t54-release-rerun-dry-run-dispatch
 repos: [greenbelay]
 ticket: greenbelay:follow-ups/t54-release-rerun-dry-run-dispatch
