@@ -956,6 +956,64 @@ fn a_held_ledger_lock_makes_the_hook_journal_one_skip_within_the_budget() {
     assert!(!stats(&w).contains("record-skipped"), "{}", stats(&w));
 }
 
+#[cfg(unix)]
+#[test]
+fn record_on_a_held_ledger_exits_within_the_budget_naming_the_lock() {
+    use std::os::unix::io::AsRawFd;
+    extern "C" {
+        fn flock(fd: i32, op: i32) -> i32;
+    }
+    let mut w = World::new("record-lock");
+    w.reviewed("backend", "agent-1", REVIEW);
+    std::fs::create_dir_all(w.store()).unwrap();
+    let held = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(w.store().join("outcomes.jsonl.lock"))
+        .unwrap();
+    assert_eq!(unsafe { flock(held.as_raw_fd(), 2) }, 0);
+
+    let transcript = w.transcript();
+    let start = std::time::Instant::now();
+    let o = w
+        .bin()
+        .env("GREENBELAY_RECORD_LOCK_BUDGET_MS", "200")
+        .args(["plan-review", "record"])
+        .arg(&w.plan)
+        .arg("--transcript")
+        .arg(&transcript)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+    assert!(err(&o).contains("outcomes.jsonl.lock"), "{}", err(&o));
+    assert!(err(&o).contains("nothing was recorded"), "{}", err(&o));
+    assert!(err(&o).contains("no holder recorded"), "{}", err(&o));
+    assert_eq!(out(&o), "");
+    assert!(w.rows().is_empty());
+
+    // A stale holder file is named as the last recorded holder.
+    std::fs::write(w.store().join("outcomes.jsonl.lock.holder"), "424242\n").unwrap();
+    let o = w
+        .bin()
+        .env("GREENBELAY_RECORD_LOCK_BUDGET_MS", "100")
+        .args(["plan-review", "record"])
+        .arg(&w.plan)
+        .arg("--transcript")
+        .arg(&transcript)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+    assert!(err(&o).contains("424242"), "{}", err(&o));
+
+    drop(held);
+    assert_eq!(w.record("").status.code(), Some(0));
+    assert!(!w.rows().is_empty());
+    assert!(!w.store().join("outcomes.jsonl.lock.holder").exists());
+}
+
 const PLAN_ID: &str = "p-01M7FVXGP6XFZ6EEK02527AQE2";
 const OTHER_PLAN_ID: &str = "p-01M9BB91F8DX5FYDQ61NDNB8E3";
 

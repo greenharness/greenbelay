@@ -610,6 +610,29 @@ fn parse_hook_lock_budget(raw: Option<&str>) -> std::time::Duration {
         .min(HOOK_LOCK_BUDGET)
 }
 
+/// Names the process holding [`LOCK_FILE`], written by `record` once it has
+/// the lock; other lockers do not write it, so it may be stale or absent.
+const HOLDER_FILE: &str = "outcomes.jsonl.lock.holder";
+
+/// The longest `plan-review record` waits for the ledger lock.
+const RECORD_LOCK_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// [`RECORD_LOCK_BUDGET`], or a shorter `GREENBELAY_RECORD_LOCK_BUDGET_MS`
+/// (whole milliseconds; unset, unparsable or larger keeps the shipped one).
+fn record_lock_budget() -> std::time::Duration {
+    parse_record_lock_budget(
+        std::env::var(greenbelay_guard::env_var!("RECORD_LOCK_BUDGET_MS"))
+            .ok()
+            .as_deref(),
+    )
+}
+
+fn parse_record_lock_budget(raw: Option<&str>) -> std::time::Duration {
+    raw.and_then(|m| m.parse::<u64>().ok())
+        .map_or(RECORD_LOCK_BUDGET, std::time::Duration::from_millis)
+        .min(RECORD_LOCK_BUDGET)
+}
+
 const HOOK_RULE: &str = "plan-review-record";
 
 fn hook_note(outcome: &str, session: &str, excerpt: &str) {
@@ -854,8 +877,36 @@ fn record(
     findings: &[serde_json::Value],
 ) -> Result<(String, u8), String> {
     let store = prepare_store()?;
-    let _lock = lock(&store.join(LOCK_FILE)).map_err(|e| format!("cannot lock the ledger: {e}"))?;
-    record_locked(&store, plan, transcript, findings)
+    let lock_path = store.join(LOCK_FILE);
+    let holder_path = store.join(HOLDER_FILE);
+    let budget = record_lock_budget();
+    let held = match greenbelay_guard::lock::lock_within(&lock_path, budget) {
+        Ok(Some(l)) => l,
+        Ok(None) => {
+            let who = std::fs::read_to_string(&holder_path)
+                .ok()
+                .and_then(|t| t.trim().parse::<u32>().ok())
+                .map_or_else(
+                    || "no holder recorded".to_string(),
+                    |pid| {
+                        format!("last recorded holder pid {pid}, may be stale: check `ps -p {pid}`")
+                    },
+                );
+            return Err(format!(
+                "ledger lock {} still held after {} ms ({who}); nothing was recorded; retry the same command",
+                lock_path.display(),
+                budget.as_millis()
+            ));
+        }
+        Err(e) => return Err(format!("cannot lock the ledger: {e}")),
+    };
+    // Only while the lock is held. A panic in `record_locked` leaves the file
+    // behind, which the message already calls possibly stale.
+    let _ = std::fs::write(&holder_path, format!("{}\n", std::process::id())); // best effort: a failed write only loses the holder's name
+    let done = record_locked(&store, plan, transcript, findings);
+    let _ = std::fs::remove_file(&holder_path); // best effort: a stale file is labelled as such in the timeout message
+    drop(held);
+    done
 }
 
 /// `record` with the ledger lock already held by the caller.
@@ -2021,6 +2072,24 @@ mod tests {
             "schema": SCHEMA, "role": "architect", "model": "opus",
             "findings": findings, "tokens": tokens, "seconds": seconds,
         })
+    }
+
+    #[test]
+    fn the_record_lock_budget_is_shortened_by_the_variable_and_never_exceeds_30_s() {
+        use std::time::Duration;
+        assert_eq!(parse_record_lock_budget(None), Duration::from_secs(30));
+        assert_eq!(
+            parse_record_lock_budget(Some("100")),
+            Duration::from_millis(100)
+        );
+        assert_eq!(
+            parse_record_lock_budget(Some("999999")),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            parse_record_lock_budget(Some("abc")),
+            Duration::from_secs(30)
+        );
     }
 
     #[test]
