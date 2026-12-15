@@ -2,6 +2,7 @@
 type = "task"
 mode = "afk"
 status = "open"
+due = "2027-01-15"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -27,3 +28,5 @@ get rerun once, with the rerun's own run as attempt 2 and no rerun after it?
 - The first real rerun observed as intended, with the run ids and the
   decision recorded in this ticket's Resolution; or a fault, filed as its own
   ticket.
+- From t55's Resolution: a duplicate trigger or a hand re-run of the
+  `Release rerun` run prints `already rerun (attempt 2)` and no attempt 3.
