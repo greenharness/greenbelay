@@ -2748,6 +2748,8 @@ fn plan_panel_names_the_phases_that_add_custom_code() {
         "{head}{bot}\n## Stock option\n\n## Verification\n\nx\n"
     ));
     assert!(empty.contains(",stock-option:no,"), "{empty}");
+    let last = line1(&format!("{head}{bot}\n## Stock option\n"));
+    assert!(last.contains(",stock-option:no,"), "{last}");
     let none = line1(&format!(
         "{head}- [ ] Phase 1 — `tests/helper.py`, `docs/a.md`, `x.fixture.ts`\n"
     ));

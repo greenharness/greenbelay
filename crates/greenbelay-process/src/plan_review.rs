@@ -2650,14 +2650,15 @@ fn is_custom_code_path(path: &str) -> bool {
     if testy {
         return false;
     }
-    base.starts_with("Dockerfile")
+    (base == "Dockerfile" || (base.starts_with("Dockerfile.") && !base.ends_with(".md")))
         || base
             .rsplit_once('.')
             .is_some_and(|(_, e)| matches!(e, "sh" | "py" | "ts" | "go" | "rs"))
 }
 
 /// A `## Stock option` section with a word in it before the next `## `
-/// heading.
+/// heading. An HTML comment (the panel marker) is no word. A heading inside
+/// a code fence is read as a heading: a known limit.
 fn has_stock_option(text: &str) -> bool {
     let mut lines = text.lines();
     while let Some(l) = lines.next() {
@@ -2668,7 +2669,7 @@ fn has_stock_option(text: &str) -> bool {
         if named {
             return lines
                 .take_while(|l| !l.starts_with("## "))
-                .any(|l| !l.trim().is_empty());
+                .any(|l| !l.trim().is_empty() && !l.trim_start().starts_with("<!--"));
         }
     }
     false

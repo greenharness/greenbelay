@@ -98,7 +98,7 @@ file shows: `cli`, `ui`, `screen`, `ops`, `contract` (or its old name
 `greenbelay plan-panel <plan.md>` answers with the hook's own code:
 
 ```
-repos=greenbelay areas=cli,lang:rust body=cf3f43c938c4 panel=full seats=paths counts=repos:1,phases:2,prs:1,releases:1,person:0,words:640,steps:0,merge-candidates:-
+repos=greenbelay areas=cli,lang:rust body=cf3f43c938c4 panel=full seats=paths counts=repos:1,phases:2,prs:1,releases:1,person:0,words:640,steps:0,custom-code:-,stock-option:no,merge-candidates:-
 plan-review-backend
 plan-review-language --lang rust
 plan-review-tui
