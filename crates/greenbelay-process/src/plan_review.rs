@@ -2479,6 +2479,12 @@ pub struct Counts {
     pub round1_words: Option<usize>,
     /// Pairs of adjacent phases (by their 1-based place) that could merge.
     pub merge_candidates: Vec<(usize, usize)>,
+    /// Phases (1-based) naming a custom-code path: the trigger of
+    /// `change.custom-code-names-its-stock-option` (ADR-0106). Whether the
+    /// file is new is the backend seat's to read.
+    pub custom_code: Vec<usize>,
+    /// The plan carries a non-empty `## Stock option` section.
+    pub stock_option: bool,
 }
 
 impl Counts {
@@ -2489,6 +2495,8 @@ impl Counts {
             "steps": self.steps,
             "words": self.words, "round1_words": self.round1_words,
             "merge_candidates": self.merge_candidates,
+            "custom_code": self.custom_code,
+            "stock_option": self.stock_option,
         })
     }
 }
@@ -2504,6 +2512,18 @@ impl std::fmt::Display for Counts {
             write!(f, "/{first}")?;
         }
         write!(f, ",steps:{}", self.steps)?;
+        f.write_str(",custom-code:")?;
+        if self.custom_code.is_empty() {
+            f.write_str("-")?;
+        }
+        for (i, n) in self.custom_code.iter().enumerate() {
+            write!(f, "{}{n}", if i == 0 { "" } else { "+" })?;
+        }
+        write!(
+            f,
+            ",stock-option:{}",
+            if self.stock_option { "yes" } else { "no" }
+        )?;
         f.write_str(",merge-candidates:")?;
         if self.merge_candidates.is_empty() {
             return f.write_str("-");
@@ -2587,6 +2607,12 @@ pub fn counts(text: &str, repos: &[String], round1: Option<&str>) -> Counts {
             merge_candidates.push((place(a), place(b)));
         }
     }
+    let custom_code = labelled
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.paths.iter().any(|p| is_custom_code_path(p)))
+        .map(|(i, _)| i + 1)
+        .collect();
     Counts {
         repos: repos.len(),
         phases: labelled.len(),
@@ -2597,7 +2623,55 @@ pub fn counts(text: &str, repos: &[String], round1: Option<&str>) -> Counts {
         words: words(text),
         round1_words: round1.map(words),
         merge_candidates,
+        custom_code,
+        stock_option: has_stock_option(text),
     }
+}
+
+/// A path that makes a phase a candidate for `## Stock option`: a source
+/// file (`.sh`, `.py`, `.ts`, `.go`, `.rs`) outside test and fixture paths,
+/// or a Dockerfile. CRD and operator manifests and service directories
+/// carry no extension that says so; the seat reads those from the phase.
+fn is_custom_code_path(path: &str) -> bool {
+    let mut segments: Vec<&str> = path.split('/').collect();
+    let base = segments.pop().unwrap_or("");
+    let stem = base.split('.').next().unwrap_or(base);
+    let testy = segments.iter().any(|s| {
+        matches!(
+            *s,
+            "tests" | "test" | "__tests__" | "__fixtures__" | "fixtures" | "e2e"
+        )
+    }) || base.contains(".test")
+        || base.contains(".spec.")
+        || base.contains(".fixture.")
+        || stem.starts_with("test_")
+        || stem.ends_with("_test")
+        || base == "tests.rs";
+    if testy {
+        return false;
+    }
+    base.starts_with("Dockerfile")
+        || base
+            .rsplit_once('.')
+            .is_some_and(|(_, e)| matches!(e, "sh" | "py" | "ts" | "go" | "rs"))
+}
+
+/// A `## Stock option` section with a word in it before the next `## `
+/// heading.
+fn has_stock_option(text: &str) -> bool {
+    let mut lines = text.lines();
+    while let Some(l) = lines.next() {
+        let head = l.trim_end().to_lowercase();
+        let named = head
+            .strip_prefix("## stock option")
+            .is_some_and(|r| !r.starts_with(|c: char| c.is_alphanumeric()));
+        if named {
+            return lines
+                .take_while(|l| !l.starts_with("## "))
+                .any(|l| !l.trim().is_empty());
+        }
+    }
+    false
 }
 
 /// The agent to launch for a role, and the `--lang` its block takes.

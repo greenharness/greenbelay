@@ -131,6 +131,16 @@ goes before `merge-candidates`, which stays the last comma field:
   It is printed even when zero, and sits after `words` and before
   `merge-candidates`. A heading outside `## Phases` counts nothing and
   `plan-panel` says so on stderr with its line;
+- `custom-code`: the phases (`2+4`, `-` when none) that name a source file
+  (`.sh`, `.py`, `.ts`, `.go`, `.rs`; test and fixture paths excluded) or a
+  Dockerfile (it says a phase names such a file, not that it adds one). It is the trigger of `change.custom-code-names-its-stock-option`
+  (ADR-0106): the backend seat reads each listed phase, decides whether the
+  file is new, and asks for the `## Stock option` section when it is. A CRD
+  or operator manifest and a service directory carry no such extension, so
+  the seat reads them from the phase text. `-` and `no` mean none detected by
+  file extension only;
+- `stock-option`: `yes` when the plan has a `## Stock option` section with
+  text, else `no`. It sits after `custom-code`;
 - `merge-candidates`: adjacent phase pairs (`2+3;5+6`) naming files in the
   same repositories with the same file-type classes, and no 🧑 item between
   them; `-` when there are none.

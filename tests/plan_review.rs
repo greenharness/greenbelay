@@ -2715,3 +2715,41 @@ fn a_closed_stdout_keeps_the_exit_code_on_success_and_on_failure() {
     let status = record(&world, &transcript, &plan, closed_stdout());
     assert_eq!(status.code(), Some(1), "{status:?}");
 }
+
+/// ADR-0106 / follow-ups f245: the backend seat's brief carries the
+/// trigger of `change.custom-code-names-its-stock-option` and whether the
+/// plan answers it.
+#[test]
+fn plan_panel_names_the_phases_that_add_custom_code() {
+    let w = World::new("custom-code");
+    rust_cli(&w);
+    let line1 = |body: &str| {
+        let plan = w.plan("c.md", body, "repos=tool");
+        let out = w.bin().arg("plan-panel").arg(&plan).output().unwrap();
+        assert!(out.status.success());
+        let text = String::from_utf8(out.stdout).unwrap();
+        text.lines().next().unwrap().to_string()
+    };
+    let head = "# Plan\n\n## Context\n\nThe work.\n\n## Phases\n\n";
+    let bot = "- [ ] Phase 1 — `docs/a.md`\n- [ ] Phase 2 — `scripts/merge-bot/merge.sh`, `scripts/merge-bot/merge_test.py`\n- [ ] Phase 3 — `Dockerfile`, `Dockerfile.test`\n";
+    let asked = line1(&format!("{head}{bot}"));
+    assert!(
+        asked.contains(",custom-code:2+3,stock-option:no,"),
+        "{asked}"
+    );
+    let answered = line1(&format!(
+        "{head}{bot}\n## Stock option (none)\n\nNone, because Forgejo has no merge-gate hook.\n"
+    ));
+    assert!(
+        answered.contains(",custom-code:2+3,stock-option:yes,"),
+        "{answered}"
+    );
+    let empty = line1(&format!(
+        "{head}{bot}\n## Stock option\n\n## Verification\n\nx\n"
+    ));
+    assert!(empty.contains(",stock-option:no,"), "{empty}");
+    let none = line1(&format!(
+        "{head}- [ ] Phase 1 — `tests/helper.py`, `docs/a.md`, `x.fixture.ts`\n"
+    ));
+    assert!(none.contains(",custom-code:-,"), "{none}");
+}
