@@ -2641,7 +2641,8 @@ fn is_custom_code_path(path: &str) -> bool {
             *s,
             "tests" | "test" | "__tests__" | "__fixtures__" | "fixtures" | "e2e"
         )
-    }) || base.contains(".test")
+    }) || base.contains(".test.")
+        || base.ends_with(".test")
         || base.contains(".spec.")
         || base.contains(".fixture.")
         || stem.starts_with("test_")
@@ -2794,14 +2795,20 @@ mod tests {
         let steps = token.find(",steps:2").expect("steps:2 is printed");
         let merge = token.find(",merge-candidates:").expect("merge-candidates");
         assert!(words < steps && steps < merge, "{token}");
-        assert!(token.contains(",steps:2,merge-candidates:"), "{token}");
+        assert!(
+            token.contains(",steps:2,custom-code:-,stock-option:no,merge-candidates:"),
+            "{token}"
+        );
         let none = counts(
             "## Phases\n\n- Phase 1 — `a.rs` do\n",
             &["r".to_string()],
             None,
         )
         .to_string();
-        assert!(none.contains(",steps:0,merge-candidates:-"), "{none}");
+        assert!(
+            none.contains(",steps:0,custom-code:1,stock-option:no,merge-candidates:-"),
+            "{none}"
+        );
     }
 
     #[test]

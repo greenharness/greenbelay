@@ -2750,6 +2750,10 @@ fn plan_panel_names_the_phases_that_add_custom_code() {
     assert!(empty.contains(",stock-option:no,"), "{empty}");
     let last = line1(&format!("{head}{bot}\n## Stock option\n"));
     assert!(last.contains(",stock-option:no,"), "{last}");
+    let one_each = line1(&format!(
+        "{head}- [ ] Phase 1 — `a/merge_test.py`\n- [ ] Phase 2 — `Dockerfile.test`\n- [ ] Phase 3 — `x.spec.ts`\n- [ ] Phase 4 — `test_a.py`\n- [ ] Phase 5 — `e2e/run.sh`\n- [ ] Phase 6 — `x.testing.ts`, `Dockerfile.dev`\n"
+    ));
+    assert!(one_each.contains(",custom-code:6,"), "{one_each}");
     let none = line1(&format!(
         "{head}- [ ] Phase 1 — `tests/helper.py`, `docs/a.md`, `x.fixture.ts`\n"
     ));
