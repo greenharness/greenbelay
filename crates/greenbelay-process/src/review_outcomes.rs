@@ -917,7 +917,10 @@ pub(crate) fn lock_ledger(store: &Path) -> Result<LedgerLock, String> {
                 budget.as_millis()
             ))
         }
-        Err(e) => Err(format!("cannot lock the ledger: {e}")),
+        Err(e) => Err(format!(
+            "cannot lock the ledger {}: {e}",
+            lock_path.display()
+        )),
     }
 }
 

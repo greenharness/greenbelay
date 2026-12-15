@@ -74,6 +74,16 @@ and records nothing, as `plan-review record` does since t53 (#520).
 - Revert: restore `lock()` at the plan-apply (2) and impl-review sites; the
   helper stays for `plan-review record`.
 
+## Observed results
+
+| Check | Input | Expected | Actual |
+|---|---|---|---|
+| plan-apply apply | ledger flocked, budget 200 ms | exit 1, lock path, plan bytes and rows unchanged; holder 424242 named stale; then success | pass |
+| plan-apply fallback | same, `--record-fallback` | exit 1, nothing recorded; then success | pass |
+| implementation-review record | same | exit 1, no row, holder named; then one row, holder file gone | pass |
+| plan-review record | t53's test, through the helper | unchanged | pass |
+| lint | `cargo clippy --all-targets` | no warning | 0 warnings |
+
 ## Full reviews (reference)
 
 - backend r1: approve-with-changes (lock before write, stale-holder wording, stable prefix); r2 approve.
@@ -82,4 +92,4 @@ and records nothing, as `plan-review record` does since t53 (#520).
 - unix: approve-with-changes (exit 1 asserted, env-var comments).
 - codex: not installed.
 
-<!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix body-sha=ec1d7c3a6670 -->
+<!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix body-sha=d5e7f4fde804 -->

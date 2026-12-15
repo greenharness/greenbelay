@@ -556,6 +556,33 @@ fn record_on_a_held_ledger_exits_within_the_budget_then_succeeds() {
     assert!(said.contains("nothing was recorded"), "{said}");
     assert!(!ledger.exists() || std::fs::read_to_string(&ledger).unwrap().is_empty());
 
+    // A recorded holder is named, as stale.
+    let holder = dir.join("outcomes.jsonl.lock.holder");
+    std::fs::write(&holder, "424242\n").unwrap();
+    let mut c = bin(&r)
+        .env("GREENBELAY_RECORD_LOCK_BUDGET_MS", "100")
+        .current_dir(&repo)
+        .args([
+            "implementation-review",
+            "record",
+            plan,
+            "--verdict",
+            "approve",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(c.stdin.take());
+    let o = c.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert_eq!(o.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("424242") && said.contains("may be stale"),
+        "{said}"
+    );
+
     drop(held);
     let ok = record(&r, &repo, &[plan, "--verdict", "approve"], "");
     assert!(
@@ -564,4 +591,5 @@ fn record_on_a_held_ledger_exits_within_the_budget_then_succeeds() {
         String::from_utf8_lossy(&ok.stderr)
     );
     assert_eq!(std::fs::read_to_string(&ledger).unwrap().lines().count(), 1);
+    assert!(!holder.exists());
 }

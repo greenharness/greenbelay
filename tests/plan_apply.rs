@@ -1149,3 +1149,63 @@ fn apply_on_a_held_ledger_exits_within_the_budget_then_succeeds() {
     assert_eq!(w.rows().len(), 1);
     assert!(!holder.exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn fallback_on_a_held_ledger_exits_within_the_budget_and_changes_nothing() {
+    use std::os::unix::io::AsRawFd;
+    extern "C" {
+        fn flock(fd: i32, op: i32) -> i32;
+    }
+    let mut w = World::new("held-fallback");
+    w.review(
+        "backend",
+        "a1",
+        &patches(&[
+            (1, "alpha beta", "ALPHA"),
+            (2, "gamma line!", "gamma line, extended"),
+        ]),
+    );
+    let o = w.run(&[], F12);
+    assert_eq!(o.status.code(), Some(3), "{}", err(&o));
+    let apply_block = out(&o).trim_end().lines().last().unwrap().to_string();
+    w.fallback(&format!("{apply_block}\n\nApply the edits."), "gp-1");
+    let rows_before = w.rows().len();
+    let text_before = w.text();
+    let t = w.transcript();
+    let store = w.root.join("claude/greenbelay/plan-review");
+    let held = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(store.join("outcomes.jsonl.lock"))
+        .unwrap();
+    assert_eq!(unsafe { flock(held.as_raw_fd(), 2) }, 0);
+
+    let mut c = w
+        .bin()
+        .env("GREENBELAY_RECORD_LOCK_BUDGET_MS", "200")
+        .arg("plan-apply")
+        .arg("--record-fallback")
+        .arg("--transcript")
+        .arg(&t)
+        .arg(&w.plan)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    c.stdin.take().unwrap().write_all(F12.as_bytes()).unwrap();
+    let start = std::time::Instant::now();
+    let o = c.wait_with_output().unwrap();
+    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+    assert!(err(&o).contains("outcomes.jsonl.lock"), "{}", err(&o));
+    assert!(err(&o).contains("nothing was recorded"), "{}", err(&o));
+    assert_eq!(w.text(), text_before);
+    assert_eq!(w.rows().len(), rows_before);
+
+    drop(held);
+    let o = w.run(&["--record-fallback"], F12);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert_eq!(w.rows().len(), rows_before + 1);
+}
