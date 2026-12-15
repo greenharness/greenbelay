@@ -151,6 +151,8 @@ Reached when no ticket here is open.
 
 2026-12-15: t58 closed (#528): `plan-apply` and `implementation-review record` take the ledger lock through `lock_ledger` within the same 30 s bound, and the lock holder writes its pid to `outcomes.jsonl.lock.holder`. Filed t61 (the held-lock tests hang rather than fail if the bound is reverted, the reviewer note #528 carried) and t62 (the `greensummit/push-gate` status never posted on #528; it merged on its 10 checks). Nothing in Not yet specified or Out of scope changed.
 
+2026-12-15: t57 closed (#526): `review-brief` never embeds a rule's body; the cut at "validated by" came from the hand-pasted `interface-review` prompt, not from greenbelay. Filed t60 (hitl: re-run two greentopo checks the implementation review asked a person to run). Recorded in Not yet specified: whether the cut recurs. Nothing in Out of scope changed.
+
 2026-12-15: t53 closed (#520): `plan-review record` takes the ledger lock within a bound and exits 1 naming the holder. Filed t58 (the same bound for `plan_apply` and `implementation-review record`), the follow-up its Resolution left unfiled. Nothing in Not yet specified or Out of scope changed.
 
 2026-12-14: t47 closed (#506): a `Release rerun` workflow reruns a Release run's failed jobs once when every failed job was never given a runner; a real failure is never rerun. Filed t54 (a `workflow_dispatch` dry run), t55 (a `concurrency` key on the run id) and t56 (check the workflow's first real stalled release), the three carried or unchecked items in its Resolution. Nothing in Not yet specified or Out of scope changed.
@@ -236,6 +238,9 @@ exit 75 and on a heavy `now` run), from greengate host-slot-admission t41.
 
 - Whether the resume check should also read `implement <plan> in <repo>`
   prompts, and which record a plan maps to.
+- Whether the `interface-review` cut of `design-system.every-measure-is-a-token`
+  recurs. If it does, the exact text pasted into that agent's prompt is the
+  evidence to capture: greenbelay does not produce that text (t57).
 
 ## Out of scope
 
