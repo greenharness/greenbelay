@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t55-release-rerun-concurrency
 repos: [greenbelay]
 adrs: []
@@ -73,12 +73,20 @@ Two triggers for one Release run take turns, and the second finds attempt 2 and 
 | read fails | live read exits 1 | non-zero, no rerun | exit 1, 0 reruns |
 | poll read fails | reads 1, then fail, fail, 2 | one rerun, keeps polling, exit 0 | 1 rerun, 4 reads, 2 sleeps, exit 0 |
 | real failure | a failed `test` job | skip, no live read | `skip: real failure in test`, 0 reads, exit 0 |
+| t54 dry run | `DRY_RUN=true`, live attempt 2 | classifies, no live read, no rerun | `dry run: would rerun the failed jobs; nothing rerun`, 0 reads, exit 0 |
 
 Each case ran the step's `run:` block (extracted with `yq '.jobs.rerun.steps[1].run'`) under `bash --noprofile --norc -eo pipefail`, with a stub `gh` and a stub `sleep` on PATH; the harness is not committed (see the Resolution). Not checked before merge: the workflow itself (`workflow_run` runs from the default branch); first real check is the next stall.
 
 ## Decision log
 
 - 2026-12-15: carried from the panel: the stub cases above cover the poll and the failed read; the poll reads every 5 s. The Picture draws the live check before classify; the workflow classifies first (Behaviour's order); the Picture is left as reviewed.
-- 2026-12-15: t54 (dry-run dispatch) edits the same file; whichever merges second rebases. The check sits in the rerun branch only, so t54's dry-run branch never reaches it.
+- 2026-12-15: t54 (dry-run dispatch) merged first (#522); this branch was rebased onto it by hand and every case above was run again on the merged step. The check sits in the rerun branch only, so t54's dry-run branch never reaches it.
+
+## Implementation review
+
+- implementation-review r1 approve-with-changes (57k, 121 s); fixed: holds-until ceiling, header sentence; deliberate: due follow-up filed to the inbox (ticket agents file no tickets). Delta: approve (19k, 21 s).
+- backend r1 approve-with-changes (48k, 24 s); fixed: poll read failure ends at the bound's error, `::notice::`; deliberate: stub harness not committed (stated in the Resolution). Delta: approve (14k, 9 s).
+- platform r1 approve (39k, 16 s); its optional poll-read note is fixed with backend's.
+- after the hand-resolved rebase onto t54 (#522): implementation-review, backend and platform deltas approve (19k/17k/17k, under 20 s each); no new finding.
 
 <!-- panel: repos=greenbelay adds= reviewers=backend,platform body-sha=f4a536a47eb6 -->
