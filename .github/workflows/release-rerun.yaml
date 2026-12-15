@@ -8,7 +8,19 @@ name: Release rerun
 # When a Release run ends and EVERY failed job is one of those, rerun its
 # failed jobs once. A job that failed or was cancelled any other way is a real
 # failure and is never rerun. Once means attempt 1 only: the rerun is attempt
-# 2, which this workflow ignores, so a second stall waits for a person.
+# 2, which this workflow ignores, so a second stall waits for a person. The
+# event alone cannot enforce that; the two guards below do.
+#
+# The event's run_attempt is frozen when the event is made, so a duplicate
+# delivery, or a person re-running this workflow's run, still says attempt 1.
+# Two guards make the rerun happen once (t55): the concurrency group runs the
+# triggers for one Release run one at a time, and just before `gh run rerun`
+# the step reads the Release run's attempt live and stops if it is past 1.
+# After rerunning, it waits until attempt 2 is visible, so the next trigger in
+# the group reads it. Bounded, not durable: a rerun GitHub accepts but does
+# not show within the wait can still be rerun once more by a queued trigger.
+# holds-until: an attempt 3 on a Release run, or stalls past ~3 in 30 days;
+# then mark the Release run durably before the rerun instead.
 #
 # `workflow_run` workflows run from the default branch's copy of this file, so
 # a change to the logic meets no real stall before it merges. To check it first,
@@ -26,6 +38,13 @@ on:
         description: "Release run id to classify (dry run, nothing is rerun)"
         required: true
         type: string
+
+# A Release run keeps its id across attempts. An event with no workflow_run
+# (a dry-run dispatch) gets a group of its own, so it never queues behind or
+# displaces a rerun.
+concurrency:
+  group: release-rerun-${{ github.event.workflow_run.id || github.run_id }}
+  cancel-in-progress: false
 
 permissions:
   actions: write
@@ -73,7 +92,23 @@ jobs:
             esac | tee -a "$GITHUB_STEP_SUMMARY"
             [ "$rc" -le 1 ] || exit "$rc"
           elif [ "$rc" -eq 0 ]; then
+            # A failed read fails the step (bash -e): nothing is rerun.
+            attempt=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq .run_attempt)
+            if [ "$attempt" != 1 ]; then
+              echo "run $RUN_ID: already rerun (attempt $attempt)" | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "::notice::run $RUN_ID: already rerun (attempt $attempt), nothing to do"
+              exit 0
+            fi
             gh run rerun "$RUN_ID" --failed --repo "$REPO"
+            # A failed read counts as not yet visible: the bound below still
+            # ends the wait, and its error says the rerun was requested.
+            for _ in $(seq 1 24); do
+              attempt=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq .run_attempt) || attempt=1
+              [ "$attempt" = 1 ] || exit 0
+              sleep 5
+            done
+            echo "::error::run $RUN_ID: rerun requested, attempt 2 not visible after 2 minutes"
+            exit 1
           elif [ "$rc" -ne 1 ]; then
             exit "$rc"
           fi
