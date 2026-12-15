@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -29,4 +29,8 @@ failure is visible?
   exit.
 
 ## Resolution
+
+gist: `plan-review record` takes the ledger lock within 30 s (shortened by `GREENBELAY_RECORD_LOCK_BUDGET_MS`) and exits 1 naming the lock, the last recorded holder pid and that nothing was recorded.
+
+Yes, wait with a bound. `record` now uses `lock_within`; on timeout it names the lock path and the last recorded holder (`outcomes.jsonl.lock.holder`, written by `record` under the lock and removed before release; the hook and `plan_apply` write none, so it can read `no holder recorded` or a stale pid, and the message says so). No row is written on a timeout; the caller re-runs the command. A test holds the ledger with a second flock and asserts exit 1 inside 2 s, then success after release. `plan_apply` and `implementation-review record` keep their unbounded waits (not filed as a ticket here: same one-line change in each).
 

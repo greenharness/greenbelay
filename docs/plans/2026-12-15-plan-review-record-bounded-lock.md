@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t53-plan-review-record-ledger-hang
 repos: [greenbelay]
 ticket: greenbelay:follow-ups/t53-plan-review-record-ledger-hang
@@ -71,5 +71,19 @@ non-zero naming the lock and its holder.
 
 ## Code review
 - greenbelay: backend, lang:rust
+
+## Verification record
+
+Observed before the push:
+
+- Held ledger, budget 200 ms: exit 1, stdout empty, stderr names `outcomes.jsonl.lock`, `nothing was recorded` and `no holder recorded`, no row written, under 2 s (`record_on_a_held_ledger_exits_within_the_budget_naming_the_lock`, ok).
+- Seeded holder file `424242`: stderr names that pid; after release, `record` exits 0, rows are written, the holder file is gone (same test).
+- `parse_record_lock_budget` unset, 100, 999999, abc: 30 s, 100 ms, 30 s, 30 s (unit test, ok).
+- `cargo test --test review_outcomes`: ok.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes; same-line reasons on two discards and the 2 s test bound fixed; panic leaving a stale holder file is `deliberate: the message labels the pid possibly stale`.
+- code-review backend, lang:rust (sonnet): approve-with-changes, low only; drop guard `deliberate: not needed`, test bound fixed.
 
 <!-- panel: repos=greenbelay reviewers=architect,backend,lang:rust,po,tui,unix body-sha=fe26436ca2c5 -->
