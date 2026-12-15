@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/feature-map/t23-unmapped-drops-test-paths
 repos: [greenbelay]
 adrs: [ADR-0093]
@@ -61,7 +61,7 @@ The features block in `review-brief` stops listing test files as `unmapped:`. AD
 ## Phases
 
 - [x] Phase 1 — exclude test paths: `crates/greenbelay-process/src/features_block.rs`, `CHANGELOG.md`
-- [ ] Phase 2 — patch release after the merge, as a `chore/release-<version>` PR then a `v<version>` tag (the `tag-release` skill); the ticket's answer is a released greenbelay: `Cargo.toml`, `Cargo.lock`, `greenharness.toml`, `CHANGELOG.md`
+- [x] Phase 2 — patch release after the merge, as a `chore/release-<version>` PR then a `v<version>` tag (the `tag-release` skill); the ticket's answer is a released greenbelay: `Cargo.toml`, `Cargo.lock`, `greenharness.toml`, `CHANGELOG.md`. Shipped as greenbelay 6.28.1 (release PR #435).
 
 ## Verification
 
