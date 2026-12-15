@@ -34,10 +34,11 @@ the brief embeds rules whole and the cut seen in review came from elsewhere.
 
 ## Resolution
 
-gist: `review-brief` never embeds `design-system.every-measure-is-a-token`, and embeds the rules it does carry whole; the cut came from the hand-built UI review brief.
+gist: `review-brief` never carries the rule's exemption list (its body); it lists only the rule's one-line statement, so the cut at "validated by" did not come from it.
 
-- `greentopo rules --all --json` (cluster-vision, 2026-12-15) gives the rule `governs: null`, `applies: ["ui"]`. `review-brief` asks for `--level constraint --governs code --full` (`RULES_ARGS`, `review_brief.rs`), so the rule is not in its rules block in any repository checked (customer-vision, cluster-vision, duro-app, activity-vision, application-landscape, greenrack): that is f65's "no rules block" seen from the other side.
-- For the rules it does carry, `render_rules` writes `statement` and `body` as is; no length or line cap, and `greentopo`'s stdout is read uncapped (`run_bounded`). Nothing in the crate cuts a list item.
+- The rules block (`RULES_ARGS`, `--governs code --full`) does not hold the rule: `greentopo rules --all --json` (cluster-vision, 2026-12-15) gives it `governs: null`, `applies: ["ui"]`. `render_rules` writes `statement` and `body` unchanged for the rules it does hold, and `greentopo`'s stdout is read uncapped (`run_bounded`).
+- The rule does reach the brief a second way: `greentopo rules --level constraint` (no `--governs`) lists it, and `review_brief.rs` embeds that listing as `# Constraint rules` (no profile) or through `constraint_index` (a `--profile` brief). That listing is one line per rule, `constraint <id> <statement>`: the statement alone, never the body, so the exemption items are in neither path.
+- `constraint_index` does cut: a statement over 72 characters is cut at a word and ends `…`. For this rule the statement is "In `@greenharness/greenrack-ui` and in every greenrack consumer's styles, a measure is a published greenrack token (`--gr-*`): …", so a profile brief shows it cut after "styles,". It is a cut of the statement by design (the index is ids and titles, ADR-0065), at a different place from "validated by"; the reported text cannot come from it.
 - `greentopo rule design-system.every-measure-is-a-token` prints the theme-file item whole, ending "…and nothing else may use a literal."
-- The `interface-review` agent's prompt takes the exemption list from a brief "the session built" by hand (`~/.claude/agents/interface-review.md`): that paste, or the reviewing agent's quoting of it, is where the cut can only have happened. No greenbelay code change; no test added, since no behaviour was found wrong.
-- Follow-up outside this ticket: if the cut recurs, capture the exact brief the session pasted into the `interface-review` prompt; greenbelay does not produce it.
+- So the exemption text the interface review saw was pasted by hand: `~/.claude/agents/interface-review.md` says its prompt carries the exemption list from a brief "the session built". No greenbelay code change; no test, since nothing was found wrong.
+- Follow-up outside this ticket: if the cut recurs, capture the exact text pasted into the `interface-review` prompt; greenbelay does not produce it.
