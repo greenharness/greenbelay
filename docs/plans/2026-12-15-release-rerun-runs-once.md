@@ -71,9 +71,10 @@ Two triggers for one Release run take turns, and the second finds attempt 2 and 
 | already rerun | reads 2 | `already rerun (attempt 2)`, no rerun, exit 0 | as expected, exit 0 |
 | never visible | reads stay 1 (sleep stubbed) | `::error::`, non-zero | 1 rerun, 25 reads, 24 sleeps, `::error::`, exit 1 |
 | read fails | live read exits 1 | non-zero, no rerun | exit 1, 0 reruns |
+| poll read fails | reads 1, then fail, fail, 2 | one rerun, keeps polling, exit 0 | 1 rerun, 4 reads, 2 sleeps, exit 0 |
 | real failure | a failed `test` job | skip, no live read | `skip: real failure in test`, 0 reads, exit 0 |
 
-Each case ran the step's `run:` block (extracted with `yq '.jobs.rerun.steps[1].run'`) under `bash --noprofile --norc -eo pipefail`, with a stub `gh` and a stub `sleep` on PATH. Not checked before merge: the workflow itself (`workflow_run` runs from the default branch); first real check is the next stall.
+Each case ran the step's `run:` block (extracted with `yq '.jobs.rerun.steps[1].run'`) under `bash --noprofile --norc -eo pipefail`, with a stub `gh` and a stub `sleep` on PATH; the harness is not committed (see the Resolution). Not checked before merge: the workflow itself (`workflow_run` runs from the default branch); first real check is the next stall.
 
 ## Decision log
 
