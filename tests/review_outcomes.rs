@@ -985,7 +985,7 @@ fn record_on_a_held_ledger_exits_within_the_budget_naming_the_lock() {
         .stdin(Stdio::null())
         .output()
         .unwrap();
-    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
     assert_eq!(o.status.code(), Some(1), "{}", err(&o));
     assert!(err(&o).contains("outcomes.jsonl.lock"), "{}", err(&o));
     assert!(err(&o).contains("nothing was recorded"), "{}", err(&o));

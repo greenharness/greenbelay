@@ -900,11 +900,11 @@ fn record(
         }
         Err(e) => return Err(format!("cannot lock the ledger: {e}")),
     };
-    // Best effort, and only while the lock is held: a failed write or
-    // remove only loses the name.
-    let _ = std::fs::write(&holder_path, format!("{}\n", std::process::id()));
+    // Only while the lock is held. A panic in `record_locked` leaves the file
+    // behind, which the message already calls possibly stale.
+    let _ = std::fs::write(&holder_path, format!("{}\n", std::process::id())); // best effort: a failed write only loses the holder's name
     let done = record_locked(&store, plan, transcript, findings);
-    let _ = std::fs::remove_file(&holder_path);
+    let _ = std::fs::remove_file(&holder_path); // best effort: a stale file is labelled as such in the timeout message
     drop(held);
     done
 }
