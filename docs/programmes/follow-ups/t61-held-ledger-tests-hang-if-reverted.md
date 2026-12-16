@@ -25,3 +25,7 @@ reverted bound fails the test within a fixed time?
 
 - Reverting the bound makes each of the three tests fail within a fixed time,
   naming the lock path, and all three still pass on main.
+
+## Handoff
+
+held: PR #534 has every CI check green but is not merged. greensummit/push-gate never posts in greenbelay (no poster job; t62, PR #532 open) and no decision allows an rnd merge on the checks alone. Needs the person's call on the rnd merge rule, then merge #534 with a merge commit. Branch prog/follow-ups/t61-held-ledger-tests-hang-if-reverted holds the work and the plan Outcome; do not relaunch until then.
