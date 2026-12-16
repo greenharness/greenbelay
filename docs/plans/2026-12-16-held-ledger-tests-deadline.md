@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t61-held-ledger-tests-hang-if-reverted
 repos: [greenbelay]
 adrs: []
@@ -21,7 +21,7 @@ plan-id: p-01M9ZMDD8JXQ7J9XF0SCFDR7YA
 ```
 test holds outcomes.jsonl.lock (flock)
    |
-   spawn greenbelay ... --> common::wait_within(child, 10 s, lock)
+   spawn greenbelay ... --> held_run::wait_within(child, 10 s, lock)
                              |-- exits in time: Output, asserts as today
                              `-- still running: kill, panic naming lock
 ```
@@ -47,7 +47,7 @@ past it, the child is killed and the test fails naming the lock path.
 
 ## Behaviour
 
-- `tests/common/mod.rs` gains `wait_within(child: Child, deadline: Duration, lock: &Path) -> Output`.
+- `tests/held_run/mod.rs` (as built; see the Decision log) holds `wait_within(child: Child, deadline: Duration, lock: &Path) -> Output`.
   The helper takes and drops the child's stdin itself, after the caller has written. stdout and stderr drain on
   threads; `try_wait` polls every 20 ms. Past the deadline, or on a
   `try_wait` error, it kills and reaps the child, gives the drain
@@ -58,9 +58,9 @@ past it, the child is killed and the test fails naming the lock path.
   A normal exit is bounded too: the drains get the rest of the deadline (at
   least 500 ms), and a drain still open then (a descendant holding the pipe)
   fails the test the same way, never an unbounded join.
-- `wait_within` and `write_fake` each get `#[allow(dead_code)]` (not a module-wide allow): each test binary that includes `common` uses only some of its helpers, and `plan_apply.rs` and `outcomes_stats.rs` use no `write_fake`.
-- A committed self-test in a new `tests/wait_within.rs` (with `mod common;`, so it runs once, not in every binary) runs a `sleep 60` child with a 1 s deadline and
-  expects the panic (`#[should_panic(expected = "held run still blocked")]`).
+- No lint suppression: the helper has its own module, so only the binaries that use it include it. `common` is unchanged.
+- Self-tests in `tests/held_run_deadline.rs` cover three paths: the deadline (`sleep 60.0417`, 1 s), a pipe held after exit and the normal path. Each
+  catches the panic and checks its text and that the pid is gone.
 - The five held runs (two in the apply test, two in the impl-review test,
   one in the fallback test) call it with a 10 s deadline, a hang guard above
   the 5 s elapsed asserts, which stay.
@@ -68,8 +68,8 @@ past it, the child is killed and the test fails naming the lock path.
 
 ## Phases
 
-- [x] Phase 1 — helper and the three tests: `tests/common/mod.rs`,
-  `tests/wait_within.rs`, `tests/plan_apply.rs`, `tests/outcomes_stats.rs`.
+- [x] Phase 1 — helper and the three tests: `tests/held_run/mod.rs`,
+  `tests/held_run_deadline.rs`, `tests/plan_apply.rs`, `tests/outcomes_stats.rs`.
 
 ## Verification
 
@@ -77,10 +77,9 @@ past it, the child is killed and the test fails naming the lock path.
   `cargo test --test outcomes_stats held`).
 - Revert check, not committed: in `lock_ledger`, replace the bounded wait with
   a blocking `flock(LOCK_EX)`; the three tests fail within about 10 s each,
-  the panic naming `outcomes.jsonl.lock`, and a `pgrep -f` scoped to this run's temp dir
-  (not other sessions' greenbelay processes) finds no leftover child (a leftover process fails the verification); the measured wall times go in the PR body.
+  the panic naming `outcomes.jsonl.lock`, and `kill -0` on each pid the panic names finds no leftover child (a leftover process fails the verification); the measured wall times go in the PR body.
   Restore and rerun green.
-- `cargo test --test wait_within`: the `sleep 60` child with a 1 s deadline panics with `held run still blocked` in about 1 s, and `pgrep -x sleep` shows no leftover.
+- `cargo test --test held_run_deadline`: passes in about 1 s, having caught each panic; the recorded pids are gone.
 - `cargo clippy --all-targets` with no warning.
 
 ## Decision log
@@ -97,6 +96,9 @@ past it, the child is killed and the test fails naming the lock path.
   text, which does not mention `lock_ledger`, and its own self-test. Leftover
   checks use the recorded pids and unique `sleep 60.041x` markers, never a
   name `pgrep`. The drains wait until `max(deadline_end, now + 500 ms)`.
+- The fleet decisions pack was behind at Start (`greentopo add --check`).
+  worktree-task refreshes it on the task branch in a commit of its own,
+  `chore(adr): refresh the fleet pack`.
 
 ## Outcome
 
@@ -105,8 +107,14 @@ past it, the child is killed and the test fails naming the lock path.
 | `cargo test --test held_run_deadline --test plan_apply --test outcomes_stats` | pass | 3 + 42 + 15 passed |
 | Revert A: `lock_ledger` takes a blocking `lock()` | the 3 tests fail at about 10 s and name the lock | record 10.36 s, apply and fallback 10.15 s; each panic names `outcomes.jsonl.lock` |
 | Revert B: blocking only when the holder file exists (Codex #2) | the 2 stale-holder runs fail | record 10.81 s, apply 10.36 s; fallback passes (no holder) |
-| Killed pids after A and B (`kill -0`) | gone | all 7 gone |
-| Self-tests | the deadline, held-pipe and normal paths | all 3 pass in 1.1 s; the descendant pid is gone |
+| Killed pids after A, B and A on the final layout (`kill -0`) | gone | all 8 gone |
+| Self-tests, 5 runs at host load 40-80 | at most half of the 3 s limit | 1.05, 1.05, 1.07, 1.06, 1.05 s (the limit is 2.8 times the slowest) |
 | `cargo clippy --all-targets -- -D warnings` | clean | clean |
 
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, then approve-with-changes in the Delta. Fixed: discard reason, `pending`/`handle` names, measured limits, drain panic surfaced, plan text. deliberate: wording, after the Delta (a comment on the unreachable pid conversion). 66k + 34k, 95 s + 49 s.
+- backend (sonnet): approve-with-changes, then approve. Fixed: group-kill comment. deliberate: the 10 s is a hang guard and the 5 s asserts bound the run; the pack refresh is worktree-task's Start step. 34k + 14k.
+- lang:rust (sonnet): approve-with-changes, then approve. Fixed: module `cfg(unix)`, no `expect` in cleanup, join panic. deliberate: the self-test keeps its own `kill` declaration, because a shared one would be unused in two binaries. 48k + 15k.
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix,codex body-sha=674796493e8e -->
