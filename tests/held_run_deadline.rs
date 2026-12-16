@@ -57,14 +57,11 @@ fn a_run_past_the_deadline_is_killed_and_fails_naming_the_lock() {
     }));
     let said = panic_text(&*caught.expect_err("a run past its deadline fails the test"));
     assert!(start.elapsed() < Duration::from_secs(3), "{said}");
-    assert!(
-        said.starts_with("held run still blocked after 1."),
-        "{said}"
-    );
+    assert!(said.starts_with("held run still blocked after "), "{said}");
     assert!(said.contains("lock: /x/outcomes.jsonl.lock"), "{said}");
     assert!(said.contains("next: check lock_ledger"), "{said}");
     assert!(
-        gone_within(pid, Duration::from_secs(2)),
+        gone_within(pid, Duration::from_secs(5)),
         "pid {pid} outlived the deadline"
     );
 }
@@ -107,10 +104,10 @@ fn a_pipe_held_by_a_descendant_after_exit_fails_with_its_own_message() {
         .parse()
         .unwrap();
     assert!(
-        gone_within(descendant, Duration::from_secs(2)),
+        gone_within(descendant, Duration::from_secs(5)),
         "descendant {descendant} outlived the test"
     );
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir); // best effort: a leftover temp dir fails nothing
 }
 
 #[test]

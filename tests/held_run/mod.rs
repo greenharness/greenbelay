@@ -3,14 +3,14 @@
 //! if the run never does. Its own module, so only the binaries that wait this
 //! way include it (the workspace denies `#[allow]`, so `common` cannot carry
 //! a helper some of its includers leave unused).
+#![cfg(unix)] // process groups and kill(2)
 
 use std::path::Path;
 use std::time::{Duration, Instant};
+
 /// A pipe drain on its own thread, so a held child cannot hang the reader.
-#[cfg(unix)]
 type Drain = Option<std::thread::JoinHandle<Vec<u8>>>;
 
-#[cfg(unix)]
 fn drain(pipe: Option<impl std::io::Read + Send + 'static>) -> Drain {
     pipe.map(|mut p| {
         std::thread::spawn(move || {
@@ -21,29 +21,32 @@ fn drain(pipe: Option<impl std::io::Read + Send + 'static>) -> Drain {
     })
 }
 
-/// The bytes of `d` once its thread finished by `by`; `None` while it still
-/// runs (a descendant holds the pipe), which leaves the thread behind.
-#[cfg(unix)]
-fn join_by(d: Drain, by: Instant) -> Option<Vec<u8>> {
-    let Some(h) = d else {
+/// The bytes of `pending` once its thread finished by `by`; `None` while it
+/// still runs (a descendant holds the pipe), which leaves the thread behind.
+fn join_by(pending: Drain, by: Instant) -> Option<Vec<u8>> {
+    let Some(handle) = pending else {
         return Some(Vec::new());
     };
-    while !h.is_finished() && Instant::now() < by {
+    while !handle.is_finished() && Instant::now() < by {
         std::thread::sleep(Duration::from_millis(20));
     }
-    h.is_finished().then(|| h.join().unwrap_or_default())
+    handle
+        .is_finished()
+        .then(|| handle.join().expect("a pipe drain thread panicked"))
 }
 
 /// SIGKILL the process group `child` leads, then the child, and reap it.
-#[cfg(unix)]
 fn kill_group(child: &mut std::process::Child) {
     extern "C" {
         fn kill(pid: i32, sig: i32) -> i32;
     }
     const SIGKILL: i32 = 9;
-    let pid = i32::try_from(child.id()).expect("a pid fits in pid_t");
-    // SAFETY: kill(2) with a negative pid signals that process group only.
-    let _ = unsafe { kill(-pid, SIGKILL) }; // best effort: the group may already be gone
+    // The group outlives a reaped leader only while a member is alive, as
+    // when a descendant holds the pipe; a vanished group makes this ESRCH.
+    if let Ok(pid) = i32::try_from(child.id()) {
+        // SAFETY: kill(2) with a negative pid signals that process group only.
+        let _ = unsafe { kill(-pid, SIGKILL) }; // best effort: the group may already be gone
+    }
     let _ = child.kill(); // best effort: already dead is fine
     let _ = child.wait(); // reap, so no zombie outlives the test
 }
@@ -57,7 +60,6 @@ fn kill_group(child: &mut std::process::Child) {
 /// bound fails instead of hanging. After a normal exit the drains get the rest
 /// of the deadline, at least 500 ms: a pipe a descendant still holds then
 /// fails the test with its own message, never an unbounded join.
-#[cfg(unix)]
 pub fn wait_within(
     mut child: std::process::Child,
     deadline: Duration,
