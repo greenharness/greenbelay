@@ -8,6 +8,14 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+#[cfg(unix)] // the held-ledger tests flock, unix only
+mod held_run;
+
+/// How long a held run may take before the test fails instead of hanging: a
+/// hang guard far above the 5 s the held tests assert.
+#[cfg(unix)]
+const HELD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+
 const BODY: &str = "# Plan\n\n## Review panel\n\n👉 Decide: none\n\n## Context\n\nalpha beta\n\ndup\n\ndup\n\n## Behaviour\n\nthe gamma line\n\n```sh\necho hi\n```\n";
 
 struct World {
@@ -1077,6 +1085,7 @@ fn markup_escaped_old_string_does_not_match_a_raw_plan() {
 #[test]
 fn apply_on_a_held_ledger_exits_within_the_budget_then_succeeds() {
     use std::os::unix::io::AsRawFd;
+    use std::os::unix::process::CommandExt;
     extern "C" {
         fn flock(fd: i32, op: i32) -> i32;
     }
@@ -1088,10 +1097,11 @@ fn apply_on_a_held_ledger_exits_within_the_budget_then_succeeds() {
     );
     let store = w.root.join("claude/greenbelay/plan-review");
     std::fs::create_dir_all(&store).unwrap();
+    let lock = store.join("outcomes.jsonl.lock");
     let held = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(store.join("outcomes.jsonl.lock"))
+        .open(&lock)
         .unwrap();
     assert_eq!(unsafe { flock(held.as_raw_fd(), 2) }, 0);
     let t = w.transcript();
@@ -1105,13 +1115,14 @@ fn apply_on_a_held_ledger_exits_within_the_budget_then_succeeds() {
         .arg("--transcript")
         .arg(&t)
         .arg(&w.plan)
+        .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map(|mut c| {
             c.stdin.take().unwrap().write_all(F1.as_bytes()).unwrap();
-            c.wait_with_output().unwrap()
+            held_run::wait_within(c, HELD_DEADLINE, &lock)
         })
         .unwrap();
     assert!(start.elapsed() < std::time::Duration::from_secs(5));
@@ -1132,13 +1143,14 @@ fn apply_on_a_held_ledger_exits_within_the_budget_then_succeeds() {
         .arg("--transcript")
         .arg(&t)
         .arg(&w.plan)
+        .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     c.stdin.take().unwrap().write_all(F1.as_bytes()).unwrap();
-    let o = c.wait_with_output().unwrap();
+    let o = held_run::wait_within(c, HELD_DEADLINE, &lock);
     assert_eq!(o.status.code(), Some(1), "{}", err(&o));
     assert!(err(&o).contains("424242"), "{}", err(&o));
     assert!(err(&o).contains("may be stale"), "{}", err(&o));
@@ -1154,6 +1166,7 @@ fn apply_on_a_held_ledger_exits_within_the_budget_then_succeeds() {
 #[test]
 fn fallback_on_a_held_ledger_exits_within_the_budget_and_changes_nothing() {
     use std::os::unix::io::AsRawFd;
+    use std::os::unix::process::CommandExt;
     extern "C" {
         fn flock(fd: i32, op: i32) -> i32;
     }
@@ -1173,11 +1186,13 @@ fn fallback_on_a_held_ledger_exits_within_the_budget_and_changes_nothing() {
     let rows_before = w.rows().len();
     let text_before = w.text();
     let t = w.transcript();
-    let store = w.root.join("claude/greenbelay/plan-review");
+    let lock = w
+        .root
+        .join("claude/greenbelay/plan-review/outcomes.jsonl.lock");
     let held = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(store.join("outcomes.jsonl.lock"))
+        .open(&lock)
         .unwrap();
     assert_eq!(unsafe { flock(held.as_raw_fd(), 2) }, 0);
 
@@ -1189,6 +1204,7 @@ fn fallback_on_a_held_ledger_exits_within_the_budget_and_changes_nothing() {
         .arg("--transcript")
         .arg(&t)
         .arg(&w.plan)
+        .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1196,7 +1212,7 @@ fn fallback_on_a_held_ledger_exits_within_the_budget_and_changes_nothing() {
         .unwrap();
     c.stdin.take().unwrap().write_all(F12.as_bytes()).unwrap();
     let start = std::time::Instant::now();
-    let o = c.wait_with_output().unwrap();
+    let o = held_run::wait_within(c, HELD_DEADLINE, &lock);
     assert!(start.elapsed() < std::time::Duration::from_secs(5));
     assert_eq!(o.status.code(), Some(1), "{}", err(&o));
     assert!(err(&o).contains("outcomes.jsonl.lock"), "{}", err(&o));

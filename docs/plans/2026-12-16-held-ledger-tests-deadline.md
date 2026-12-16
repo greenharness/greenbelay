@@ -68,7 +68,7 @@ past it, the child is killed and the test fails naming the lock path.
 
 ## Phases
 
-- [ ] Phase 1 — helper and the three tests: `tests/common/mod.rs`,
+- [x] Phase 1 — helper and the three tests: `tests/common/mod.rs`,
   `tests/wait_within.rs`, `tests/plan_apply.rs`, `tests/outcomes_stats.rs`.
 
 ## Verification
@@ -82,5 +82,31 @@ past it, the child is killed and the test fails naming the lock path.
   Restore and rerun green.
 - `cargo test --test wait_within`: the `sleep 60` child with a 1 s deadline panics with `held run still blocked` in about 1 s, and `pgrep -x sleep` shows no leftover.
 - `cargo clippy --all-targets` with no warning.
+
+## Decision log
+
+- Deviation from Behaviour: the helper lives in `tests/held_run/mod.rs`, not
+  `tests/common/mod.rs`. The workspace denies `#[allow]`
+  (`allow_attributes`, `Cargo.toml`), and `#[expect(dead_code)]` fails in a
+  binary that does use the helper. A module that only its three users include
+  needs no suppression. `common` is unchanged.
+- The self-tests are `tests/held_run_deadline.rs`. A binary named `held_run`
+  would clash with the module directory.
+- Carried review findings, done: the child runs in its own process group and
+  both failure paths kill the group. A pipe held after exit has its own panic
+  text, which does not mention `lock_ledger`, and its own self-test. Leftover
+  checks use the recorded pids and unique `sleep 60.041x` markers, never a
+  name `pgrep`. The drains wait until `max(deadline_end, now + 500 ms)`.
+
+## Outcome
+
+| Check | Expected | Actual |
+|---|---|---|
+| `cargo test --test held_run_deadline --test plan_apply --test outcomes_stats` | pass | 3 + 42 + 15 passed |
+| Revert A: `lock_ledger` takes a blocking `lock()` | the 3 tests fail at about 10 s and name the lock | record 10.36 s, apply and fallback 10.15 s; each panic names `outcomes.jsonl.lock` |
+| Revert B: blocking only when the holder file exists (Codex #2) | the 2 stale-holder runs fail | record 10.81 s, apply 10.36 s; fallback passes (no holder) |
+| Killed pids after A and B (`kill -0`) | gone | all 7 gone |
+| Self-tests | the deadline, held-pipe and normal paths | all 3 pass in 1.1 s; the descendant pid is gone |
+| `cargo clippy --all-targets -- -D warnings` | clean | clean |
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix,codex body-sha=674796493e8e -->
