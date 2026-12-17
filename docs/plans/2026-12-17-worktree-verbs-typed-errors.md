@@ -8,18 +8,6 @@ plan-id: p-01MA1WRJJYWDGTX6XAEZME7Y6F
 ---
 # worktree verbs: typed errors and a command enum
 
-## Observed results
-
-- Before/after, `main` (`4524f074`) against the branch, fixture repo with an unreachable origin, stdin from `/dev/null`: `finish <path> --json` gives exit 3, identical stdout JSON (`reason` `fetch unavailable`, `detail` the git stderr) and identical stderr; `worktree bogus` exit 2 `the verb is start or finish`; `start x` and `start --nope` usage errors identical. Only the temp directory name differs.
-- `cargo test -p greenbelay-process worktree` passes, including `git_error_text_is_the_old_string` (every variant, stderr ending in a newline) and `verbs_parse_by_word`; `cargo test --test worktree` (unchanged) passes, t63's interrupt test included.
-- Not run: fetch-timeout, add-refused and unreadable-probe paths against a failing git; their text is pinned by the unit test and `tests/worktree.rs` pins their exit codes and `reason`.
-
-## Implementation review
-
-- implementation-review: round 1 rework (tests and renames lost to a blocked command, optional verb); delta approve-with-changes, verification wording fixed to what ran.
-- backend: round 1 approve-with-changes; delta approve.
-- lang:rust: round 1 approve-with-changes; delta approve. `Debug` on `Verb` and the `Verb::Start` placeholder in `Options`: deliberate: low, no behaviour.
-
 ## Review panel
 
 👉 **Decide:** none — approve if identical output under typed errors is a good enough bar.
@@ -62,6 +50,18 @@ The picture shows the two typed seams; every output stays as it is.
 - `cargo test` (`tests/worktree.rs` unchanged and green: exit codes and JSON are pinned there), `cargo clippy`, the repository gates.
 - A unit test pins each `GitError` Display string (every variant) to the old text, with stderr ending in a newline.
 - Before/after on `main` and the branch with a failing git: exit code, stdout, stderr and JSON `detail` of the fetch-failure, fetch-timeout, unknown-verb, `git worktree add` refused, unreadable-probe (failing `rev-parse`, `merge-base`) and `finish` remove-refused paths are identical; the t63 interrupt test stays green.
+
+## Observed results
+
+- Before/after, `main` (`4524f074`) against the branch, fixture repo with an unreachable origin, stdin from `/dev/null`: `finish <path> --json` gives exit 3, identical stdout JSON (`reason` `fetch unavailable`, `detail` the git stderr) and identical stderr; `worktree bogus` exit 2 `the verb is start or finish`; `start x` and `start --nope` usage errors identical. Only the temp directory name differs.
+- `cargo test -p greenbelay-process worktree` passes, including `git_error_text_is_the_old_string` (every variant, stderr ending in a newline) and `verbs_parse_by_word`; `cargo test --test worktree` (unchanged) passes, t63's interrupt test included.
+- Not run: fetch-timeout, add-refused and unreadable-probe paths against a failing git; their text is pinned by the unit test and `tests/worktree.rs` pins their exit codes and `reason`.
+
+## Implementation review
+
+- implementation-review: round 1 rework (tests and renames lost to a blocked command, optional verb); delta approve-with-changes, verification wording fixed to what ran.
+- backend: round 1 approve-with-changes; delta approve.
+- lang:rust: round 1 approve-with-changes; delta approve. `Debug` on `Verb` and the `Verb::Start` placeholder in `Options`: deliberate: low, no behaviour.
 
 ## Full reviews (reference)
 
