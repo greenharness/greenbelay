@@ -623,3 +623,128 @@ fn finish_dry_run_with_abandon_would_remove_pushed_work() {
     assert!(tree.is_dir());
     assert_eq!(snapshot(&world), before);
 }
+
+/// Starts `start` with `argv` as the setup, waits until it bootstraps, runs
+/// `before`, sends `signal` and returns the finished process's output.
+#[cfg(unix)]
+fn interrupted_start(
+    world: &World,
+    script: &str,
+    signal: &str,
+    before: impl FnOnce(&World),
+) -> (Option<i32>, String, String) {
+    use std::io::{BufRead as _, BufReader, Read as _};
+    use std::process::Stdio;
+    commit_file(
+        &world.repo,
+        "relais.toml",
+        &format!(
+            "[[verification.profiles.default.setup]]\nargv = [\"sh\", \"-c\", \"touch '{}'; {script}\"]\n",
+            world.top.join("up").display()
+        ),
+    );
+    git(&world.repo, &["push", "-q", "origin", "main"]);
+    let mut child = Command::new(BIN)
+        .current_dir(&world.root)
+        .args([
+            "worktree", "start", "app", "t1", "--branch", "feat/int", "--json",
+        ])
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("CLAUDE_CONFIG_DIR", world.top.join("config"))
+        .env_remove("XDG_STATE_HOME")
+        .env("GREENBELAY_PLAN_ROOT", &world.root)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("runs");
+    let mut reader = BufReader::new(child.stderr.take().unwrap());
+    let mut line = String::new();
+    loop {
+        line.clear();
+        assert!(
+            reader.read_line(&mut line).unwrap() > 0,
+            "stderr ended first"
+        );
+        if line.contains("bootstrap: ") {
+            break;
+        }
+    }
+    assert!(world.tree("t1").is_dir());
+    // The setup runs: it has touched its marker.
+    for _ in 0..100 {
+        if world.top.join("up").exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(world.top.join("up").exists(), "the setup never started");
+    before(world);
+    let sent = Command::new("kill")
+        .args([signal, &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+    let status = child.wait().unwrap();
+    let mut doc = String::new();
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut doc)
+        .unwrap();
+    let mut rest = String::new();
+    reader.read_to_string(&mut rest).unwrap();
+    (status.code(), doc, rest)
+}
+
+#[cfg(unix)]
+#[test]
+fn an_interrupt_during_bootstrap_removes_the_half_made_worktree() {
+    let world = World::new("sigint");
+    let (code, doc, _) = interrupted_start(&world, "sleep 60", "-INT", |_| {});
+    assert_eq!(code, Some(130));
+    assert!(doc.contains("\"worktree_removed\":true"), "{doc}");
+    assert!(doc.contains("\"branch_removed\":true"), "{doc}");
+    assert!(!world.tree("t1").exists());
+    let branch = git(&world.repo, &["branch", "--list", "feat/int"]);
+    assert!(branch.trim().is_empty(), "{branch}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_sigterm_kills_the_setup_group_before_the_tree_goes() {
+    let world = World::new("sigterm");
+    let (code, _, _) = interrupted_start(&world, "sleep 61.17 & wait", "-TERM", |_| {});
+    assert_eq!(code, Some(130));
+    assert!(!world.tree("t1").exists());
+    let stray = Command::new("pgrep")
+        .args(["-f", "sleep 61.17"])
+        .output()
+        .unwrap();
+    assert!(
+        stray.stdout.is_empty(),
+        "a grandchild survived: {}",
+        String::from_utf8_lossy(&stray.stdout)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_refused_removal_keeps_the_tree_and_names_the_recovery() {
+    let world = World::new("sigint-locked");
+    let (code, doc, said) = interrupted_start(&world, "sleep 60", "-INT", |w| {
+        git(
+            &w.repo,
+            &["worktree", "lock", w.tree("t1").to_str().unwrap()],
+        );
+    });
+    assert_eq!(code, Some(130));
+    assert!(doc.contains("\"worktree_removed\":false"), "{doc}");
+    assert!(
+        said.contains("finish '") && said.contains("--abandon"),
+        "{said}"
+    );
+    assert!(doc.contains("\"branch_removed\":false"), "{doc}");
+    assert!(world.tree("t1").is_dir());
+}
