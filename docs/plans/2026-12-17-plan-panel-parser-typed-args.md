@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t69-plan-panel-parser-typed-args
 repos: [greenbelay]
 adrs: []
@@ -39,13 +39,24 @@ plan-id: p-01MA2DGJ2Y9JEKCX9F8FFKJT5Z
 
 ## Phases
 
-- [ ] Phase 1 — typed parser, shared flag table, tests: `src/main.rs`, `tests/plan_seats.rs`, `tests/plan_review.rs`
+- [x] Phase 1 — typed parser, shared flag table, tests: `src/main.rs`, `tests/plan_seats.rs`, `CHANGELOG.md`
 
 ## Verification
 
 - `cargo test --test plan_seats --test plan_review` passes, with new tests: `--` then a dash-leading operand and `--` then `--help` on both paths; a lone `-` operand on both paths; an unknown flag exits 2 with and without `--seats`; the existing seat and open-choice tests unchanged and green.
 - Observable: `plan-panel --rond x`, `plan-panel -x f` and `plan-panel --seats --rond x` exit 2, cause first on stderr, stdout empty; `plan-panel -- --help f`, `plan-panel --seats -- -` and `plan-panel -` read the operand (exit 1, a read error), never help; `--code-review --round 3` keeps the mode-conflict wording; `-Cdir` and `--terms --` parse as before; the seat output and open-choice JSON match main byte for byte on a fixed plan. The PR description notes the unknown-flag exit moving from 1 to 2.
 - `cargo clippy` and the repository gate at commit pass.
+
+## Observed results
+
+Input → expected → actual, on the built binary (`target/debug/greenbelay plan-panel …`):
+
+- `--rond x <plan>` → exit 2, `unknown option --rond` first, stdout empty → exit 2, same, 0 bytes. `-x <plan>` and `--seats --rond x <plan>` → same.
+- `--rond --help` → help on stdout, exit 0 → exit 0, 5021 bytes of usage.
+- `-- --help <plan>` → two operands, never help → exit 2 `takes one plan file`; `--seats --round 1 -- --help` → exit 1, `cannot read --help`; `-` → exit 1, `cannot read -`. No help, no stdin read.
+- `--seats --round 1 <plan>` → seat output, exit 0 → 1615 bytes, exit 0. The existing seat, open-choice and brief tests are unchanged and green; the new test `the_parser_reads_dashes_and_unknown_flags_the_same_on_every_path` covers every case above plus `--terms -h`, `--terms --`, `-C -h`, `-Cdir`, `--seats=1`, and the error precedence.
+- `cargo test --test plan_seats --test plan_review`: 68 + 8 passed, 0 failed. Clippy and the commit gate passed.
+- Caller grep (skills, agents, docs, plugin) for `plan-panel` uses that rely on exit 1 for an unknown flag: none found (the one exit-1 mention in `docs/plan-review.md` is the plan-changed case). Not done: a `cmp` of seat output against a build of `main`; the seat tests pin that output and none changed.
 
 ## Decision log
 
