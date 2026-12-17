@@ -3255,7 +3255,12 @@ fn a_written_comment_is_accepted_by_the_hook_and_a_second_run_changes_nothing() 
         text.ends_with("-->\n") && !text.ends_with("\n\n"),
         "{text:?}"
     );
-    assert!(err.contains("wrote"), "{err}");
+    assert!(
+        err.contains("wrote") && err.contains("assigned plan-id"),
+        "{err}"
+    );
+    assert_eq!(err.lines().count(), 1, "stderr is one line: {err}");
+    assert_eq!(out.lines().count(), 1, "{out}");
 
     // The hook takes the plan as written, with the full panel bound to it.
     let mut t = Transcript::default();
@@ -3268,6 +3273,7 @@ fn a_written_comment_is_accepted_by_the_hook_and_a_second_run_changes_nothing() 
     assert_eq!(std::fs::read(&plan).unwrap(), before, "byte-identical");
     assert_eq!(out2, out);
     assert!(err2.contains("already current"), "{err2}");
+    assert_eq!(err2.lines().count(), 1, "{err2}");
 }
 
 #[test]
@@ -3347,6 +3353,13 @@ fn a_refusal_leaves_the_plan_byte_identical() {
     let (code, _, err) = w.write_comment(&p2, &["--repos", "tool"]);
     assert_eq!(code, Some(1), "{err}");
     assert_eq!(std::fs::read_to_string(&p2).unwrap(), stray);
+    // A bad value already in the comment is the plan's to fix (exit 1); the
+    // same value given as a flag is a usage error (exit 2, above).
+    let bad = format!("{BODY}\n<!-- panel: repos=tool adds=zzz -->\n");
+    let p4 = w.bare_plan("bad.md", &bad);
+    let (code, _, err) = w.write_comment(&p4, &[]);
+    assert_eq!(code, Some(1), "{err}");
+    assert_eq!(std::fs::read_to_string(&p4).unwrap(), bad);
     let p3 = w.bare_plan("nonl.md", BODY.trim_end());
     assert_eq!(w.write_comment(&p3, &["--repos", "tool"]).0, Some(0));
     let once = std::fs::read(&p3).unwrap();

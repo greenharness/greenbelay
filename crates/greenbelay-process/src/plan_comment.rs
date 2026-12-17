@@ -116,10 +116,12 @@ fn with_comment(text: &str, last: Option<usize>, line: &str) -> String {
             }
         }
         None => {
+            let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
             out.push_str(text.trim_end());
-            out.push_str("\n\n");
+            out.push_str(eol);
+            out.push_str(eol);
             out.push_str(line);
-            out.push('\n');
+            out.push_str(eol);
         }
     }
     out
@@ -156,7 +158,19 @@ pub fn write(plan_file: &Path, req: &Request) -> Result<Written, CommentError> {
     };
     // The comment parser's own checks, in its own words.
     let draft = with_comment(&text, last, &comment_line(&repos, &adds, None));
-    let m = meta(&draft).map_err(CommentError::Usage)?;
+    // A bad value is the caller's (exit 2) when a flag gave it, the plan's
+    // (exit 1) when it came from the comment already there.
+    let from_flags = req.repos.is_some() || req.adds.is_some();
+    let m = meta(&draft).map_err(|why| {
+        if from_flags {
+            CommentError::Usage(why)
+        } else {
+            CommentError::Failed(format!(
+                "{}: {why}; fix the comment or pass --repos/--adds",
+                plan_file.display()
+            ))
+        }
+    })?;
     let seated = seating(&m, &draft).map_err(|why| {
         CommentError::Failed(format!(
             "{why}; fix --repos (or the repository's name or location) and rerun the same command"
@@ -169,7 +183,11 @@ pub fn write(plan_file: &Path, req: &Request) -> Result<Written, CommentError> {
         .into_iter()
         .collect::<Vec<_>>()
         .join(",");
-    let line = comment_line(&repos, &adds, Some((&reviewers, &sha[..12])));
+    let line = comment_line(
+        &repos,
+        &adds,
+        Some((&reviewers, sha.get(..12).unwrap_or(&sha))),
+    );
     let new_text = with_comment(&text, last, &line);
     let assigned = plan_id::ensure_with(plan_file, &text, &new_text).map_err(|e| {
         CommentError::Failed(format!("{e}; nothing was written, rerun the same command"))

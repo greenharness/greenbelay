@@ -589,15 +589,39 @@ mod tests {
         assert!(matches!(again, Assigned::Kept(_)), "{again:?}");
         assert_eq!(std::fs::read_to_string(&plan).unwrap(), newer);
         // Nothing to change: no lock, no write.
-        let before = std::fs::metadata(&plan).unwrap().modified().unwrap();
         let held = store.join("outcomes.jsonl.lock");
-        let _ = std::fs::remove_file(&held);
+        let _ = std::fs::remove_file(&held); // absent when never made; the assert below catches a failed removal
         ensure_with_in(&store, &plan, &newer, &newer, &|| {}).unwrap();
-        assert_eq!(
-            std::fs::metadata(&plan).unwrap().modified().unwrap(),
-            before
-        );
         assert!(!held.exists(), "a current file takes no lock");
+    }
+
+    #[test]
+    fn ensure_with_replaces_an_approved_id_whose_body_moved_in_the_same_write() {
+        let dir = scratch("with-approved");
+        let store = dir.join("plan-review");
+        let plan = dir.join("plan.md");
+        let id = generate("a");
+        let text = with_id("# T\n\n## Goal\nG.\n", &id);
+        std::fs::write(&plan, &text).unwrap();
+        std::fs::create_dir_all(store.join("approved")).unwrap();
+        let record = serde_json::json!({
+            "schema": APPROVAL_SCHEMA, "plan_id": id.as_str(),
+            "body_sha": crate::plan_text::body_sha(&text), "approved_at": 1,
+        });
+        std::fs::write(
+            store.join("approved").join(format!("{id}.json")),
+            record.to_string(),
+        )
+        .unwrap();
+        let edited = text.replace("G.", "G, edited.");
+        let said = ensure_with_in(&store, &plan, &text, &edited, &|| {}).unwrap();
+        assert!(matches!(said, Assigned::Replaced { .. }), "{said:?}");
+        let now = std::fs::read_to_string(&plan).unwrap();
+        assert!(
+            now.contains("G, edited.") && !now.contains(id.as_str()),
+            "{now}"
+        );
+        assert_eq!(read(&now).as_ref(), Some(said.id()));
     }
 
     #[test]

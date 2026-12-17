@@ -3422,19 +3422,19 @@ fn run_write_comment(file: &str, repos: Option<&str>, adds: Option<&str>) -> Exi
     };
     match write(std::path::Path::new(file), &req) {
         Ok(done) => {
-            if let Some(note) = &done.id_note {
-                eprintln!("{BIN}: plan-panel: {note}");
+            // One line, whatever was done: stderr is talk, stdout the data.
+            let said = match (&done.id_note, done.changed) {
+                (Some(note), _) => format!("wrote {file} ({note})"),
+                (None, true) => format!("wrote {file}"),
+                (None, false) => format!("{file} already current"),
+            };
+            eprintln!("{BIN}: plan-panel: {said}");
+            // The file is whole before stdout is touched; a closed pipe
+            // kills the process first (`die_on_sigpipe`), any other write
+            // error is told.
+            if let Err(e) = writeln!(std::io::stdout(), "{}", done.line) {
+                eprintln!("{BIN}: plan-panel: the comment was written but not printed: {e}");
             }
-            eprintln!(
-                "{BIN}: plan-panel: {}",
-                if done.changed {
-                    format!("wrote {file}")
-                } else {
-                    format!("{file} already current")
-                }
-            );
-            // A closed pipe after the write is not a failure.
-            let _ = writeln!(std::io::stdout(), "{}", done.line);
             ExitCode::SUCCESS
         }
         Err(CommentError::Usage(why)) => {
