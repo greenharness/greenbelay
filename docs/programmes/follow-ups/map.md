@@ -150,6 +150,12 @@ told from a miss).
 
 t13 is checked by cross-compiling only, never on a real Windows host.
 
+2026-12-17: t66 closed (#551): `worktree start|finish` name the verb with an
+enum and return a typed `GitError`; exit codes, stdout, stderr and JSON are
+unchanged. Filed t71 (the fetch-timeout, add-refused and unreadable-probe
+paths' `detail` is never checked against a failing git). Nothing in Not yet
+specified or Out of scope changed.
+
 ## Not yet specified
 
 - Whether the resume check should also read `implement <plan> in <repo>`
