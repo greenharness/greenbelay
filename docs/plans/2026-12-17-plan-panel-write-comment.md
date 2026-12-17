@@ -33,7 +33,7 @@ An agent types the plan's last line, `<!-- panel: repos=… adds=… reviewers=�
 
 ## Behaviour
 
-- `greenbelay plan-panel --write-comment [--repos a,b] [--adds ui,cli] <plan.md>` writes the machine comment as the plan's last line, replacing an existing comment there and otherwise appending after one blank line. On every exit 0 it prints the comment line, and only that, on stdout (copy-pasteable, the same on a repeat run), and one plain-text line on stderr: `plan-panel: wrote <file>` or `plan-panel: <file> already current`. EPIPE on stdout after the write is ignored and keeps exit 0.
+- `greenbelay plan-panel --write-comment [--repos a,b] [--adds ui,cli] <plan.md>` writes the machine comment as the plan's last line, replacing an existing comment there and otherwise appending after one blank line. On every exit 0 it prints the comment line, and only that, on stdout (copy-pasteable, the same on a repeat run), and one plain-text line on stderr: `plan-panel: wrote <file>` or `plan-panel: <file> already current`. The file is written before stdout is, so a closed pipe (SIGPIPE, as for every greenbelay command) leaves it whole.
 - `reviewers=` is every role of the full panel for the plan's seats (the roles of its classes, not the delta `plan-panel` lists, so a refresh on `panel=current` still names them), comma-separated and sorted, `lang:<x>` kept as such; nothing in the repositories parses `reviewers=`, so the form is the skills' own. `body-sha=` is the 12-character body sha. Both are computed exactly as `plan-panel` computes them, so a plan written by the verb is judged current by the hook with no edit.
 - `--repos` and `--adds` are the agent's judgement. When the plan already has a comment, a missing `--repos` or `--adds` keeps that comment's value (its raw `adds=` tokens, unexpanded; `plan_comment.rs` parses them itself because `meta()` expands them through `seat_class`, and it shares the validation wording with `meta()`; a test keeps `adds=large` across a refresh), so step 7's refresh is `plan-panel --write-comment <plan>` alone. With no comment and no `--repos`, exit 2. An invalid repository name or `adds` value exits 2 with the same wording as the comment parser, and nothing is written. `--adds ""` clears the adds.
 - The first write also gives the plan its `plan-id:`, as `plan-panel` does. A second run with the same inputs leaves the file byte-identical. Editing the body and running it again refreshes `body-sha=`; editing only `## Review panel` or the comment does not change it.
@@ -43,7 +43,7 @@ An agent types the plan's last line, `<!-- panel: repos=… adds=… reviewers=�
 
 ## Phases
 
-- [ ] Phase 1 — the verb, the usage text and tests: `src/main.rs`, `crates/greenbelay-process/src/plan_comment.rs`, `crates/greenbelay-process/src/plan_id.rs`, `crates/greenbelay-process/src/lib.rs`, `tests/plan_review.rs`.
+- [x] Phase 1 — the verb, the usage text and tests: `src/main.rs`, `crates/greenbelay-process/src/plan_comment.rs`, `crates/greenbelay-process/src/plan_id.rs`, `crates/greenbelay-process/src/lib.rs`, `tests/plan_review.rs`.
 
 ## Verification
 
@@ -57,8 +57,17 @@ An agent types the plan's last line, `<!-- panel: repos=… adds=… reviewers=�
 - `--help` lists `--write-comment` and `--adds`, no line over 80 columns; stdout of a write is exactly one line, stderr exactly one.
 - `cargo test --test plan_review` runs the new cases above and reports 0 failures; the repository's gates pass at commit.
 
+## Observed results
+
+- Hook: `a_written_comment_is_accepted_by_the_hook_and_a_second_run_changes_nothing` writes the comment on a plan with none, binds the full panel to it and the hook answers silent; the second run is byte-identical and says `already current`.
+- Refresh: a body edit then a bare run moves only the comment line, the `plan-id:` is kept; `adds=large` survives a bare refresh, `--adds=` and `--adds ""` clear it, `--repos` replaces the comment.
+- Refusals (plan byte-identical): no comment and no `--repos` exit 2; bad adds, bad name, a trailing `--repos` exit 2; an unresolvable repository exit 1 with no `plan-id:` added; a comment that is not last exit 1; no trailing newline gets one.
+- Flags and help: `--adds` without `--write-comment`, both modes, `-C` with the verb exit 2; help within 80 columns. `plan_id::ensure_with` has two unit tests (one write for id and text, no lock when current, injected edit refused on the kept-id path).
+- Dogfood: the plan's own comment was written by the verb and equals the hand-typed one.
+- Departure from the plan text: a closed stdout kills the binary with SIGPIPE like every greenbelay command (`die_on_sigpipe`), not exit 0; the file is written first and stays whole. Not built: the mode-bit test (`write_atomic` carries the mode already), a symlink test.
+
 ## Decision log
 
 - Picture: skipped. One verb with one flow of one part; adding the section after the panel would have staled every seat.
 
-<!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=4e05788491d4 -->
+<!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=94ddb575ae21 -->
