@@ -3303,8 +3303,8 @@ const PLAN_PANEL_USAGE: &str = concat!(
     "\
 usage: ",
     greenbelay_guard::bin!(),
-    " plan-panel [--code-review [-C <dir>] [--base <ref>]]
-                              <plan.md>
+    " plan-panel [--code-review [--repos <a,b>] [-C <dir>]
+                              [--base <ref>]] <plan.md>
 
 The review agents a plan still needs, computed as the plan-review-panel
 hook will judge it at ExitPlanMode, and whether this is the whole panel or
@@ -3333,6 +3333,8 @@ or `no language area`; `cut -f2` reads `none`, and the line pastes as
 declares them; without the flag a plan with no such section is warned
 about on stderr and the output above is unchanged.
 
+  --repos <a,b> with --code-review: the plan's repositories, for a plan with no
+                machine comment yet; a comment that differs wins (exit 2)
   -C <dir>      with --code-review: also read the branch of the repository
                 at <dir>; a registered, unrevoked, pin-checked copy of a
                 reviewed block is proposed as `<repo>\tnone\tcopy of fp:<id>`
@@ -3376,6 +3378,14 @@ fn plan_panel_branch(lines: &str, dir: Option<&str>, base: Option<&str>) -> Resu
     Ok(out)
 }
 
+/// Whether the plan's last non-blank line starts a machine comment.
+fn has_panel_comment(text: &str) -> bool {
+    text.lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .is_some_and(|l| l.trim_start().starts_with("<!-- panel:"))
+}
+
 fn run_plan_panel(args: &[OsString]) -> ExitCode {
     let args: Vec<String> = args
         .iter()
@@ -3388,6 +3398,7 @@ fn run_plan_panel(args: &[OsString]) -> ExitCode {
     let mut proposing = false;
     let (mut branch_dir, mut branch_base): (Option<String>, Option<String>) = (None, None);
     let mut operands: Vec<&String> = Vec::new();
+    let mut repos_flag: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         let word = args[i].as_str();
@@ -3403,7 +3414,7 @@ fn run_plan_panel(args: &[OsString]) -> ExitCode {
                 _ => (word, None),
             },
         };
-        if flag != "-C" && flag != "--base" {
+        if flag != "-C" && flag != "--base" && flag != "--repos" {
             operands.push(&args[i - 1]);
             continue;
         }
@@ -3420,25 +3431,66 @@ fn run_plan_panel(args: &[OsString]) -> ExitCode {
         };
         if flag == "-C" {
             branch_dir = Some(value);
+        } else if flag == "--repos" {
+            repos_flag = Some(value);
         } else {
             branch_base = Some(value);
         }
     }
-    if !proposing && (branch_dir.is_some() || branch_base.is_some()) {
-        eprint!("{BIN}: plan-panel: -C and --base need --code-review\n\n{PLAN_PANEL_USAGE}");
+    if !proposing && (branch_dir.is_some() || branch_base.is_some() || repos_flag.is_some()) {
+        eprint!(
+            "{BIN}: plan-panel: -C, --base and --repos need --code-review\n\n{PLAN_PANEL_USAGE}"
+        );
         return ExitCode::from(2);
     }
     let [file] = operands.as_slice() else {
         eprint!("{BIN}: plan-panel takes one plan file\n\n{PLAN_PANEL_USAGE}");
         return ExitCode::from(2);
     };
-    let text = match code_review::read_plan(std::path::Path::new(file)) {
+    let mut text = match code_review::read_plan(std::path::Path::new(file)) {
         Ok(text) => text,
         Err(why) => {
             eprintln!("{BIN}: {why}");
             return ExitCode::from(1);
         }
     };
+    if let Some(repos) = &repos_flag {
+        // `--repos` stands in for a machine comment the plan has not got yet;
+        // the comment, once written, is the plan's own and wins.
+        let given: Vec<String> = repos
+            .split(',')
+            .map(|r| r.trim().to_string())
+            .filter(|r| !r.is_empty())
+            .collect();
+        match plan_review::meta(&text) {
+            Ok(m) if m.repos != given => {
+                eprintln!(
+                    "{BIN}: plan-panel: --repos {} differs from the plan's machine comment repos={}; the comment wins, fix one",
+                    given.join(","),
+                    m.repos.join(",")
+                );
+                return ExitCode::from(2);
+            }
+            Ok(_) => {}
+            Err(_) if given.is_empty() => {
+                eprintln!("{BIN}: plan-panel: --repos names no repository");
+                return ExitCode::from(2);
+            }
+            // A comment that is there but wrong is the plan's to fix, not
+            // the flag's to hide behind a second one.
+            Err(why) if has_panel_comment(&text) => {
+                eprintln!("{BIN}: plan-panel: {why}");
+                return ExitCode::from(2);
+            }
+            Err(_) => {
+                text = format!(
+                    "{}\n<!-- panel: repos={} -->\n",
+                    text.trim_end(),
+                    given.join(",")
+                );
+            }
+        }
+    }
     match code_review::parse(&text) {
         Err(why) => {
             eprintln!("{BIN}: plan-panel: ## Code review: {why}");

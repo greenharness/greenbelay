@@ -28,6 +28,9 @@ usage: ",
     " plan-apply --check [--before <sha>] [--transcript <path>] <plan.md>
        ",
     greenbelay_guard::bin!(),
+    " plan-apply --accept role#n[,role#n...] <plan.md>
+       ",
+    greenbelay_guard::bin!(),
     " plan-apply --record-fallback [--transcript <path>] <plan.md>
 
 Apply the Patches that plan-review reviewers returned to the plan, with no
@@ -40,6 +43,8 @@ or, to supply a patch the main session wrote itself,
   {\"role\": str, \"finding\": int,
    \"patch\": {\"old_string\": str, \"new_string\": str}}
 Stdin on a terminal is a usage error.
+--accept role#n,... names the same findings by flag (repeatable); stdin is then
+not read. A patch the main session wrote itself still comes on stdin.
 
 The patches are read from the transcript (--transcript, or else the one under
 ~/.claude/projects, or a session's subagents/, that reviewed the plan): the
@@ -99,6 +104,9 @@ struct Opts {
     mode: Mode,
     before: Option<String>,
     transcript: Option<PathBuf>,
+    /// The accepted findings from `--accept role#n,...`, when given: stdin
+    /// is then not read.
+    accepted: Option<Vec<Finding>>,
 }
 
 struct Finding {
@@ -132,8 +140,11 @@ pub fn run(args: &[OsString]) -> (String, ExitCode) {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         return (USAGE.to_string(), ExitCode::SUCCESS);
     }
-    let result = parse_args(&args).and_then(|opts| {
-        let findings = read_findings()?;
+    let result = parse_args(&args).and_then(|mut opts| {
+        let findings = match opts.accepted.take() {
+            Some(list) => list,
+            None => read_findings()?,
+        };
         dispatch(&opts, &findings)
     });
     match result {
@@ -164,6 +175,7 @@ fn parse_args(args: &[String]) -> Result<Opts, Fail> {
     let mut plan: Option<String> = None;
     let mut before: Option<String> = None;
     let mut transcript: Option<PathBuf> = None;
+    let mut accepted: Option<Vec<Finding>> = None;
     let mut operands_only = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -179,6 +191,12 @@ fn parse_args(args: &[String]) -> Result<Opts, Fail> {
             "--dry-run" => set_mode(Mode::DryRun, a)?,
             "--check" => set_mode(Mode::Check, a)?,
             "--record-fallback" => set_mode(Mode::Fallback, a)?,
+            "--accept" => {
+                let v = it
+                    .next()
+                    .ok_or_else(|| usage(format!("{a} needs role#n[,role#n...]")))?;
+                accepted = Some(accept(accepted.take().unwrap_or_default(), v).map_err(usage)?);
+            }
             "--before" | "--transcript" => {
                 let v = it
                     .next()
@@ -190,7 +208,9 @@ fn parse_args(args: &[String]) -> Result<Opts, Fail> {
                 }
             }
             _ => {
-                if let Some(v) = a.strip_prefix("--before=") {
+                if let Some(v) = a.strip_prefix("--accept=") {
+                    accepted = Some(accept(accepted.take().unwrap_or_default(), v).map_err(usage)?);
+                } else if let Some(v) = a.strip_prefix("--before=") {
                     before = Some(v.to_string());
                 } else if let Some(v) = a.strip_prefix("--transcript=") {
                     transcript = Some(PathBuf::from(v));
@@ -218,7 +238,30 @@ fn parse_args(args: &[String]) -> Result<Opts, Fail> {
         mode,
         before: before.map(|b| b.to_ascii_lowercase()),
         transcript,
+        accepted,
     })
+}
+
+/// `--accept role#n,...` merged into `accepted`: a flag, so nothing to quote.
+fn accept(mut list: Vec<Finding>, value: &str) -> Result<Vec<Finding>, String> {
+    for tok in value.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+        let parsed = tok
+            .rsplit_once('#')
+            .filter(|(role, _)| !role.is_empty())
+            .and_then(|(role, n)| Some((role, n.parse::<u64>().ok()?)));
+        let Some((role, n)) = parsed else {
+            return Err(format!("--accept: `{tok}` is not role#n"));
+        };
+        if list.iter().any(|f| f.role == role && f.n == n) {
+            return Err(format!("--accept names {tok} twice"));
+        }
+        list.push(Finding {
+            role: role.to_string(),
+            n,
+            patch: None,
+        });
+    }
+    Ok(list)
 }
 
 fn read_findings() -> Result<Vec<Finding>, Fail> {
