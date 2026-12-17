@@ -156,16 +156,16 @@ fn run(program: &OsStr, dir: &Path, args: &[&str], end: Instant) -> Result<Strin
     if left.is_zero() {
         return Err(TOTAL_EXCEEDED.to_string());
     }
-    let a = run_bounded_for(program, &name, dir, args, &[], deadline().min(left))
+    let ran = run_bounded_for(program, &name, dir, args, &[], deadline().min(left))
         .map_err(|e| e.to_string())?;
-    if !a.status.success() {
+    if !ran.status.success() {
         return Err(format!(
             "{}: {}",
-            a.status,
-            a.stderr.lines().next().unwrap_or("").trim()
+            ran.status,
+            ran.stderr.lines().next().unwrap_or("").trim()
         ));
     }
-    Ok(String::from_utf8_lossy(&a.stdout).into_owned())
+    Ok(String::from_utf8_lossy(&ran.stdout).into_owned())
 }
 
 fn greentopo_program() -> std::ffi::OsString {
