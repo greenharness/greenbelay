@@ -214,7 +214,9 @@ fn decisions(dir: &Path, query: &str, gaps: &mut Gaps) -> String {
 /// A path the plan names that stays inside its repository.
 fn inside(p: &str) -> bool {
     let path = Path::new(p);
-    path.is_relative()
+    // A leading separator is rooted on every platform, `/etc/x` on Windows too.
+    !p.starts_with(['/', '\\'])
+        && path.is_relative()
         && !path
             .components()
             .any(|c| matches!(c, std::path::Component::ParentDir))
