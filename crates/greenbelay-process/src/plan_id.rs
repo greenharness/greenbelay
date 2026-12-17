@@ -338,10 +338,38 @@ pub(crate) fn ensure_in(
     text: &str,
     after_lock: &dyn Fn(),
 ) -> Result<Assigned, PlanIdError> {
+    ensure_with_in(store, plan_file, text, text, after_lock)
+}
+
+/// [`ensure`] for a caller that also changes the text: the file holds
+/// `on_disk`, and `new_text` is what it should hold, plus a live `plan-id:`.
+/// The id and the new text land in one atomic write, under the ledger lock,
+/// and a file that differs from `on_disk` once the lock is held is refused.
+/// Unlike [`ensure`] it writes even when the id is kept, and it skips the
+/// lock and the write only when `new_text` equals `on_disk` and the id stays.
+/// The id is mapped to the body of `new_text`.
+pub fn ensure_with(
+    plan_file: &Path,
+    on_disk: &str,
+    new_text: &str,
+) -> Result<Assigned, PlanIdError> {
+    let store = store().ok_or_else(|| PlanIdError::NoHome {
+        plan: Some(plan_file.to_path_buf()),
+    })?;
+    ensure_with_in(&store, plan_file, on_disk, new_text, &|| {})
+}
+
+pub(crate) fn ensure_with_in(
+    store: &Path,
+    plan_file: &Path,
+    on_disk: &str,
+    new_text: &str,
+    after_lock: &dyn Fn(),
+) -> Result<Assigned, PlanIdError> {
     let plan = crate::plan_review::real(plan_file);
-    let body = crate::plan_text::body_sha(text);
+    let body = crate::plan_text::body_sha(new_text);
     let salt = plan.display().to_string();
-    let assigned = match read(text) {
+    let assigned = match read(on_disk) {
         Some(id) => match approved_body(store, &id) {
             Some(approved) if approved != body => Assigned::Replaced {
                 old: id,
@@ -351,7 +379,7 @@ pub(crate) fn ensure_in(
         },
         None => Assigned::New(generate(&salt)),
     };
-    if !matches!(assigned, Assigned::Kept(_)) {
+    if !matches!(assigned, Assigned::Kept(_)) || new_text != on_disk {
         crate::plan_review::private_dir(store).ok_or_else(|| PlanIdError::Store {
             dir: store.to_path_buf(),
             plan: Some(plan.clone()),
@@ -369,10 +397,10 @@ pub(crate) fn ensure_in(
             plan: plan.clone(),
             source,
         })?;
-        if again != text {
+        if again != on_disk {
             return Err(PlanIdError::Changed { plan });
         }
-        greenbelay_guard::atomic::write_atomic(&plan, &with_id(text, assigned.id())).map_err(
+        greenbelay_guard::atomic::write_atomic(&plan, &with_id(new_text, assigned.id())).map_err(
             |source| PlanIdError::Write {
                 plan: plan.clone(),
                 source,
@@ -539,6 +567,76 @@ mod tests {
             "{said}"
         );
         assert!(said.contains("then run: greenbelay plan-panel "), "{said}");
+        assert_eq!(std::fs::read_to_string(&plan).unwrap(), edited);
+    }
+
+    #[test]
+    fn ensure_with_writes_the_id_and_the_text_once_and_skips_a_current_file() {
+        let dir = scratch("with");
+        let store = dir.join("plan-review");
+        let plan = dir.join("plan.md");
+        let text = "# T\n\n## Goal\nG.\n";
+        std::fs::write(&plan, text).unwrap();
+        let new = format!("{text}\n<!-- panel: repos=r -->\n");
+        let first = ensure_with_in(&store, &plan, text, &new, &|| {}).unwrap();
+        assert!(matches!(first, Assigned::New(_)), "{first:?}");
+        let written = std::fs::read_to_string(&plan).unwrap();
+        assert!(written.contains("plan-id: p-") && written.ends_with("-->\n"));
+        // The id is kept and the text changes: still written, still once.
+        let newer = written.replace("repos=r", "repos=s");
+        let again = ensure_with_in(&store, &plan, &written, &newer, &|| {}).unwrap();
+        assert_eq!(again.id(), first.id());
+        assert!(matches!(again, Assigned::Kept(_)), "{again:?}");
+        assert_eq!(std::fs::read_to_string(&plan).unwrap(), newer);
+        // Nothing to change: no lock, no write.
+        let held = store.join("outcomes.jsonl.lock");
+        let _ = std::fs::remove_file(&held); // absent when never made; the assert below catches a failed removal
+        ensure_with_in(&store, &plan, &newer, &newer, &|| {}).unwrap();
+        assert!(!held.exists(), "a current file takes no lock");
+    }
+
+    #[test]
+    fn ensure_with_replaces_an_approved_id_whose_body_moved_in_the_same_write() {
+        let dir = scratch("with-approved");
+        let store = dir.join("plan-review");
+        let plan = dir.join("plan.md");
+        let id = generate("a");
+        let text = with_id("# T\n\n## Goal\nG.\n", &id);
+        std::fs::write(&plan, &text).unwrap();
+        std::fs::create_dir_all(store.join("approved")).unwrap();
+        let record = serde_json::json!({
+            "schema": APPROVAL_SCHEMA, "plan_id": id.as_str(),
+            "body_sha": crate::plan_text::body_sha(&text), "approved_at": 1,
+        });
+        std::fs::write(
+            store.join("approved").join(format!("{id}.json")),
+            record.to_string(),
+        )
+        .unwrap();
+        let edited = text.replace("G.", "G, edited.");
+        let said = ensure_with_in(&store, &plan, &text, &edited, &|| {}).unwrap();
+        assert!(matches!(said, Assigned::Replaced { .. }), "{said:?}");
+        let now = std::fs::read_to_string(&plan).unwrap();
+        assert!(
+            now.contains("G, edited.") && !now.contains(id.as_str()),
+            "{now}"
+        );
+        assert_eq!(read(&now).as_ref(), Some(said.id()));
+    }
+
+    #[test]
+    fn ensure_with_refuses_a_file_changed_after_the_read_even_when_the_id_is_kept() {
+        let dir = scratch("with-changed");
+        let store = dir.join("plan-review");
+        let plan = dir.join("plan.md");
+        let text = with_id("# T\n\n## Goal\nG.\n", &generate("w"));
+        std::fs::write(&plan, &text).unwrap();
+        let edited = format!("{text}\nEdited meanwhile.\n");
+        let err = ensure_with_in(&store, &plan, &text, &format!("{text}\nc\n"), &|| {
+            std::fs::write(&plan, &edited).unwrap();
+        })
+        .unwrap_err();
+        assert!(matches!(err, PlanIdError::Changed { .. }), "{err}");
         assert_eq!(std::fs::read_to_string(&plan).unwrap(), edited);
     }
 

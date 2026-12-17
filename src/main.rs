@@ -3309,6 +3309,10 @@ usage: ",
     greenbelay_guard::bin!(),
     " plan-panel --seats --round <1|2> [--brief --terms <words>]
                          <plan.md>
+       ",
+    greenbelay_guard::bin!(),
+    " plan-panel --write-comment [--repos <a,b>]
+                              [--adds=<x,y>] <plan.md>
 
 The review agents a plan still needs, computed as the plan-review-panel
 hook will judge it at ExitPlanMode, and whether this is the whole panel or
@@ -3339,6 +3343,7 @@ about on stderr and the output above is unchanged.
 
   --repos <a,b> with --code-review: the plan's repositories, for a plan with no
                 machine comment yet; a comment that differs wins (exit 2)
+                (with --write-comment the flag wins instead, below)
   -C <dir>      with --code-review: also read the branch of the repository
                 at <dir>; a registered, unrevoked, pin-checked copy of a
                 reviewed block is proposed as `<repo>\tnone\tcopy of fp:<id>`
@@ -3366,9 +3371,23 @@ A panel that needs no seat prints nothing on stdout and exits 0.
   --brief         print the shared brief too; needs --terms
   --terms <words> the plan's key terms, for the decisions lookup
 
-Exit 0, 1 when the plan cannot be read, its comment is wrong or its Code
-review section does not parse (the reason on stderr), 2 on a usage error,
-3 when --seats waits on a choice only you can make.
+--write-comment writes the machine comment as the plan's last line: the
+existing one replaced in place, else appended after a blank line. You give
+repos= and adds= (the plan's repositories, and what no path shows); it
+computes reviewers= (every role of the full panel) and body-sha=. Run it
+again after the body changes to refresh both. The plan's plan-id: and the
+comment land in one atomic write; on any failure nothing is written.
+
+  --repos <a,b> the repositories (default: the comment's own)
+  --adds=<x,y>  cli, ui, screen, ops, contract, lang:<language>
+                (default: the comment's own; `--adds=` clears them)
+
+Stdout is the comment line alone, on every success; stderr says `wrote` or
+`already current`. Exit 0, 1 when the plan cannot be read, its comment is wrong
+or its Code review section does not parse, or --write-comment cannot compute
+the panel or finds the plan changed (the reason on stderr; rerun the same
+command), 2 on a usage error, 3 when --seats waits on a choice only you
+can make.
 "
 );
 
@@ -3541,6 +3560,50 @@ fn run_plan_panel_seats(
     write_stdout(&out)
 }
 
+/// `plan-panel --write-comment`: the machine comment, written (see
+/// [`greenbelay_process::plan_comment`]).
+fn run_write_comment(file: &str, repos: Option<&str>, adds: Option<&str>) -> ExitCode {
+    use greenbelay_process::plan_comment::{write, CommentError, Request};
+    use std::io::Write;
+    let list = |v: &str| -> Vec<String> {
+        v.split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
+    let req = Request {
+        repos: repos.map(list),
+        adds: adds.map(list),
+    };
+    match write(std::path::Path::new(file), &req) {
+        Ok(done) => {
+            // One line, whatever was done: stderr is talk, stdout the data.
+            let said = match (&done.id_note, done.changed) {
+                (Some(note), _) => format!("wrote {file} ({note})"),
+                (None, true) => format!("wrote {file}"),
+                (None, false) => format!("{file} already current"),
+            };
+            eprintln!("{BIN}: plan-panel: {said}");
+            // The file is whole before stdout is touched; a closed pipe
+            // kills the process first (`die_on_sigpipe`), any other write
+            // error is told.
+            if let Err(e) = writeln!(std::io::stdout(), "{}", done.line) {
+                eprintln!("{BIN}: plan-panel: the comment was written but not printed: {e}; the plan is whole, rerun to print it");
+                return ExitCode::from(1);
+            }
+            ExitCode::SUCCESS
+        }
+        Err(CommentError::Usage(why)) => {
+            eprintln!("{BIN}: plan-panel: {why}");
+            ExitCode::from(2)
+        }
+        Err(CommentError::Failed(why)) => {
+            eprintln!("{BIN}: plan-panel: {why}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn run_plan_panel(args: &[OsString]) -> ExitCode {
     let args: Vec<String> = args
         .iter()
@@ -3560,6 +3623,8 @@ fn run_plan_panel(args: &[OsString]) -> ExitCode {
     let mut proposing = false;
     let (mut seats, mut brief) = (false, false);
     let (mut round_flag, mut terms_flag): (Option<String>, Option<String>) = (None, None);
+    let mut writing = false;
+    let mut adds_flag: Option<String> = None;
     let (mut branch_dir, mut branch_base): (Option<String>, Option<String>) = (None, None);
     let mut operands: Vec<&String> = Vec::new();
     let mut repos_flag: Option<String> = None;
@@ -3579,6 +3644,10 @@ fn run_plan_panel(args: &[OsString]) -> ExitCode {
             brief = true;
             continue;
         }
+        if word == "--write-comment" {
+            writing = true;
+            continue;
+        }
         let (flag, attached) = match word.split_once('=') {
             Some((long, value)) if long.starts_with("--") => (long, Some(value.to_string())),
             _ => match (word.get(..2), word.get(2..)) {
@@ -3586,7 +3655,7 @@ fn run_plan_panel(args: &[OsString]) -> ExitCode {
                 _ => (word, None),
             },
         };
-        if !["-C", "--base", "--repos", "--round", "--terms"].contains(&flag) {
+        if !["-C", "--base", "--repos", "--adds", "--round", "--terms"].contains(&flag) {
             operands.push(&args[i - 1]);
             continue;
         }
@@ -3604,14 +3673,18 @@ fn run_plan_panel(args: &[OsString]) -> ExitCode {
         match flag {
             "-C" => branch_dir = Some(value),
             "--repos" => repos_flag = Some(value),
+            "--adds" => adds_flag = Some(value),
             "--round" => round_flag = Some(value),
             "--terms" => terms_flag = Some(value),
             _ => branch_base = Some(value),
         }
     }
     if seats {
-        let code_review_flags =
-            branch_dir.is_some() || branch_base.is_some() || repos_flag.is_some();
+        let code_review_flags = branch_dir.is_some()
+            || branch_base.is_some()
+            || repos_flag.is_some()
+            || adds_flag.is_some()
+            || writing;
         return run_plan_panel_seats(
             &operands,
             proposing,
@@ -3631,16 +3704,31 @@ fn run_plan_panel(args: &[OsString]) -> ExitCode {
             return ExitCode::from(2);
         }
     }
-    if !proposing && (branch_dir.is_some() || branch_base.is_some() || repos_flag.is_some()) {
+    if proposing && writing {
+        eprint!("{BIN}: plan-panel: --code-review and --write-comment are two modes; give one\n\n{PLAN_PANEL_USAGE}");
+        return ExitCode::from(2);
+    }
+    if !proposing && (branch_dir.is_some() || branch_base.is_some()) {
+        eprint!("{BIN}: plan-panel: -C and --base need --code-review\n\n{PLAN_PANEL_USAGE}");
+        return ExitCode::from(2);
+    }
+    if !proposing && !writing && repos_flag.is_some() {
         eprint!(
-            "{BIN}: plan-panel: -C, --base and --repos need --code-review\n\n{PLAN_PANEL_USAGE}"
+            "{BIN}: plan-panel: --repos needs --code-review or --write-comment\n\n{PLAN_PANEL_USAGE}"
         );
+        return ExitCode::from(2);
+    }
+    if !writing && adds_flag.is_some() {
+        eprint!("{BIN}: plan-panel: --adds needs --write-comment\n\n{PLAN_PANEL_USAGE}");
         return ExitCode::from(2);
     }
     let [file] = operands.as_slice() else {
         eprint!("{BIN}: plan-panel takes one plan file\n\n{PLAN_PANEL_USAGE}");
         return ExitCode::from(2);
     };
+    if writing {
+        return run_write_comment(file, repos_flag.as_deref(), adds_flag.as_deref());
+    }
     let mut text = match code_review::read_plan(std::path::Path::new(file)) {
         Ok(text) => text,
         Err(why) => {

@@ -26,6 +26,7 @@ pub mod implementation_review_rule;
 pub mod inbox;
 pub mod pin_check;
 pub mod plan_apply;
+pub mod plan_comment;
 pub mod plan_id;
 pub mod plan_phases;
 pub mod plan_review;
