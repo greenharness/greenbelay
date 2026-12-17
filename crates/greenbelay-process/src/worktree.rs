@@ -11,7 +11,8 @@
 //!
 //! stdout: the bare path on exit 0 (empty on 1 to 3), or one JSON document
 //! under `--json` on every exit. Messages go to stderr. Exit 0 done, 1 stopped
-//! on a judgement, 2 refused, 3 fetch or board unavailable.
+//! on a judgement, 2 refused, 3 fetch or board unavailable, 130 interrupted
+//! (`start` removed what it made; a signal after its last check is not seen).
 
 use greenbelay_guard::names::BIN;
 use serde_json::{json, Value};
@@ -44,7 +45,8 @@ finish: remove the worktree only when its branch is merged and its tree is
   `would_delete_branch` assumes the branch tip does not move first.
 
 stdout: the path on exit 0, or one JSON document with --json. Exit 0 done,
-1 stopped on a judgement, 2 refused, 3 fetch or board unavailable.
+1 stopped on a judgement, 2 refused, 3 fetch or board unavailable, 130
+interrupted (SIGINT, SIGTERM or SIGHUP; start removed what it made).
 ";
 
 /// A finished git or board call.
@@ -68,7 +70,33 @@ fn run_in(dir: &Path, program: &str, args: &[&str]) -> Option<Out> {
 /// Runs a command with stdin closed and both streams captured, killing it
 /// after `limit` when one is given (exit code 124, as `timeout` does).
 fn run_bounded(dir: &Path, program: &str, args: &[&str], limit: Option<Duration>) -> Option<Out> {
+    run_child(dir, program, args, limit, Group::Inherited)
+}
+
+/// Which process group a bounded child runs in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Group {
+    /// This process's own, so a terminal's Ctrl-C reaches it too.
+    Inherited,
+    /// A new one, so a terminal's Ctrl-C reaches this process alone.
+    Own,
+}
+
+/// `run_bounded`, with the child's process group chosen.
+fn run_child(
+    dir: &Path,
+    program: &str,
+    args: &[&str],
+    limit: Option<Duration>,
+    group: Group,
+) -> Option<Out> {
     let mut command = Command::new(program);
+    #[cfg(unix)]
+    if group == Group::Own {
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    }
+    #[cfg(not(unix))]
+    let _ = group;
     command
         .current_dir(dir)
         .args(args)
@@ -153,6 +181,65 @@ fn git(dir: &Path, args: &[&str]) -> Option<Out> {
 
 fn say(message: &str) {
     let _ = writeln!(std::io::stderr(), "{BIN}: worktree: {message}");
+}
+
+/// An interrupt during `start`: the handler only raises a flag, and the
+/// verb's own loops read it, so the cleanup runs outside the handler.
+#[cfg(unix)]
+mod interrupt {
+    use std::ffi::c_int;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static SEEN: AtomicU32 = AtomicU32::new(0);
+
+    extern "C" {
+        fn signal(signum: c_int, handler: usize) -> usize;
+    }
+
+    const SIG_IGN: usize = 1;
+    const SIGHUP: c_int = 1;
+    const SIGINT: c_int = 2;
+    const SIGTERM: c_int = 15;
+
+    extern "C" fn on_signal(_: c_int) {
+        SEEN.fetch_add(1, Ordering::Relaxed); // an atomic add is async-signal-safe
+    }
+
+    /// SIGHUP, SIGINT and SIGTERM raise the flag from now on; a signal
+    /// inherited as ignored (`nohup`, a background job) stays ignored.
+    pub fn install() {
+        let handler = on_signal as extern "C" fn(c_int) as *const () as usize;
+        for signum in [SIGHUP, SIGINT, SIGTERM] {
+            // SAFETY: `signal` takes two integers; the handler is an
+            // `extern "C" fn(c_int)` that makes one atomic store.
+            // Ignoring first leaves no moment where an ignored signal is caught.
+            unsafe {
+                if signal(signum, SIG_IGN) != SIG_IGN {
+                    signal(signum, handler);
+                }
+            }
+        }
+    }
+
+    /// How many signals have arrived.
+    pub fn count() -> u32 {
+        SEEN.load(Ordering::Relaxed)
+    }
+
+    pub fn seen() -> bool {
+        count() > 0
+    }
+}
+
+#[cfg(not(unix))]
+mod interrupt {
+    pub fn install() {}
+    pub fn count() -> u32 {
+        0
+    }
+    pub fn seen() -> bool {
+        false
+    }
 }
 
 /// What a verb returns: the exit code, the JSON document and the bare path.
@@ -529,6 +616,7 @@ fn start(options: &Options) -> Outcome {
             }),
         );
     }
+    interrupt::install();
     let added = git(
         &repo,
         &[
@@ -543,6 +631,9 @@ fn start(options: &Options) -> Outcome {
     );
     match added {
         Some(o) if o.code == 0 => {}
+        _ if interrupt::seen() => {
+            return interrupted(&repo, &real(&path), &branch, &options.base, name)
+        }
         other => {
             let why = other.map(|o| o.stderr).unwrap_or_default();
             say(&format!("git worktree add refused: {why}"));
@@ -554,6 +645,9 @@ fn start(options: &Options) -> Outcome {
         }
     }
     let path = real(&path);
+    if interrupt::seen() {
+        return interrupted(&repo, &path, &branch, &options.base, name);
+    }
     let mut facts = json!({
         "repo": name,
         "path": path.display().to_string(),
@@ -571,7 +665,11 @@ fn start(options: &Options) -> Outcome {
         }
         for argv in steps {
             say(&format!("bootstrap: {}", argv.join(" ")));
-            if !run_setup(&path, &argv) {
+            let ok = run_setup(&path, &argv);
+            if interrupt::seen() {
+                return interrupted(&repo, &path, &branch, &options.base, name);
+            }
+            if !ok {
                 facts["failed_argv"] = json!(argv);
                 say(&format!(
                     "bootstrap failed; the worktree is kept: cd {} and run `{}`",
@@ -582,6 +680,9 @@ fn start(options: &Options) -> Outcome {
                 break;
             }
         }
+    }
+    if interrupt::seen() {
+        return interrupted(&repo, &path, &branch, &options.base, name);
     }
     if stopped.is_none() {
         let status = match git_ok(&path, &["status", "--short"]) {
@@ -598,7 +699,13 @@ fn start(options: &Options) -> Outcome {
             stopped = Some("tree dirty after bootstrap");
         }
     }
+    if interrupt::seen() {
+        return interrupted(&repo, &path, &branch, &options.base, name);
+    }
     facts["pack"] = json!(pack_probe(&path));
+    if interrupt::seen() {
+        return interrupted(&repo, &path, &branch, &options.base, name);
+    }
     if stopped.is_none() && facts["pack"] == "behind" {
         say("the pack is behind: run `greentopo add <src>`, read the diff, commit it");
         stopped = Some("pack behind");
@@ -612,6 +719,110 @@ fn start(options: &Options) -> Outcome {
             outcome
         }
     }
+}
+
+/// How long one cleanup git call may take after an interrupt.
+const CLEANUP_SECONDS: u64 = 10;
+/// How long the removal of the filled tree may take.
+const REMOVE_SECONDS: u64 = 120;
+
+/// A git call of the interrupt cleanup: bounded, and in its own group so a
+/// second Ctrl-C cannot kill it half-way through a removal.
+fn cleanup_git(dir: &Path, args: &[&str]) -> Option<Out> {
+    cleanup_git_for(dir, args, CLEANUP_SECONDS)
+}
+
+/// `cleanup_git` with its own limit: a removal of a filled tree takes longer.
+fn cleanup_git_for(dir: &Path, args: &[&str], seconds: u64) -> Option<Out> {
+    run_child(
+        dir,
+        "git",
+        args,
+        Some(Duration::from_secs(seconds)),
+        Group::Own,
+    )
+}
+
+/// An interrupt from `git worktree add` on: removes the half-made worktree and
+/// its branch (exit 130), so nothing is left for `finish --abandon`. Each
+/// step is reported on its own; what git refuses is kept and named.
+fn interrupted(repo: &Path, path: &Path, branch: &str, base: &str, name: &str) -> Outcome {
+    let path_text = path.display().to_string();
+    say(&format!(
+        "interrupted; removing {path_text} (a second Ctrl-C skips the steps after this one)"
+    ));
+    // A signal after the first one stops the cleanup between its steps.
+    let first = interrupt::count();
+    let skipped = || interrupt::count() > first;
+    // Only a registered worktree is removed: a directory git did not register
+    // is not one this start made.
+    let registered = !skipped()
+        && cleanup_git(repo, &["worktree", "list", "--porcelain"]).is_some_and(|o| {
+            o.stdout
+                .lines()
+                .any(|l| l.strip_prefix("worktree ") == Some(&path_text))
+        });
+    let tree_gone = !path.exists()
+        || (registered
+            && !skipped()
+            && cleanup_git_for(
+                repo,
+                &["worktree", "remove", "--force", &path_text],
+                REMOVE_SECONDS,
+            )
+            .is_some_and(|o| o.code == 0));
+    // The branch goes only while it still sits on the base this start cut it
+    // from: a branch someone else made meanwhile is theirs.
+    let tip = |reference: &str| {
+        cleanup_git(
+            repo,
+            &[
+                "rev-parse",
+                "--verify",
+                "-q",
+                &format!("{reference}^{{commit}}"),
+            ],
+        )
+        .filter(|o| o.code == 0)
+        .map(|o| o.stdout)
+    };
+    let branch_gone = if skipped() {
+        false
+    } else {
+        match tip(&format!("refs/heads/{branch}")) {
+            None => true, // never made, or already gone
+            Some(own) if tree_gone && Some(&own) == tip(base).as_ref() => {
+                !skipped()
+                    && cleanup_git(repo, &["branch", "-D", branch]).is_some_and(|o| o.code == 0)
+            }
+            Some(_) => false,
+        }
+    };
+    if tree_gone && branch_gone {
+        say(&format!(
+            "interrupted; removed worktree {path_text} and branch {branch}"
+        ));
+    } else if tree_gone {
+        say(&format!(
+            "interrupted; worktree removed, branch {branch} kept: git branch -D {branch}"
+        ));
+    } else {
+        say(&format!(
+            "interrupted; could not remove the worktree: run `greenbelay worktree finish '{}' --abandon`",
+            path_text.replace('\'', "'\\''")
+        ));
+    }
+    Outcome::stop(
+        130,
+        "interrupted",
+        json!({
+            "repo": name,
+            "path": path_text,
+            "branch": branch,
+            "worktree_removed": tree_gone,
+            "branch_removed": branch_gone,
+        }),
+    )
 }
 
 /// The bootstrap argv list and where it came from: `relais.toml`'s default
@@ -687,6 +898,9 @@ fn run_setup(dir: &Path, argv: &[String]) -> bool {
     command.current_dir(dir).args(rest).stdin(Stdio::null());
     #[cfg(unix)]
     {
+        // Its own group, so an interrupt reaches grandchildren through
+        // `kill_process_group` and the terminal's signal is not doubled.
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
         use std::os::fd::AsFd as _;
         match std::io::stderr().as_fd().try_clone_to_owned() {
             Ok(fd) => command.stdout(Stdio::from(fd)),
@@ -702,8 +916,15 @@ fn run_setup(dir: &Path, argv: &[String]) -> bool {
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return status.success(),
-            Ok(None) if started.elapsed() > Duration::from_secs(SETUP_SECONDS) => {
+            Ok(None)
+                if interrupt::seen() || started.elapsed() > Duration::from_secs(SETUP_SECONDS) =>
+            {
+                greenbelay_guard::git::kill_process_group(child.id());
                 let _ = child.kill(); // already gone is fine
+                                      // A member forked while the first kill walked the group joined
+                                      // it after the walk. The leader is killed but not yet reaped, so
+                                      // it still holds the group id: sweep again before `wait`.
+                greenbelay_guard::git::kill_process_group(child.id());
                 let _ = child.wait();
                 return false;
             }
