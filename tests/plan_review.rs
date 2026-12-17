@@ -3202,3 +3202,241 @@ fn code_review_repos_refuses_a_malformed_comment_instead_of_adding_one() {
     );
     assert_eq!(std::fs::read_to_string(&plan).unwrap(), before);
 }
+
+// ---- plan-panel --write-comment (mechanical-verbs t12) ----
+
+impl World {
+    /// `plan-panel --write-comment <args> <plan>`: (exit, stdout, stderr).
+    fn write_comment(&self, plan: &Path, args: &[&str]) -> (Option<i32>, String, String) {
+        let out = self
+            .bin()
+            .args(["plan-panel", "--write-comment"])
+            .args(args)
+            .arg(plan)
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    }
+
+    /// A plan file written as is, with no machine comment.
+    fn bare_plan(&self, name: &str, text: &str) -> PathBuf {
+        let p = self.root.join("plans").join(name);
+        std::fs::write(&p, text).unwrap();
+        p
+    }
+}
+
+#[test]
+fn a_written_comment_is_accepted_by_the_hook_and_a_second_run_changes_nothing() {
+    let w = World::new("write-comment");
+    rust_cli(&w);
+    let plan = w.bare_plan("p.md", BODY);
+    let (code, out, err) = w.write_comment(&plan, &["--repos", "tool"]);
+    assert_eq!(code, Some(0), "{err}");
+    let text = std::fs::read_to_string(&plan).unwrap();
+    let last = text.lines().last().unwrap();
+    assert_eq!(out.trim_end(), last, "stdout is the comment line alone");
+    assert_eq!(
+        last,
+        format!(
+            "<!-- panel: repos=tool adds= reviewers=backend,lang:rust,tui,unix body-sha={} -->",
+            w.short(&plan)
+        )
+    );
+    assert!(
+        text.contains("\nplan-id: p-"),
+        "the first write gives the id: {text}"
+    );
+    assert!(
+        text.ends_with("-->\n") && !text.ends_with("\n\n"),
+        "{text:?}"
+    );
+    assert!(
+        err.contains("wrote") && err.contains("assigned plan-id"),
+        "{err}"
+    );
+    assert_eq!(err.lines().count(), 1, "stderr is one line: {err}");
+    assert_eq!(out.lines().count(), 1, "{out}");
+
+    // The hook takes the plan as written, with the full panel bound to it.
+    let mut t = Transcript::default();
+    full_panel(&w, &mut t, &plan);
+    assert_eq!(w.present(&plan, &t), Said::Silent);
+
+    let before = std::fs::read(&plan).unwrap();
+    let (code, out2, err2) = w.write_comment(&plan, &[]);
+    assert_eq!(code, Some(0), "{err2}");
+    assert_eq!(std::fs::read(&plan).unwrap(), before, "byte-identical");
+    assert_eq!(out2, out);
+    assert!(err2.contains("already current"), "{err2}");
+    assert_eq!(err2.lines().count(), 1, "{err2}");
+}
+
+#[test]
+fn a_body_edit_then_a_bare_refresh_moves_only_the_sha() {
+    let w = World::new("write-comment-refresh");
+    rust_cli(&w);
+    let plan = w.bare_plan("p.md", BODY);
+    assert_eq!(w.write_comment(&plan, &["--repos", "tool"]).0, Some(0));
+    let first = std::fs::read_to_string(&plan).unwrap();
+    let edited = first.replace("The work.", "The work, edited.");
+    std::fs::write(&plan, &edited).unwrap();
+    let (code, _, err) = w.write_comment(&plan, &[]);
+    assert_eq!(code, Some(0), "{err}");
+    let now = std::fs::read_to_string(&plan).unwrap();
+    let strip = |s: &str| {
+        s.lines()
+            .filter(|l| !l.starts_with("<!--"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(strip(&now), strip(&edited), "only the comment line moved");
+    assert!(
+        now.trim_end()
+            .ends_with(&format!("body-sha={} -->", w.short(&plan))),
+        "{now}"
+    );
+    assert_eq!(now.matches("plan-id:").count(), 1, "the id is kept");
+}
+
+#[test]
+fn adds_survive_a_refresh_unexpanded_and_can_be_cleared() {
+    let w = World::new("write-comment-adds");
+    rust_cli(&w);
+    let plan = w.bare_plan("p.md", BODY);
+    let (code, out, err) = w.write_comment(&plan, &["--repos", "tool", "--adds", "large"]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("adds=large "), "{out}");
+    let (_, out, _) = w.write_comment(&plan, &[]);
+    assert!(
+        out.contains("adds=large "),
+        "a bare refresh keeps the raw token: {out}"
+    );
+    let (code, out, err) = w.write_comment(&plan, &["--adds="]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("adds= reviewers="), "{out}");
+    let (_, out, _) = w.write_comment(&plan, &["--adds", ""]);
+    assert!(out.contains("adds= reviewers="), "{out}");
+    // `--repos` here replaces the comment instead of losing to it.
+    w.repo("other", &[("README.md", "x\n")]);
+    let (code, out, err) = w.write_comment(&plan, &["--repos", "tool,other"]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("repos=tool,other "), "{out}");
+}
+
+#[test]
+fn a_refusal_leaves_the_plan_byte_identical() {
+    let w = World::new("write-comment-refuse");
+    rust_cli(&w);
+    let plan = w.bare_plan("p.md", BODY);
+    let bytes = std::fs::read(&plan).unwrap();
+    let cases: [(&[&str], i32); 5] = [
+        (&[], 2),
+        (&["--repos", "tool", "--adds", "zzz"], 2),
+        (&["--repos", "bad/name"], 2),
+        (&["--repos", "nowhere"], 1),
+        (&["--repos"], 2),
+    ];
+    for (args, want) in cases {
+        let (code, _, err) = w.write_comment(&plan, args);
+        assert_eq!(code, Some(want), "{args:?}: {err}");
+        assert_eq!(std::fs::read(&plan).unwrap(), bytes, "{args:?}: {err}");
+    }
+    // A comment anywhere but the last line, and a plan with no newline at
+    // its end (which gets exactly one).
+    let stray = format!("{BODY}\n<!-- panel: repos=tool -->\n\nmore text\n");
+    let p2 = w.bare_plan("stray.md", &stray);
+    let (code, _, err) = w.write_comment(&p2, &["--repos", "tool"]);
+    assert_eq!(code, Some(1), "{err}");
+    assert_eq!(std::fs::read_to_string(&p2).unwrap(), stray);
+    // A bad value already in the comment is the plan's to fix (exit 1); the
+    // same value given as a flag is a usage error (exit 2, above).
+    let bad = format!("{BODY}\n<!-- panel: repos=tool adds=zzz -->\n");
+    let p4 = w.bare_plan("bad.md", &bad);
+    let (code, _, err) = w.write_comment(&p4, &[]);
+    assert_eq!(code, Some(1), "{err}");
+    assert_eq!(std::fs::read_to_string(&p4).unwrap(), bad);
+    // `--repos` fixes what the flag gave; the comment's own bad `adds=` is
+    // still the plan's (exit 1), not the caller's.
+    let (code, _, err) = w.write_comment(&p4, &["--repos", "tool"]);
+    assert_eq!(code, Some(1), "{err}");
+    // A CRLF plan keeps its line ending, and the hook's sha agrees.
+    let crlf = BODY.replace('\n', "\r\n");
+    let p5 = w.bare_plan("crlf.md", &crlf);
+    assert_eq!(w.write_comment(&p5, &["--repos", "tool"]).0, Some(0));
+    let written = std::fs::read(&p5).unwrap();
+    assert!(written.ends_with(b"-->\r\n"), "{written:?}");
+    assert!(String::from_utf8(written.clone())
+        .unwrap()
+        .contains(&format!("body-sha={} -->", w.short(&p5))),);
+    assert_eq!(w.write_comment(&p5, &[]).0, Some(0));
+    assert_eq!(std::fs::read(&p5).unwrap(), written);
+    let p3 = w.bare_plan("nonl.md", BODY.trim_end());
+    assert_eq!(w.write_comment(&p3, &["--repos", "tool"]).0, Some(0));
+    let once = std::fs::read(&p3).unwrap();
+    assert!(once.ends_with(b"-->\n") && !once.ends_with(b"\n\n"));
+    assert_eq!(w.write_comment(&p3, &[]).0, Some(0));
+    assert_eq!(std::fs::read(&p3).unwrap(), once);
+}
+
+#[test]
+fn the_flags_of_the_two_modes_are_kept_apart() {
+    let w = World::new("write-comment-flags");
+    rust_cli(&w);
+    let plan = w.bare_plan("p.md", BODY);
+    let run = |args: &[&str]| {
+        let out = w
+            .bin()
+            .arg("plan-panel")
+            .args(args)
+            .arg(&plan)
+            .output()
+            .unwrap();
+        (out.status.code(), String::from_utf8(out.stderr).unwrap())
+    };
+    let (code, err) = run(&["--adds=ui"]);
+    assert_eq!(code, Some(2));
+    assert!(err.contains("--adds needs --write-comment"), "{err}");
+    let (code, err) = run(&["--code-review", "--write-comment"]);
+    assert_eq!(code, Some(2));
+    assert!(err.contains("two modes"), "{err}");
+    let (code, err) = run(&["--write-comment", "-C", "."]);
+    assert_eq!(code, Some(2));
+    assert!(err.contains("-C and --base need --code-review"), "{err}");
+    assert_eq!(std::fs::read_to_string(&plan).unwrap(), BODY);
+    let help = w.bin().args(["plan-panel", "--help"]).output().unwrap();
+    let help = String::from_utf8(help.stdout).unwrap();
+    assert!(
+        help.contains("--write-comment") && help.contains("--adds"),
+        "{help}"
+    );
+    assert!(
+        help.lines().all(|l| l.chars().count() <= 80),
+        "usage stays within 80 columns"
+    );
+}
+
+#[test]
+fn a_closed_stdout_leaves_the_plan_whole() {
+    let w = World::new("write-comment-epipe");
+    rust_cli(&w);
+    let plan = w.bare_plan("p.md", BODY);
+    let mut c = w.bin();
+    c.args(["plan-panel", "--write-comment", "--repos", "tool"])
+        .arg(&plan);
+    let mut child = c
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    // The binary dies on SIGPIPE like any Unix tool (`die_on_sigpipe`), but
+    // the file is written before stdout is: it is whole either way.
+    let _ = child.wait().unwrap();
+    let text = std::fs::read_to_string(&plan).unwrap();
+    assert!(text.trim_end().ends_with("-->") && text.contains("body-sha="));
+}
