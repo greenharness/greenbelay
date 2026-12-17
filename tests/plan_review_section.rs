@@ -220,6 +220,7 @@ fn it_refuses_a_plan_it_cannot_fill() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn it_writes_through_a_symlink_and_reads_its_arguments_like_a_posix_tool() {
     let w = World::new("posix");

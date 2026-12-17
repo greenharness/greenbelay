@@ -789,6 +789,7 @@ mod tests {
         assert_eq!(existing_next("no line"), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_write_is_atomic_keeps_the_mode_and_stops_on_a_concurrent_change() {
         use std::os::unix::fs::PermissionsExt;
