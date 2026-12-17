@@ -1,0 +1,449 @@
+//! `greenbelay worktree start|finish` through the real binary, on scratch
+//! repositories with a bare local origin and a scratch CLAUDE_CONFIG_DIR.
+#![cfg(unix)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const BIN: &str = env!("CARGO_BIN_EXE_greenbelay");
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.com")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.com")
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn commit_file(dir: &Path, file: &str, text: &str) {
+    std::fs::write(dir.join(file), text).unwrap();
+    git(dir, &["add", file]);
+    git(dir, &["commit", "-q", "-m", &format!("add {file}")]);
+}
+
+struct World {
+    top: PathBuf,
+    root: PathBuf,
+    repo: PathBuf,
+}
+
+impl World {
+    fn new(tag: &str) -> World {
+        let top = std::env::temp_dir().join(format!("gb-worktree-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top); // a missing directory is the normal first run
+        std::fs::create_dir_all(top.join("root")).unwrap();
+        let top = std::fs::canonicalize(&top).unwrap();
+        let root = top.join("root");
+        let origin = top.join("origin.git");
+        git(&top, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+        let repo = root.join("app");
+        git(&root, &["clone", "-q", origin.to_str().unwrap(), "app"]);
+        git(&repo, &["checkout", "-q", "-b", "main"]);
+        commit_file(&repo, "README.md", "x\n");
+        git(&repo, &["push", "-q", "-u", "origin", "main"]);
+        git(&repo, &["remote", "set-head", "origin", "main"]);
+        World { top, root, repo }
+    }
+
+    fn run(&self, cwd: &Path, args: &[&str]) -> Output {
+        Command::new(BIN)
+            .current_dir(cwd)
+            .arg("worktree")
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env("CLAUDE_CONFIG_DIR", self.top.join("config"))
+            .env_remove("XDG_STATE_HOME")
+            .env("GREENBELAY_PLAN_ROOT", &self.root)
+            .output()
+            .expect("runs")
+    }
+
+    fn start(&self, slug: &str, branch: &str, extra: &[&str]) -> Output {
+        let mut args = vec!["start", "app", slug, "--branch", branch, "--json"];
+        args.extend_from_slice(extra);
+        self.run(&self.root, &args)
+    }
+
+    fn tree(&self, slug: &str) -> PathBuf {
+        self.root.join(format!("app-wt-{slug}"))
+    }
+}
+
+fn json(out: &Output) -> serde_json::Value {
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "stdout is not JSON ({e}): {} / {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    })
+}
+
+fn code(out: &Output) -> i32 {
+    out.status.code().unwrap()
+}
+
+/// Merges `branch` into main on origin, as a merge commit.
+fn merge_into_main(world: &World, branch: &str) {
+    let repo = &world.repo;
+    git(repo, &["fetch", "-q", "origin"]);
+    git(
+        repo,
+        &[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "merge",
+            &format!("origin/{branch}"),
+        ],
+    );
+    git(repo, &["push", "-q", "origin", "main"]);
+}
+
+#[test]
+fn start_adds_an_untracked_worktree_and_names_it() {
+    let world = World::new("start");
+    let out = world.start("t1", "feat/one", &[]);
+    assert_eq!(code(&out), 0, "{}", String::from_utf8_lossy(&out.stderr));
+    let doc = json(&out);
+    assert_eq!(doc["path"], world.tree("t1").to_str().unwrap());
+    assert_eq!(doc["status"], "done");
+    assert!(world.tree("t1").join("README.md").is_file());
+    let upstream = Command::new("git")
+        .current_dir(world.tree("t1"))
+        .args(["config", "--get", "branch.feat/one.remote"])
+        .output()
+        .unwrap();
+    assert!(
+        !upstream.status.success(),
+        "the branch must not track origin/main"
+    );
+    // Without --json the bare path is the whole stdout.
+    let bare = world.run(&world.root, &["start", "app", "t2", "--branch", "feat/two"]);
+    assert_eq!(code(&bare), 0);
+    assert_eq!(
+        String::from_utf8_lossy(&bare.stdout).trim(),
+        world.tree("t2").to_str().unwrap()
+    );
+}
+
+#[test]
+fn an_overlap_on_the_board_stops_start_before_anything_is_created() {
+    let world = World::new("overlap");
+    git(&world.repo, &["checkout", "-q", "-b", "feat/busy"]);
+    commit_file(&world.repo, "busy.txt", "wip\n");
+    git(&world.repo, &["push", "-q", "origin", "feat/busy"]);
+    git(&world.repo, &["checkout", "-q", "main"]);
+    let out = world.start("t1", "feat/busy", &[]);
+    assert_eq!(code(&out), 1, "{}", String::from_utf8_lossy(&out.stderr));
+    let doc = json(&out);
+    assert_eq!(doc["open_decision"], "overlap");
+    assert!(!doc["overlaps"].as_array().unwrap().is_empty());
+    assert!(!world.tree("t1").exists());
+}
+
+#[test]
+fn an_existing_merged_branch_is_refused_with_nothing_created() {
+    let world = World::new("exists");
+    git(&world.repo, &["branch", "feat/old"]);
+    let out = world.start("t1", "feat/old", &[]);
+    assert_eq!(code(&out), 2, "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!world.tree("t1").exists());
+}
+
+#[test]
+fn a_failing_setup_argv_keeps_the_worktree_and_exits_one() {
+    let world = World::new("setup");
+    commit_file(
+        &world.repo,
+        "relais.toml",
+        "[[verification.profiles.default.setup]]\nargv = [\"false\"]\n",
+    );
+    git(&world.repo, &["push", "-q", "origin", "main"]);
+    let out = world.start("t1", "feat/s", &[]);
+    assert_eq!(code(&out), 1, "{}", String::from_utf8_lossy(&out.stderr));
+    let doc = json(&out);
+    assert_eq!(doc["failed_argv"][0], "false");
+    assert_eq!(doc["bootstrap"], "declared");
+    assert!(world.tree("t1").is_dir());
+    let skipped = world.start("t2", "feat/s2", &["--no-bootstrap"]);
+    assert_eq!(
+        code(&skipped),
+        0,
+        "{}",
+        String::from_utf8_lossy(&skipped.stderr)
+    );
+}
+
+#[test]
+fn an_unreachable_origin_exits_three() {
+    let world = World::new("offline");
+    git(
+        &world.repo,
+        &["remote", "set-url", "origin", "/nonexistent/origin.git"],
+    );
+    let out = world.start("t1", "feat/o", &[]);
+    assert_eq!(code(&out), 3, "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(json(&out)["status"], "stopped");
+    assert!(!world.tree("t1").exists());
+}
+
+/// Starts a worktree, commits in it and pushes the branch to origin.
+fn started_with_work(world: &World, slug: &str, branch: &str) -> PathBuf {
+    let out = world.start(slug, branch, &[]);
+    assert_eq!(code(&out), 0, "{}", String::from_utf8_lossy(&out.stderr));
+    let tree = world.tree(slug);
+    commit_file(&tree, &format!("{slug}.txt"), "work\n");
+    git(&tree, &["push", "-q", "origin", branch]);
+    tree
+}
+
+#[test]
+fn finish_keeps_unmerged_work() {
+    let world = World::new("unmerged");
+    let tree = started_with_work(&world, "t1", "feat/a");
+    let out = world.run(&world.root, &["finish", tree.to_str().unwrap(), "--json"]);
+    assert_eq!(code(&out), 1, "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(json(&out)["reason"], "kept");
+    assert!(tree.is_dir());
+    assert!(!git(&world.repo, &["branch", "--list", "feat/a"]).is_empty());
+}
+
+#[test]
+fn finish_removes_merged_work_and_its_branch() {
+    let world = World::new("merged");
+    let tree = started_with_work(&world, "t1", "feat/b");
+    merge_into_main(&world, "feat/b");
+    let out = world.run(&world.root, &["finish", tree.to_str().unwrap(), "--json"]);
+    assert_eq!(code(&out), 0, "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!tree.exists());
+    assert!(git(&world.repo, &["branch", "--list", "feat/b"]).is_empty());
+    let again = world.run(&world.root, &["finish", tree.to_str().unwrap()]);
+    assert_eq!(code(&again), 2, "a removed path is an unknown path");
+}
+
+#[test]
+fn finish_keeps_a_merged_tree_that_holds_an_untracked_file() {
+    let world = World::new("untracked");
+    let tree = started_with_work(&world, "t1", "feat/c");
+    merge_into_main(&world, "feat/c");
+    std::fs::write(tree.join("scratch.txt"), "mine\n").unwrap();
+    let out = world.run(&world.root, &["finish", tree.to_str().unwrap(), "--json"]);
+    assert_eq!(code(&out), 1, "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(tree.join("scratch.txt").is_file());
+}
+
+#[test]
+fn finish_refuses_from_inside_the_worktree() {
+    let world = World::new("inside");
+    let tree = started_with_work(&world, "t1", "feat/d");
+    let out = world.run(&tree, &["finish", tree.to_str().unwrap()]);
+    assert_eq!(code(&out), 2);
+    assert!(tree.is_dir());
+}
+
+#[test]
+fn abandon_removes_pushed_work_and_refuses_unpushed_commits() {
+    let world = World::new("abandon");
+    let pushed = started_with_work(&world, "t1", "feat/e");
+    let local = started_with_work(&world, "t2", "feat/f");
+    commit_file(&local, "local-only.txt", "x\n");
+    let refused = world.run(
+        &world.root,
+        &["finish", local.to_str().unwrap(), "--abandon", "--json"],
+    );
+    assert_eq!(
+        code(&refused),
+        2,
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(local.is_dir());
+    let out = world.run(
+        &world.root,
+        &["finish", pushed.to_str().unwrap(), "--abandon"],
+    );
+    assert_eq!(code(&out), 0, "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!pushed.exists());
+}
+
+#[test]
+fn finish_removes_a_squash_merged_branch_by_guarded_ref_delete() {
+    let world = World::new("squash");
+    let tree = started_with_work(&world, "t1", "feat/g");
+    let repo = &world.repo;
+    git(repo, &["fetch", "-q", "origin"]);
+    git(repo, &["merge", "-q", "--squash", "origin/feat/g"]);
+    git(repo, &["commit", "-q", "-m", "squashed"]);
+    git(repo, &["push", "-q", "origin", "main"]);
+    let out = world.run(&world.root, &["finish", tree.to_str().unwrap(), "--json"]);
+    assert_eq!(code(&out), 0, "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(json(&out)["branch_kept"], false);
+    assert!(!tree.exists());
+    assert!(git(repo, &["branch", "--list", "feat/g"]).is_empty());
+}
+
+#[test]
+fn finish_keeps_a_tree_with_a_modified_tracked_file() {
+    let world = World::new("tracked");
+    let tree = started_with_work(&world, "t1", "feat/h");
+    merge_into_main(&world, "feat/h");
+    std::fs::write(tree.join("README.md"), "edited\n").unwrap();
+    let out = world.run(&world.root, &["finish", tree.to_str().unwrap(), "--json"]);
+    assert_eq!(code(&out), 1, "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(tree.is_dir());
+}
+
+#[test]
+fn finish_keeps_work_merged_only_in_a_local_main() {
+    let world = World::new("local-merge");
+    let tree = started_with_work(&world, "t1", "feat/i");
+    git(&world.repo, &["fetch", "-q", "origin"]);
+    git(
+        &world.repo,
+        &["merge", "-q", "--no-ff", "-m", "local", "origin/feat/i"],
+    );
+    // origin/main does not hold it: the merge was never pushed.
+    let out = world.run(&world.root, &["finish", tree.to_str().unwrap(), "--json"]);
+    assert_eq!(code(&out), 1, "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(tree.is_dir());
+}
+
+#[test]
+fn finish_leaves_a_locked_worktree_to_git() {
+    let world = World::new("locked");
+    let tree = started_with_work(&world, "t1", "feat/j");
+    merge_into_main(&world, "feat/j");
+    git(&world.repo, &["worktree", "lock", tree.to_str().unwrap()]);
+    let out = world.run(&world.root, &["finish", tree.to_str().unwrap(), "--json"]);
+    assert_eq!(code(&out), 1, "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(json(&out)["reason"], "git refused removal");
+    assert!(tree.is_dir());
+}
+
+#[test]
+fn start_refuses_a_slug_that_escapes_the_parent_directory() {
+    let world = World::new("slug");
+    let out = world.start("../evil", "feat/k", &[]);
+    assert_eq!(code(&out), 2, "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!world.top.join("evil").exists());
+}
+
+#[test]
+fn two_concurrent_starts_of_one_branch_leave_one_worktree() {
+    let world = World::new("race");
+    let first = std::thread::scope(|scope| {
+        let a = scope.spawn(|| world.start("t1", "feat/race", &[]));
+        let b = scope.spawn(|| world.start("t2", "feat/race", &[]));
+        [a.join().unwrap(), b.join().unwrap()]
+    });
+    let codes: Vec<i32> = first.iter().map(code).collect();
+    assert_eq!(codes.iter().filter(|c| **c == 0).count(), 1, "{codes:?}");
+    assert!(codes.iter().all(|c| matches!(c, 0..=2)), "{codes:?}");
+    let made = [world.tree("t1").exists(), world.tree("t2").exists()];
+    assert_eq!(made.iter().filter(|m| **m).count(), 1);
+}
+
+#[test]
+fn finish_keeps_a_worktree_a_session_owns_even_with_abandon() {
+    let world = World::new("owned");
+    let tree = started_with_work(&world, "t1", "feat/l");
+    merge_into_main(&world, "feat/l");
+    let pid = std::process::id();
+    std::fs::create_dir_all(world.top.join("sessions")).unwrap();
+    std::fs::write(
+        world.top.join("sessions").join(format!("{pid}.json")),
+        format!(
+            r#"{{"sessionId":"33333333-cccc-4ccc-8ccc-cccccccccccc","name":"owner-a","pid":{pid},"startedAt":1700000000000,"peerProtocol":1}}"#
+        ),
+    )
+    .unwrap();
+    let claim = Command::new(BIN)
+        .current_dir(&tree)
+        .args(["owner", "claim"])
+        .env("HOME", world.top.join("home"))
+        .env("CLAUDE_CONFIG_DIR", world.top.join("config"))
+        .env("GREENBELAY_HOST_SESSIONS_DIR", world.top.join("sessions"))
+        .env("GREENBELAY_TEST_CALLER_PID", std::process::id().to_string())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("XDG_STATE_HOME")
+        .output()
+        .unwrap();
+    assert!(
+        claim.status.success(),
+        "{}",
+        String::from_utf8_lossy(&claim.stderr)
+    );
+    for extra in [&[][..], &["--abandon"][..]] {
+        let mut args = vec!["finish", tree.to_str().unwrap(), "--json"];
+        args.extend_from_slice(extra);
+        let out = Command::new(BIN)
+            .current_dir(&world.root)
+            .arg("worktree")
+            .args(&args)
+            .env("HOME", world.top.join("home"))
+            .env("CLAUDE_CONFIG_DIR", world.top.join("config"))
+            .env("GREENBELAY_HOST_SESSIONS_DIR", world.top.join("sessions"))
+            .env("GREENBELAY_TEST_CALLER_PID", std::process::id().to_string())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GREENBELAY_PLAN_ROOT", &world.root)
+            .env_remove("XDG_STATE_HOME")
+            .output()
+            .unwrap();
+        assert_eq!(
+            code(&out),
+            1,
+            "{extra:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(tree.is_dir());
+    }
+}
+
+#[test]
+fn a_setup_table_start_cannot_read_stops_instead_of_guessing() {
+    let world = World::new("unreadable");
+    commit_file(
+        &world.repo,
+        "relais.toml",
+        "[[verification.profiles.default.setup]]\nargv = ['x']\n",
+    );
+    git(&world.repo, &["push", "-q", "origin", "main"]);
+    let out = world.start("t1", "feat/u", &[]);
+    assert_eq!(code(&out), 1, "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(json(&out)["reason"], "setup unreadable");
+}
+
+#[test]
+fn a_boolean_flag_with_a_value_is_a_usage_error() {
+    let world = World::new("boolflag");
+    let out = world.run(&world.root, &["finish", "/nowhere", "--abandon=no"]);
+    assert_eq!(code(&out), 2);
+}
+
+#[test]
+fn finish_stops_on_a_detached_head() {
+    let world = World::new("detached");
+    let tree = started_with_work(&world, "t1", "feat/v");
+    git(&tree, &["checkout", "-q", "--detach"]);
+    let out = world.run(&world.root, &["finish", tree.to_str().unwrap(), "--json"]);
+    assert_eq!(code(&out), 1, "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(tree.is_dir());
+}
