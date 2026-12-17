@@ -1,5 +1,5 @@
 ---
-status: approved
+status: done
 branch: prog/mechanical-verbs/t11-plan-panel-seat-prompts
 repos: [greenbelay]
 adrs: []
@@ -41,7 +41,7 @@ none: adds flags to an existing verb; no new flow between components.
 
 ## Phases
 
-- [ ] Phase 1 — the flags (usage text, parsing, exit-2 messages), the seat prompts and the brief, with tests: `src/main.rs`, `crates/greenbelay-process/src/plan_seats.rs`, `crates/greenbelay-process/src/plan_review.rs`, `crates/greenbelay-process/src/lib.rs`, `tests/plan_seats.rs`.
+- [x] Phase 1 — the flags (usage text, parsing, exit-2 messages), the seat prompts and the brief, with tests: `src/main.rs`, `crates/greenbelay-process/src/plan_seats.rs`, `crates/greenbelay-process/src/plan_review.rs`, `crates/greenbelay-process/src/lib.rs`, `tests/plan_seats.rs`.
 
 ## Verification
 
@@ -52,5 +52,20 @@ none: adds flags to an existing verb; no new flow between components.
 - `--round 3`, `--seats --code-review`, `--terms` without `--brief` exit 2; a `panel=current` plan with `--seats` prints nothing and exits 0.
 - `plan-panel --seats --round 1 plan.md | head -1` leaves no stderr noise.
 - `cargo test --test plan_seats` and the repository's pre-push gate exit 0 on the commit.
+
+## Observed results
+
+- `cargo test --test plan_seats` (6 tests) and the full `cargo test` pass; clippy `--all-targets` clean.
+- Seats: headers equal the `plan-panel` seat lines; each section holds the block `plan-sha --block` prints for that seat; round 2 adds the `Add:` line after the fixed tail.
+- Open choices: `{"open":"round","suggest":1}` and `{"open":"terms"}`, exit 3, plan file byte-identical on a second run; the stderr line gives the rerun command.
+- Brief: identical twice over the same plan with a stub greentopo; gaps for greentopo absent, a hung greentopo (deadline shortened by `GREENBELAY_BRIEF_DEADLINE_MS`), `origin/HEAD` unset, a missing named file and a symlink leaving the repository.
+- Closed stdout: killed by SIGPIPE or exit 0, stderr empty; any other write error is exit 1.
+- Not tested: `panel=current` (needs a recorded review baseline), the hostile `=== x ===` stub end to end (a unit test covers `defuse`). A named path of `../x` is never taken from the Phases by `named_paths`, so only the unit test covers `inside`.
+- Departures: `greentopo relevant` is asked for `--top 20`; the TTY progress line was declined, one plain stderr line `brief: gathering decisions` is printed instead.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, 1 blocking 2 high fixed (stdout write errors, the missing-file gap, this plan's ticks); the `-h` value, dead cap and vacuous block test fixed.
+- code-review backend, lang:rust, unix: approve-with-changes; fixed: seat blocks defused, unparseable greentopo output is a gap, FIFO/size guard on counted files, unknown options exit 2, flag dispatch by `match`. Carried as deliberate: `Result<_, String>` errors follow `plan_review`; no total brief deadline beyond 10 s per command.
 
 <!-- panel: repos=greenbelay -->

@@ -3422,10 +3422,21 @@ fn panel_header(p: &plan_review::Panel) -> String {
     )
 }
 
-fn write_stdout(text: &str) {
+/// Writes `text` to stdout. A closed pipe ends the verb quietly
+/// (`plan-panel --seats | head -1`); any other write error is exit 1.
+fn write_stdout(text: &str) -> ExitCode {
     use std::io::Write;
-    // A closed pipe ends the verb quietly: `plan-panel --seats | head -1`.
-    let _ = std::io::stdout().write_all(text.as_bytes());
+    let mut stdout = std::io::stdout();
+    match stdout
+        .write_all(text.as_bytes())
+        .and_then(|()| stdout.flush())
+    {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+            eprintln!("{BIN}: plan-panel: write: {e}");
+            ExitCode::from(1)
+        }
+        _ => ExitCode::SUCCESS,
+    }
 }
 
 fn run_plan_panel_seats(
@@ -3456,6 +3467,9 @@ fn run_plan_panel_seats(
             ))
         }
     };
+    if let Some(flag) = operands.iter().find(|o| o.len() > 1 && o.starts_with('-')) {
+        return usage(&format!("unknown option {flag}"));
+    }
     let [file] = operands else {
         return usage("plan-panel takes one plan file");
     };
@@ -3523,8 +3537,7 @@ fn run_plan_panel_seats(
             return ExitCode::from(1);
         }
     }
-    write_stdout(&out);
-    ExitCode::SUCCESS
+    write_stdout(&out)
 }
 
 fn run_plan_panel(args: &[OsString]) -> ExitCode {
@@ -3532,7 +3545,14 @@ fn run_plan_panel(args: &[OsString]) -> ExitCode {
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    if args.iter().any(|a| a == "--help" || a == "-h") {
+    // A value that follows a value-taking flag (`--terms -h`) is not a request for help.
+    let asks_help = args.iter().enumerate().any(|(i, a)| {
+        (a == "--help" || a == "-h")
+            && !(i > 0
+                && ["-C", "--base", "--repos", "--round", "--terms"]
+                    .contains(&args[i - 1].as_str()))
+    });
+    if asks_help {
         print!("{PLAN_PANEL_USAGE}");
         return ExitCode::SUCCESS;
     }
@@ -3580,16 +3600,12 @@ fn run_plan_panel(args: &[OsString]) -> ExitCode {
                 value.clone()
             }
         };
-        if flag == "-C" {
-            branch_dir = Some(value);
-        } else if flag == "--repos" {
-            repos_flag = Some(value);
-        } else if flag == "--round" {
-            round_flag = Some(value);
-        } else if flag == "--terms" {
-            terms_flag = Some(value);
-        } else {
-            branch_base = Some(value);
+        match flag {
+            "-C" => branch_dir = Some(value),
+            "--repos" => repos_flag = Some(value),
+            "--round" => round_flag = Some(value),
+            "--terms" => terms_flag = Some(value),
+            _ => branch_base = Some(value),
         }
     }
     if seats {

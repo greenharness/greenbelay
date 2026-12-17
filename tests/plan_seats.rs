@@ -180,7 +180,9 @@ fn each_seat_gets_its_block_and_the_fixed_tail() {
             .arg(&plan)
             .output()
             .unwrap();
+        assert_eq!(want.status.code(), Some(0), "{want:?}");
         let want = out(&want);
+        assert!(want.starts_with("<<<PLAN"), "{want}");
         let section = text
             .split("=== ")
             .find(|s| s.starts_with(&format!("{line} ===\n")))
@@ -249,6 +251,7 @@ fn usage_errors_exit_2_naming_the_flag() {
         (vec!["--round", "1"], "--round needs --seats"),
         (vec!["--brief"], "--brief needs --seats"),
         (vec!["--terms", "a"], "--terms needs --seats"),
+        (vec!["--seats", "--rond", "1"], "unknown option --rond"),
     ] {
         let o = w.run(&args, &plan);
         assert_eq!(o.status.code(), Some(2), "{args:?}: {o:?}");
@@ -264,7 +267,7 @@ fn a_terms_value_may_start_with_a_dash_and_the_brief_is_stable() {
     let stub = w.stub_greentopo("");
     let plan = w.plan(
         "p.md",
-        "# Seat plan\n\n## Phases\n\n- [ ] Phase 1 — `src/main.rs` and `link.rs`\n",
+        "# Seat plan\n\n## Phases\n\n- [ ] Phase 1 — `src/main.rs`, `src/missing.rs` and `link.rs`\n",
     );
     let run = || {
         let mut c = w.bin();
@@ -306,6 +309,10 @@ fn a_terms_value_may_start_with_a_dash_and_the_brief_is_stable() {
     assert!(!text.contains("link.rs: 3 lines"));
     assert!(
         text.contains("unavailable: file: link.rs: outside repository\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("unavailable: file: src/missing.rs: not found in tool\n"),
         "{text}"
     );
     assert!(
@@ -358,7 +365,7 @@ fn an_absent_or_hung_source_is_a_gap_and_never_a_failure() {
         .output()
         .unwrap();
     assert_eq!(o.status.code(), Some(0), "{o:?}");
-    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
     assert!(
         out(&o).contains("unavailable: greentopo relevant: "),
         "{}",
@@ -378,4 +385,36 @@ fn an_absent_or_hung_source_is_a_gap_and_never_a_failure() {
         "{}",
         out(&o)
     );
+}
+
+#[test]
+fn a_dash_value_for_terms_is_not_a_request_for_help_and_a_closed_pipe_is_quiet() {
+    let w = World::new("pipe");
+    w.rust_cli();
+    let plan = w.plan("p.md", BODY);
+    let o = w.run(
+        &["--seats", "--round", "1", "--brief", "--terms", "-h"],
+        &plan,
+    );
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    assert!(out(&o).starts_with("=== shared brief ==="), "{}", out(&o));
+
+    // stdout closed before the verb writes: no panic text, no failure.
+    let mut child = w
+        .bin()
+        .args(["plan-panel", "--seats", "--round", "1"])
+        .arg(&plan)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let o = child.wait_with_output().unwrap();
+    // Quiet either way: a clean exit, or the shell's own SIGPIPE death.
+    use std::os::unix::process::ExitStatusExt;
+    assert!(
+        o.status.code() == Some(0) || o.status.signal() == Some(13),
+        "{o:?}"
+    );
+    assert!(err(&o).is_empty(), "{}", err(&o));
 }

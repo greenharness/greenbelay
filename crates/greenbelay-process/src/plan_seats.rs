@@ -86,6 +86,9 @@ pub fn seats(
     round: u8,
     with_brief: bool,
 ) -> Result<String, String> {
+    if round != 1 && round != 2 {
+        return Err(format!("round {round}: only 1 or 2"));
+    }
     let path = plan_review::real(plan_file);
     let mut out = String::new();
     for role in &panel.needed {
@@ -99,7 +102,7 @@ pub fn seats(
         }
         out.push_str(&format!("=== {head} ===\n"));
         for line in seat_block(&path, text, &panel.sha, role, sliced)? {
-            out.push_str(&line);
+            out.push_str(defuse(&line).trim_end_matches('\n'));
             out.push('\n');
         }
         out.push_str(&format!("Round {round}.\n"));
@@ -166,12 +169,22 @@ fn ranked_keys(out: &str) -> Vec<String> {
 /// The decisions block: the first verdict line of each key `relevant` names.
 fn decisions(dir: &Path, query: &str, gaps: &mut Gaps) -> String {
     let program = greentopo_program();
-    let keys = match run(&program, dir, &["relevant", "--top", "5", "--text", query]) {
-        Ok(o) => ranked_keys(&o),
+    let relevant_said = match run(
+        &program,
+        dir,
+        &["relevant", "--top", &MAX_KEYS.to_string(), "--text", query],
+    ) {
+        Ok(o) => o,
         Err(why) => return gaps.line("greentopo relevant", why),
     };
+    let keys = ranked_keys(&relevant_said);
     if keys.is_empty() {
-        return "none named\n".to_string();
+        let said = relevant_said.trim();
+        return if said.is_empty() || said.contains("nothing in this corpus matched") {
+            "none named\n".to_string()
+        } else {
+            gaps.line("greentopo relevant", "unparseable output")
+        };
     }
     let mut out = String::new();
     let more_keys = keys.len() > MAX_KEYS;
@@ -259,11 +272,11 @@ pub fn brief(
 }
 
 fn design_lookup_installed() -> bool {
-    std::env::var_os("HOME").is_some_and(|h| {
-        Path::new(&h)
-            .join(".claude/agents/design-system-lookup.md")
-            .is_file()
-    })
+    let dir = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|d| !d.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".claude")));
+    dir.is_some_and(|d| d.join("agents/design-system-lookup.md").is_file())
 }
 
 /// The line count of one named file, read only inside the repositories.
@@ -287,16 +300,23 @@ fn count_lines(
         let Ok(meta) = std::fs::metadata(&real) else {
             continue;
         };
+        if !meta.is_file() {
+            continue;
+        }
         if meta.len() > MAX_COUNTED_BYTES {
             return gaps.line("file", format!("{name}/{p}: truncated"));
         }
-        if let Ok(b) = std::fs::read(&real) {
+        let mut b = Vec::new();
+        let read = std::fs::File::open(&real).and_then(|f| {
+            std::io::Read::read_to_end(&mut std::io::Read::take(f, MAX_COUNTED_BYTES), &mut b)
+        });
+        if read.is_ok() {
             let n = b.iter().filter(|c| **c == b'\n').count()
                 + usize::from(b.last().is_some_and(|c| *c != b'\n'));
             return format!("{name}/{p}: {n} lines\n");
         }
     }
-    format!("{p}: not found in {}\n", repos.join(", "))
+    gaps.line("file", format!("{p}: not found in {}", repos.join(", ")))
 }
 
 #[cfg(test)]
