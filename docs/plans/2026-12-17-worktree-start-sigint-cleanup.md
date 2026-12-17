@@ -33,14 +33,22 @@ An interrupt (SIGINT, SIGTERM, SIGHUP) during `greenbelay worktree start`, after
 
 ## Phases
 
-- [ ] Phase 1 — handler, cleanup and test: `crates/greenbelay-process/src/worktree.rs`, `tests/worktree.rs`, `CHANGELOG.md`.
+- [x] Phase 1 — handler, cleanup and the three tests above: `crates/greenbelay-process/src/worktree.rs`, `tests/worktree.rs`, `CHANGELOG.md`.
 
 ## Verification
 
-Integration test in `tests/worktree.rs`: setup argv `sleep 60`, SIGINT to `start` once `bootstrap: sleep` is printed; expects exit 130, no worktree directory, no branch. A SIGTERM variant with setup `sh -c 'sleep 60 & wait'` expects no stray `sleep`; a locked worktree expects exit 130, `worktree_removed: false` and the `finish --abandon` line.
+Integration test in `tests/worktree.rs`: setup argv `sleep 60`, SIGINT to `start` once `bootstrap: sleep` is printed; expects exit 130, no worktree directory, no branch. A SIGTERM variant with setup `sh -c 'sleep 61.17 & wait'` expects no stray `sleep`; a locked worktree expects exit 130, `worktree_removed: false` and the `finish --abandon` line.
 
 ## Code review
 
 - greenbelay: backend, lang:rust, unix (tui left out: one exit code and a stderr line)
+
+## Observed results
+
+Tests `an_interrupt_during_bootstrap_removes_the_half_made_worktree`, `a_sigterm_kills_the_setup_group_before_the_tree_goes`, `a_refused_removal_keeps_the_tree_and_names_the_recovery`. SIGINT during `sleep 60` setup: exit 130, JSON `worktree_removed` and `branch_removed` true, no directory, no branch. SIGTERM with `sh -c 'sleep 61.17 & wait'`: exit 130, no tree, `pgrep -f 'sleep 61.17'` empty. Locked worktree: exit 130, `worktree_removed` and `branch_removed` false, stderr names `finish '<path>' --abandon`.
+
+## Implementation review
+
+Round 1 (four reviewers) accepted: drop the repo-wide `worktree prune`; remove only a registered worktree; delete the branch only while it still sits on the base; ignore the signals during cleanup; exit 130 in the usage text. Round 2 accepted: cleanup git calls bounded to 10 s with an immediate stderr line; tests wait for a marker the setup touches, not a fixed sleep (which exposed a real race: a process forked while the group kill walked escaped it, so the group is killed again after the leader is reaped). Round 3 accepted: the cleanup keeps the handler armed, runs its git calls in their own process group and skips the steps left on a second signal (no `SIG_IGN` shield); the group sweep runs before `wait`; the CHANGELOG entry is `minor`. Round 4 accepted: `Group` enum instead of a bool; the removal step may take 120 s (10 s for the others); the sweep comment placed above its call. Carried: setup now runs in a background process group, so a step reading `/dev/tty` stops (stdin is null; accepted); the second-signal skip has no test; the pack probe (20 s) and a signal after the last check are not interruptible.
 
 <!-- panel: repos=greenbelay adds= reviewers=backend,language,tui,unix body-sha=ccbf75469c4b -->
