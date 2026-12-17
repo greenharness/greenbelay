@@ -137,6 +137,14 @@ pub fn block(path: &Path, sha: &str, lang: Option<&str>, slice: Option<&str>) ->
     )
 }
 
+/// The line that follows a sliced block: which phases are the seat's own.
+pub fn slice_note(kept: &[String]) -> String {
+    format!(
+        "Your slice: {} and the shared sections. The other phases belong to other seats: read them only to follow yours, and raise a finding there only if it blocks.",
+        kept.join(", ")
+    )
+}
+
 /// The canonical path of a plan: symlinks resolved (`~/.claude` is often a
 /// dotfiles link), or the path as given when it cannot be resolved.
 pub fn real(path: &Path) -> PathBuf {

@@ -56,6 +56,7 @@ use greenbelay_process::implementation_review_rule;
 use greenbelay_process::plan_apply;
 use greenbelay_process::plan_phases;
 use greenbelay_process::plan_review;
+use greenbelay_process::plan_seats;
 use greenbelay_process::plan_text;
 use greenbelay_process::plans;
 use greenbelay_process::preview;
@@ -2534,10 +2535,9 @@ fn run_plan_sha(args: &[OsString]) -> ExitCode {
             plan_review::block(&path, &sha, lang.as_deref(), slice_sha)
         );
         match &cut {
-            Some((_, plan_review::SliceFor::Slice(s))) => println!(
-                "Your slice: {} and the shared sections. The other phases belong to other seats: read them only to follow yours, and raise a finding there only if it blocks.",
-                s.kept.join(", ")
-            ),
+            Some((_, plan_review::SliceFor::Slice(s))) => {
+                println!("{}", plan_review::slice_note(&s.kept))
+            }
             Some((role, plan_review::SliceFor::WholeBody(why))) => {
                 eprintln!("{BIN}: {role} binds the whole body ({})", why.as_str());
             }
@@ -3307,6 +3307,10 @@ usage: ",
                               [--base <ref>]] <plan.md>
        ",
     greenbelay_guard::bin!(),
+    " plan-panel --seats --round <1|2> [--brief --terms <words>]
+                         <plan.md>
+       ",
+    greenbelay_guard::bin!(),
     " plan-panel --write-comment [--repos <a,b>]
                               [--adds=<x,y>] <plan.md>
 
@@ -3349,6 +3353,24 @@ about on stderr and the output above is unchanged.
                 origin's default branch); needs --code-review, like -C
                 (without it: exit 2)
 
+--seats prints, per seat the panel needs, a section headed
+`=== <agent> [--lang l] [--slice role] ===`: the review block as `plan-sha
+--block` prints it for that seat, `Round N.`, and the fixed prompt tail
+(round 2 adds the line naming the round-1 findings and the plan diff, which
+stay yours). With --brief the shared brief is printed first, once, under
+`=== shared brief ===` (the panel line, each repository's top level, the
+decisions greentopo names for the plan title and --terms, the files the
+Phases name with line counts), and each seat holds the literal line
+`{shared brief}` where you paste it. A source that cannot be read is one
+`unavailable: <source>: <why>` line, also on stderr. The round and the
+terms are yours: without them one JSON line (`{\"open\":\"round\",
+\"suggest\":1}` or `{\"open\":\"terms\"}`) is printed and the exit is 3.
+A panel that needs no seat prints nothing on stdout and exits 0.
+
+  --round <1|2>   the round the prompts are for (no round 3)
+  --brief         print the shared brief too; needs --terms
+  --terms <words> the plan's key terms, for the decisions lookup
+
 --write-comment writes the machine comment as the plan's last line: the
 existing one replaced in place, else appended after a blank line. You give
 repos= and adds= (the plan's repositories, and what no path shows); it
@@ -3364,7 +3386,8 @@ Stdout is the comment line alone, on every success; stderr says `wrote` or
 `already current`. Exit 0, 1 when the plan cannot be read, its comment is wrong
 or its Code review section does not parse, or --write-comment cannot compute
 the panel or finds the plan changed (the reason on stderr; rerun the same
-command), 2 on a usage error.
+command), 2 on a usage error, 3 when --seats waits on a choice only you
+can make.
 "
 );
 
@@ -3403,6 +3426,140 @@ fn has_panel_comment(text: &str) -> bool {
         .rev()
         .find(|l| !l.trim().is_empty())
         .is_some_and(|l| l.trim_start().starts_with("<!-- panel:"))
+}
+
+/// The first line `plan-panel` prints for a panel.
+fn panel_header(p: &plan_review::Panel) -> String {
+    let areas = p.classes.iter().cloned().collect::<Vec<_>>().join(",");
+    format!(
+        "repos={} areas={} body={} panel={} seats={} {}",
+        p.repos,
+        if areas.is_empty() { "-" } else { &areas },
+        &p.sha[..12],
+        p.mode,
+        p.source.as_str(),
+        p.counts
+    )
+}
+
+/// Writes `text` to stdout. A closed pipe ends the verb quietly
+/// (`plan-panel --seats | head -1`); any other write error is exit 1.
+fn write_stdout(text: &str) -> ExitCode {
+    use std::io::Write;
+    let mut stdout = std::io::stdout();
+    match stdout
+        .write_all(text.as_bytes())
+        .and_then(|()| stdout.flush())
+    {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+            eprintln!("{BIN}: plan-panel: write: {e}");
+            ExitCode::from(1)
+        }
+        _ => ExitCode::SUCCESS,
+    }
+}
+
+fn run_plan_panel_seats(
+    operands: &[&String],
+    proposing: bool,
+    round: Option<String>,
+    brief: bool,
+    terms: Option<String>,
+    other_mode_flags: bool,
+) -> ExitCode {
+    let usage = |why: &str| {
+        eprint!("{BIN}: plan-panel: {why}\n\n{PLAN_PANEL_USAGE}");
+        ExitCode::from(2)
+    };
+    if proposing || other_mode_flags {
+        return usage(
+            "--seats excludes --code-review, --write-comment, --adds, --repos, -C and --base",
+        );
+    }
+    if terms.is_some() && !brief {
+        return usage("--terms needs --brief");
+    }
+    let round = match round.as_deref() {
+        None => None,
+        Some("1") => Some(1u8),
+        Some("2") => Some(2u8),
+        Some(other) => {
+            return usage(&format!(
+                "--round {other}: only 1 or 2 (there is no round 3)"
+            ))
+        }
+    };
+    if let Some(flag) = operands.iter().find(|o| o.len() > 1 && o.starts_with('-')) {
+        return usage(&format!("unknown option {flag}"));
+    }
+    let [file] = operands else {
+        return usage("plan-panel takes one plan file");
+    };
+    let path = std::path::Path::new(file.as_str());
+    let text = match code_review::read_plan(path) {
+        Ok(text) => text,
+        Err(why) => {
+            eprintln!("{BIN}: {why}");
+            return ExitCode::from(1);
+        }
+    };
+    let panel = match plan_review::panel(path) {
+        Ok(p) => p,
+        Err(why) => {
+            eprintln!("{BIN}: {why}");
+            return ExitCode::from(1);
+        }
+    };
+    if let Some(note) = &panel.id_note {
+        eprintln!("{BIN}: plan-panel: {note}");
+    }
+    if panel.needed.is_empty() {
+        eprintln!(
+            "{BIN}: plan-panel: panel={}: no seat needs a review",
+            panel.mode
+        );
+        return ExitCode::SUCCESS;
+    }
+    let Some(round) = round else {
+        let suggest = if panel.mode == "full" { 1 } else { 2 };
+        println!("{{\"open\":\"round\",\"suggest\":{suggest}}}");
+        eprintln!("{BIN}: plan-panel: the round is yours: rerun with `{BIN} plan-panel --seats --round {suggest} {file}`");
+        return ExitCode::from(3);
+    };
+    if brief && terms.is_none() {
+        println!("{{\"open\":\"terms\"}}");
+        eprintln!("{BIN}: plan-panel: the plan's key terms are yours: rerun with `{BIN} plan-panel --seats --round {round} --brief --terms \"<words>\" {file}`");
+        return ExitCode::from(3);
+    }
+    let mut out = String::new();
+    if brief {
+        eprintln!("{BIN}: plan-panel: brief: gathering decisions");
+        match plan_seats::brief(
+            &text,
+            &panel,
+            &panel_header(&panel),
+            terms.as_deref().unwrap_or(""),
+        ) {
+            Ok((b, gaps)) => {
+                for gap in gaps {
+                    eprintln!("{BIN}: plan-panel: {gap}");
+                }
+                out.push_str(&b);
+            }
+            Err(why) => {
+                eprintln!("{BIN}: plan-panel: {why}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+    match plan_seats::seats(path, &text, &panel, round, brief) {
+        Ok(s) => out.push_str(&s),
+        Err(why) => {
+            eprintln!("{BIN}: plan-panel: {why}");
+            return ExitCode::from(1);
+        }
+    }
+    write_stdout(&out)
 }
 
 /// `plan-panel --write-comment`: the machine comment, written (see
@@ -3454,11 +3611,20 @@ fn run_plan_panel(args: &[OsString]) -> ExitCode {
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    if args.iter().any(|a| a == "--help" || a == "-h") {
+    // A value that follows a value-taking flag (`--terms -h`) is not a request for help.
+    let asks_help = args.iter().enumerate().any(|(i, a)| {
+        (a == "--help" || a == "-h")
+            && !(i > 0
+                && ["-C", "--base", "--repos", "--adds", "--round", "--terms"]
+                    .contains(&args[i - 1].as_str()))
+    });
+    if asks_help {
         print!("{PLAN_PANEL_USAGE}");
         return ExitCode::SUCCESS;
     }
     let mut proposing = false;
+    let (mut seats, mut brief) = (false, false);
+    let (mut round_flag, mut terms_flag): (Option<String>, Option<String>) = (None, None);
     let mut writing = false;
     let mut adds_flag: Option<String> = None;
     let (mut branch_dir, mut branch_base): (Option<String>, Option<String>) = (None, None);
@@ -3472,6 +3638,14 @@ fn run_plan_panel(args: &[OsString]) -> ExitCode {
             proposing = true;
             continue;
         }
+        if word == "--seats" {
+            seats = true;
+            continue;
+        }
+        if word == "--brief" {
+            brief = true;
+            continue;
+        }
         if word == "--write-comment" {
             writing = true;
             continue;
@@ -3483,7 +3657,7 @@ fn run_plan_panel(args: &[OsString]) -> ExitCode {
                 _ => (word, None),
             },
         };
-        if flag != "-C" && flag != "--base" && flag != "--repos" && flag != "--adds" {
+        if !["-C", "--base", "--repos", "--adds", "--round", "--terms"].contains(&flag) {
             operands.push(&args[i - 1]);
             continue;
         }
@@ -3498,14 +3672,38 @@ fn run_plan_panel(args: &[OsString]) -> ExitCode {
                 value.clone()
             }
         };
-        if flag == "-C" {
-            branch_dir = Some(value);
-        } else if flag == "--repos" {
-            repos_flag = Some(value);
-        } else if flag == "--adds" {
-            adds_flag = Some(value);
-        } else {
-            branch_base = Some(value);
+        match flag {
+            "-C" => branch_dir = Some(value),
+            "--repos" => repos_flag = Some(value),
+            "--adds" => adds_flag = Some(value),
+            "--round" => round_flag = Some(value),
+            "--terms" => terms_flag = Some(value),
+            _ => branch_base = Some(value),
+        }
+    }
+    if seats {
+        let other_mode_flags = branch_dir.is_some()
+            || branch_base.is_some()
+            || repos_flag.is_some()
+            || adds_flag.is_some()
+            || writing;
+        return run_plan_panel_seats(
+            &operands,
+            proposing,
+            round_flag,
+            brief,
+            terms_flag,
+            other_mode_flags,
+        );
+    }
+    for (given, flag) in [
+        (round_flag.is_some(), "--round"),
+        (brief, "--brief"),
+        (terms_flag.is_some(), "--terms"),
+    ] {
+        if given {
+            eprint!("{BIN}: plan-panel: {flag} needs --seats\n\n{PLAN_PANEL_USAGE}");
+            return ExitCode::from(2);
         }
     }
     if proposing && writing {
