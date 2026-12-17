@@ -1,0 +1,318 @@
+//! `plan-panel --seats` and `--brief`: the seat prompts of a panel round and
+//! the shared brief, as text. Nothing here judges: the round and the brief's
+//! key terms are the caller's, and a missing one is an open choice the caller
+//! prints, never a guess.
+
+use std::ffi::OsStr;
+use std::path::Path;
+use std::time::Duration;
+
+use crate::bounded_run::run_bounded_for;
+
+use crate::plan_review::{self, Panel, SliceFor};
+
+/// The fixed tail of a round-1 prompt.
+pub const TAIL_ROUND_1: &str = "Read the plan at the block's path. Open at most 10 more files or 1,500 lines. Follow your output contract.";
+/// The line a round-2 prompt adds after the fixed tail: what the verb cannot
+/// print is named.
+pub const TAIL_ROUND_2: &str = "Add: that reviewer's round-1 findings and the diff of the plan since round 1. Answer resolved / not resolved / new blocker for each.";
+/// The deadline of each external command of the brief.
+const DEADLINE: Duration = Duration::from_secs(10);
+/// The most decision keys the brief resolves.
+const MAX_KEYS: usize = 20;
+/// The largest file whose lines the brief counts.
+const MAX_COUNTED_BYTES: u64 = 1 << 20;
+
+/// The deadline of one command: tests shorten it through the environment.
+fn deadline() -> Duration {
+    std::env::var(greenbelay_guard::env_var!("BRIEF_DEADLINE_MS"))
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .map(Duration::from_millis)
+        .unwrap_or(DEADLINE)
+}
+
+/// A line that would pass for a seat header is indented, so a splitter sees
+/// only the verb's own headers.
+fn defuse(text: &str) -> String {
+    let mut out = String::new();
+    for line in text.lines() {
+        if line.starts_with("=== ") && line.ends_with(" ===") {
+            out.push_str("  ");
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+/// The line where the shared brief goes in a seat prompt.
+pub const BRIEF_SLOT: &str = "{shared brief}";
+
+/// The lines under `Your slice:` and the block of one seat, as `plan-sha
+/// --block` prints them for it.
+fn seat_block(
+    path: &Path,
+    text: &str,
+    sha: &str,
+    role: &str,
+    sliced: bool,
+) -> Result<Vec<String>, String> {
+    let lang = role.strip_prefix("lang:");
+    let cut = if sliced {
+        match plan_review::slice_for(text, role).map_err(|e| e.to_string())? {
+            SliceFor::Slice(s) => Some(s),
+            SliceFor::WholeBody(_) => None,
+        }
+    } else {
+        None
+    };
+    let mut out = vec![plan_review::block(
+        path,
+        sha,
+        lang,
+        cut.as_ref().map(|s| s.sha.as_str()),
+    )];
+    if let Some(s) = &cut {
+        out.push(plan_review::slice_note(&s.kept));
+    }
+    Ok(out)
+}
+
+/// One section per seat the panel needs, in the order `plan-panel` lists them.
+pub fn seats(
+    plan_file: &Path,
+    text: &str,
+    panel: &Panel,
+    round: u8,
+    with_brief: bool,
+) -> Result<String, String> {
+    let path = plan_review::real(plan_file);
+    let mut out = String::new();
+    for role in &panel.needed {
+        let sliced = panel.sliced.contains(role);
+        let mut head = match plan_review::agent_for(role) {
+            (agent, Some(lang)) => format!("{agent} --lang {lang}"),
+            (agent, None) => agent,
+        };
+        if sliced {
+            head.push_str(&format!(" --slice {role}"));
+        }
+        out.push_str(&format!("=== {head} ===\n"));
+        for line in seat_block(&path, text, &panel.sha, role, sliced)? {
+            out.push_str(&line);
+            out.push('\n');
+        }
+        out.push_str(&format!("Round {round}.\n"));
+        if with_brief {
+            out.push_str(BRIEF_SLOT);
+            out.push('\n');
+        }
+        out.push_str(TAIL_ROUND_1);
+        out.push('\n');
+        if round == 2 {
+            out.push_str(TAIL_ROUND_2);
+            out.push('\n');
+        }
+    }
+    Ok(out)
+}
+
+/// One unavailable source: its line in the brief, and the same on stderr.
+struct Gaps(Vec<String>);
+
+impl Gaps {
+    fn line(&mut self, source: &str, why: impl std::fmt::Display) -> String {
+        let line = format!("unavailable: {source}: {why}");
+        self.0.push(line.clone());
+        format!("{line}\n")
+    }
+}
+
+/// An argv spawn with no shell, stdin null and a deadline; the first stderr
+/// line is the reason a non-zero exit gives.
+fn run(program: &OsStr, dir: &Path, args: &[&str]) -> Result<String, String> {
+    let name = program.to_string_lossy();
+    let a =
+        run_bounded_for(program, &name, dir, args, &[], deadline()).map_err(|e| e.to_string())?;
+    if !a.status.success() {
+        return Err(format!(
+            "{}: {}",
+            a.status,
+            a.stderr.lines().next().unwrap_or("").trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&a.stdout).into_owned())
+}
+
+fn greentopo_program() -> std::ffi::OsString {
+    std::env::var_os(greenbelay_guard::env_var!("GREENTOPO"))
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| "greentopo".into())
+}
+
+/// The keys of a `greentopo relevant` ranking, in its order: the lines that
+/// start with a score and then a key.
+fn ranked_keys(out: &str) -> Vec<String> {
+    out.lines()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            let (score, key) = (w.next()?, w.next()?);
+            score.parse::<f64>().ok()?;
+            Some(key.to_string())
+        })
+        .collect()
+}
+
+/// The decisions block: the first verdict line of each key `relevant` names.
+fn decisions(dir: &Path, query: &str, gaps: &mut Gaps) -> String {
+    let program = greentopo_program();
+    let keys = match run(&program, dir, &["relevant", "--top", "5", "--text", query]) {
+        Ok(o) => ranked_keys(&o),
+        Err(why) => return gaps.line("greentopo relevant", why),
+    };
+    if keys.is_empty() {
+        return "none named\n".to_string();
+    }
+    let mut out = String::new();
+    let more_keys = keys.len() > MAX_KEYS;
+    for key in keys.into_iter().take(MAX_KEYS) {
+        match run(&program, dir, &["resolve", &key]) {
+            Ok(o) => {
+                let line = o.lines().next().unwrap_or("").trim();
+                let cut: String = line.chars().take(400).collect();
+                let more = if cut.len() < line.len() { " …" } else { "" };
+                out.push_str(&format!("- {key}: {cut}{more}\n"));
+            }
+            Err(why) => out.push_str(&gaps.line(&format!("greentopo resolve {key}"), why)),
+        }
+    }
+    if more_keys {
+        out.push_str(&gaps.line("greentopo relevant", "truncated"));
+    }
+    out
+}
+
+/// A path the plan names that stays inside its repository.
+fn inside(p: &str) -> bool {
+    let path = Path::new(p);
+    path.is_relative()
+        && !path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+}
+
+/// The shared brief, a function of the plan, the repositories' `origin/HEAD`
+/// and greentopo's answers. A source that cannot be read is one
+/// `unavailable:` line, also returned in the second part for stderr.
+pub fn brief(
+    text: &str,
+    panel: &Panel,
+    header: &str,
+    terms: &str,
+) -> Result<(String, Vec<String>), String> {
+    let meta = plan_review::meta(text)?;
+    let root = plan_review::root();
+    let dirs: Vec<(String, std::path::PathBuf)> = meta
+        .repos
+        .iter()
+        .map(|r| {
+            let dir = match &root {
+                Some(root) => plan_review::locate(root, r),
+                None => std::path::PathBuf::from(r),
+            };
+            (r.clone(), dir)
+        })
+        .collect();
+    let mut gaps = Gaps(Vec::new());
+    let mut out = format!("Panel: {header}\n");
+    for (name, dir) in &dirs {
+        out.push_str(&format!("Top level of {name} (origin/HEAD):\n"));
+        match run(
+            OsStr::new("git"),
+            dir,
+            &["ls-tree", "--name-only", "origin/HEAD"],
+        ) {
+            Ok(o) => out.push_str(&format!("{}\n", o.lines().collect::<Vec<_>>().join(" "))),
+            Err(why) => out.push_str(&gaps.line(&format!("git ls-tree {name}"), why)),
+        }
+    }
+    let title = plan_review::title(text).unwrap_or_default();
+    let query = format!("{title} {terms}");
+    let first = dirs
+        .first()
+        .map(|(_, d)| d.as_path())
+        .unwrap_or(Path::new("."));
+    out.push_str("Decisions the plan bears on (greentopo):\n");
+    out.push_str(&decisions(first, query.trim(), &mut gaps));
+    out.push_str("Files the plan names, with line counts:\n");
+    let named = crate::file_types::named_paths(text);
+    if named.is_empty() {
+        out.push_str("none named\n");
+    }
+    for p in &named {
+        out.push_str(&count_lines(p, &dirs, &meta.repos, &mut gaps));
+    }
+    if panel.classes.iter().any(|c| c == "ui") && design_lookup_installed() {
+        out.push_str("Design lookup: run the design-system-lookup agent once on the plan and add its design-lookup block to every seat.\n");
+    }
+    Ok((format!("=== shared brief ===\n{}", defuse(&out)), gaps.0))
+}
+
+fn design_lookup_installed() -> bool {
+    std::env::var_os("HOME").is_some_and(|h| {
+        Path::new(&h)
+            .join(".claude/agents/design-system-lookup.md")
+            .is_file()
+    })
+}
+
+/// The line count of one named file, read only inside the repositories.
+fn count_lines(
+    p: &str,
+    dirs: &[(String, std::path::PathBuf)],
+    repos: &[String],
+    gaps: &mut Gaps,
+) -> String {
+    if !inside(p) {
+        return gaps.line("file", format!("{p}: outside repository"));
+    }
+    for (name, dir) in dirs {
+        let f = dir.join(p);
+        let (Ok(real), Ok(base)) = (f.canonicalize(), dir.canonicalize()) else {
+            continue;
+        };
+        if !real.starts_with(&base) {
+            return gaps.line("file", format!("{p}: outside repository"));
+        }
+        let Ok(meta) = std::fs::metadata(&real) else {
+            continue;
+        };
+        if meta.len() > MAX_COUNTED_BYTES {
+            return gaps.line("file", format!("{name}/{p}: truncated"));
+        }
+        if let Ok(b) = std::fs::read(&real) {
+            let n = b.iter().filter(|c| **c == b'\n').count()
+                + usize::from(b.last().is_some_and(|c| *c != b'\n'));
+            return format!("{name}/{p}: {n} lines\n");
+        }
+    }
+    format!("{p}: not found in {}\n", repos.join(", "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::defuse;
+
+    #[test]
+    fn a_line_that_looks_like_a_seat_header_is_indented() {
+        assert_eq!(defuse("=== x ===\nok\n"), "  === x ===\nok\n");
+        assert_eq!(defuse("a === b\n"), "a === b\n");
+    }
+
+    #[test]
+    fn only_a_path_inside_the_repository_is_read() {
+        assert!(super::inside("src/main.rs"));
+        assert!(!super::inside("../outside.rs"));
+        assert!(!super::inside("/etc/passwd"));
+    }
+}
