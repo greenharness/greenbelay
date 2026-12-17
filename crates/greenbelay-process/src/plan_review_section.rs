@@ -8,7 +8,7 @@
 //! The section is outside `plan-sha`, so the body sha is the same before and
 //! after, and the machine comment stays the last line.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -31,7 +31,7 @@ Fill the `📍` counts line and the `**Verdicts:**` line of the plan's
 ledger. An existing line is replaced in place; a missing one is inserted
 (`📍` after the Decide line, else after a `⚠ unreviewed` line, else after the
 heading; `**Verdicts:**` after the Changed-by line, else after `📍`). Nothing
-else in the file changes, so the plan's body hash (`plan-sha`) is the same before and after.
+else in the file changes, so the plan's body is unchanged and its review stays bound.
 
 The Decide and Changed-by lines are yours: the verb never writes them. When one
 is missing, or the `next:` action is unknown, stdout is one JSON line,
@@ -125,7 +125,7 @@ fn gather(rows: &[Value], plan_id: Option<&str>, plan_path: &str) -> Result<Ledg
     }
     // Carried: the latest note per finding, keyed by its reviewer's agent id
     // and number (so each round counts apart), in ledger order.
-    let agents: std::collections::BTreeSet<&str> = reviews
+    let agents: BTreeSet<&str> = reviews
         .iter()
         .filter_map(|r| str_field(r, "agent_id"))
         .collect();
@@ -135,7 +135,7 @@ fn gather(rows: &[Value], plan_id: Option<&str>, plan_path: &str) -> Result<Ledg
         let Some(agent) = str_field(r, "agent_id").filter(|a| agents.contains(a)) else {
             continue;
         };
-        if is_outcome_schema(schema) {
+        if is_outcome_schema(schema) && mine(r) {
             let listed = r.get("findings").and_then(|f| f.as_array());
             for f in listed.into_iter().flatten() {
                 if let Some(n) = f.get("n").and_then(|n| n.as_u64()) {
@@ -144,6 +144,7 @@ fn gather(rows: &[Value], plan_id: Option<&str>, plan_path: &str) -> Result<Ledg
                 }
             }
         } else if is_disposition_schema(schema) {
+            // A disposition row has no plan id: its agent id ties it to the plan.
             if let Some(n) = r.get("n").and_then(|n| n.as_u64()) {
                 // A disposition row without a note clears an earlier one.
                 let carried = str_field(r, "note").is_some_and(is_carried);
@@ -213,8 +214,7 @@ fn panel_line(
         if let Some(action) = next {
             parts.push(format!("next: {action}"));
         }
-        let models: std::collections::BTreeSet<&str> =
-            seats.iter().map(|(_, m)| m.as_str()).collect();
+        let models: BTreeSet<&str> = seats.iter().map(|(_, m)| m.as_str()).collect();
         let roles = if models.len() == 1 && !models.contains("") {
             format!(
                 "{} ({})",
@@ -456,7 +456,6 @@ fn write_atomic(
         std::fs::rename(&tmp, path).map_err(io(&format!("cannot replace {}", path.display())))
     })();
     if result.is_err() {
-        // The error is the one reported; a temp file left behind is harmless.
         let _ = std::fs::remove_file(&tmp); // cleanup after the reported error
     }
     result.map(|()| true)
@@ -476,7 +475,7 @@ pub fn run(args: &[OsString]) -> (String, ExitCode) {
     let mut it = args.iter().map(|a| a.to_string_lossy().into_owned());
     while let Some(a) = it.next() {
         if operands_only || !a.starts_with('-') || a == "-" {
-            if a == "-" {
+            if a == "-" && !operands_only {
                 return usage("stdin is never read: name the plan file");
             }
             if plan.replace(a.clone()).is_some() {
@@ -535,7 +534,7 @@ pub fn run(args: &[OsString]) -> (String, ExitCode) {
     let verdicts = verdict_line(&ledger, &counts);
     let Some(spliced) = splice(&original, &panel, &verdicts) else {
         return fail(&format!(
-            "{} has no `## Review panel` heading; add the section under the title (plan-review skill, step 0)",
+            "{} has no `## Review panel` heading; add a `## Review panel` section under the title",
             given.display()
         ));
     };
@@ -558,10 +557,13 @@ pub fn run(args: &[OsString]) -> (String, ExitCode) {
         return (String::new(), ExitCode::SUCCESS);
     }
     let keys: Vec<&str> = open.iter().map(|o| o.key()).collect();
-    eprintln!(
-        "{name}: {status}; still yours to give: {} (the Decide and Changed-by lines, and `--next <action>`)",
-        keys.join(", ")
-    );
+    eprintln!("{name}: {status}");
+    let hint = if open.contains(&Open::Next) {
+        "; for next, pass --next <action>"
+    } else {
+        ""
+    };
+    eprintln!("still yours to give: {}{hint}", keys.join(", "));
     let out = format!("{}\n", serde_json::json!({ "open": keys }));
     (out, ExitCode::SUCCESS)
 }

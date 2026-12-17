@@ -219,3 +219,40 @@ fn it_refuses_a_plan_it_cannot_fill() {
         assert_eq!(w.section(bad).status.code(), Some(2), "{bad:?}");
     }
 }
+
+#[test]
+fn it_writes_through_a_symlink_and_reads_its_arguments_like_a_posix_tool() {
+    let w = World::new("posix");
+    w.ledger(&recorded());
+    let link = w.root.join("link.md");
+    std::os::unix::fs::symlink(&w.plan, &link).unwrap();
+    let out = w
+        .bin()
+        .args(["plan-review", "section", "--"])
+        .arg(&link)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "the link survives"
+    );
+    assert!(w.text().contains("**Verdicts:** 1 approve"), "{}", w.text());
+    let stdin = w
+        .bin()
+        .args(["plan-review", "section", "-"])
+        .output()
+        .unwrap();
+    assert_eq!(stdin.status.code(), Some(2));
+    assert!(stderr(&stdin).contains("stdin is never read"));
+    let help = w
+        .bin()
+        .args(["plan-review", "section", "-h"])
+        .output()
+        .unwrap();
+    assert_eq!(help.status.code(), Some(0));
+    assert!(stdout(&help).contains("Exit codes:"));
+}

@@ -145,6 +145,11 @@ pub fn run(args: &[OsString]) -> (String, ExitCode) {
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
+    // `section` reads its own arguments, `--help` included.
+    if args.first().map(String::as_str) == Some("section") {
+        let rest: Vec<OsString> = args[1..].iter().map(OsString::from).collect();
+        return crate::plan_review_section::run(&rest);
+    }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         return (USAGE.to_string(), ExitCode::SUCCESS);
     }
@@ -156,10 +161,6 @@ pub fn run(args: &[OsString]) -> (String, ExitCode) {
     match it.next().map(String::as_str) {
         Some("record") => {}
         Some("stats") => return run_stats(&args[1..]),
-        Some("section") => {
-            let rest: Vec<OsString> = args[1..].iter().map(OsString::from).collect();
-            return crate::plan_review_section::run(&rest);
-        }
         _ => return usage("plan-review takes one verb: record, section or stats"),
     }
     let mut plan: Option<&String> = None;
