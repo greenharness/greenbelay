@@ -3164,6 +3164,16 @@ fn a_role_outside_the_top_round_an_alias_and_an_empty_list_are_usage_errors() {
         &world,
         &transcript,
         &plan,
+        &[
+            "--accept", "unix#1", "--note", "unix#1=a", "--note", "unix#1=b",
+        ],
+    );
+    assert_eq!(code, Some(2), "{err}");
+    assert!(err.contains("given twice"), "{err}");
+    let (_, err, code) = record_with(
+        &world,
+        &transcript,
+        &plan,
         &["--accept", "unix#1", "--reject", "plan-review-unix#1"],
     );
     assert_eq!(code, Some(2), "{err}");

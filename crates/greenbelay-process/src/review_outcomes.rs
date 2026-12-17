@@ -415,7 +415,7 @@ fn record_flagged(
                 valid.join(", ")
             )));
         }
-        if available[&key].0.is_none() {
+        if matches!(available.get(&key), Some((None, _))) {
             return Ok(Flagged::Usage(format!(
                 "{tok} has no readable severity in the reviewer's output; fix it by hand"
             )));
@@ -514,12 +514,10 @@ fn parse_findings(text: &str) -> Result<Vec<serde_json::Value>, String> {
         // `accepted with changes` is a different verdict, not a reason.
         let reason = d[word.len()..].trim_start_matches([':', ' ']);
         if DISPOSITIONS.contains(&word) && !reason.is_empty() && !reason.starts_with("with ") {
-            let note = d[word.len()..].trim_start_matches([':', ' ']).to_string();
+            let note = reason.to_string();
             eprintln!("{BIN}: read disposition \"{d}\" as {word}; the rest is kept as its note");
             f["disposition"] = word.into();
-            if !note.is_empty() {
-                f["note"] = note.into();
-            }
+            f["note"] = note.into();
         }
     }
     for (i, f) in list.iter().enumerate() {
@@ -2607,7 +2605,12 @@ mod tests {
         .unwrap();
         assert_eq!(ok[0]["disposition"], "rejected");
         assert_eq!(ok[0]["note"], "duplicate of tui#2");
-        for bad in ["accepted-with-changes", "Accepted", "maybe: accepted"] {
+        for bad in [
+            "accepted-with-changes",
+            "accepted with changes",
+            "Accepted",
+            "maybe: accepted",
+        ] {
             let json = format!(r#"[{{"role":"unix","severity":"low","disposition":"{bad}"}}]"#);
             assert!(super::parse_findings(&json).is_err(), "{bad}");
         }
