@@ -56,9 +56,9 @@ One `end` instant is shared by every command of the brief.
 
 ## Implementation review
 
-- implementation-review: approve-with-changes; phase ticked, first-key assertion and `0` knob test added (fixed).
-- backend: approve-with-changes; assertions tightened, knob tests added; stub orphan `sleep` is run_bounded_for's reap (t30), deliberate: unchanged.
-- lang:rust: approve-with-changes; huge knob clamped to the ceiling, `TOTAL_EXCEEDED` const, comment rewrapped (fixed).
+- implementation-review: r1 approve-with-changes (phase tick, first-key assertion, `0` knob test: fixed); Delta and confirming Delta approve-with-changes, names renamed (fixed); `&mut Gaps` parameter predates the branch, `deliberate: pre-existing`.
+- backend: r1 approve-with-changes, fixed; Delta approve. Orphan stub `sleep` is `run_bounded_for`'s reap, `deliberate: t30`.
+- lang:rust: r1 approve-with-changes (huge knob clamped, const, rewrap: fixed); Delta approve.
 
 ## Full reviews (reference)
 

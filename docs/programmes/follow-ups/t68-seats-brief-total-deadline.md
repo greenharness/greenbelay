@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -28,3 +28,9 @@ A PR that bounds the whole brief, with a test where a stub greentopo hangs
 on every resolve and the brief still ends within the total deadline, each
 missed key reported as a gap. Or a closing note that says why the 10 s per
 command is enough.
+
+## Resolution
+
+gist: `plan-panel --seats --brief` now has one 30 s total deadline (`GREENBELAY_BRIEF_TOTAL_DEADLINE_MS` shortens it in tests, clamped to 30 s): each command's 10 s is cut to what is left, and a source reached after it is spent is `unavailable: <source>: total deadline exceeded`; a hanging-resolve test pins it.
+
+The command in flight when the total runs out reports its own timeout text; every later key is not tried. A spent deadline spawns nothing. See `docs/plans/2026-12-17-seats-brief-total-deadline.md`.
