@@ -5,7 +5,7 @@
 
 use std::ffi::OsStr;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::bounded_run::run_bounded_for;
 
@@ -18,6 +18,11 @@ pub const TAIL_ROUND_1: &str = "Read the plan at the block's path. Open at most 
 pub const TAIL_ROUND_2: &str = "Add: that reviewer's round-1 findings and the diff of the plan since round 1. Answer resolved / not resolved / new blocker for each.";
 /// The deadline of each external command of the brief.
 const DEADLINE: Duration = Duration::from_secs(10);
+/// The deadline of the whole brief: every command shares it, so twenty slow
+/// resolves cannot add up to minutes.
+const TOTAL_DEADLINE: Duration = Duration::from_secs(30);
+/// The reason of a source reached after the total deadline is spent.
+const TOTAL_EXCEEDED: &str = "total deadline exceeded";
 /// The most decision keys the brief resolves.
 const MAX_KEYS: usize = 20;
 /// The largest file whose lines the brief counts.
@@ -30,6 +35,17 @@ fn deadline() -> Duration {
         .and_then(|v| v.parse().ok())
         .map(Duration::from_millis)
         .unwrap_or(DEADLINE)
+}
+
+/// The total deadline of the brief: tests shorten it through the environment.
+fn total_deadline() -> Duration {
+    std::env::var(greenbelay_guard::env_var!("BRIEF_TOTAL_DEADLINE_MS"))
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .map(Duration::from_millis)
+        .unwrap_or(TOTAL_DEADLINE)
+        // The knob only shortens: a huge value would overflow the `Instant`.
+        .min(TOTAL_DEADLINE)
 }
 
 /// A line that would pass for a seat header is indented, so a splitter sees
@@ -131,20 +147,25 @@ impl Gaps {
     }
 }
 
-/// An argv spawn with no shell, stdin null and a deadline; the first stderr
-/// line is the reason a non-zero exit gives.
-fn run(program: &OsStr, dir: &Path, args: &[&str]) -> Result<String, String> {
+/// An argv spawn with no shell, stdin null and a deadline: the command's own,
+/// cut to what is left of the brief's total `end`. The first stderr line is
+/// the reason a non-zero exit gives.
+fn run(program: &OsStr, dir: &Path, args: &[&str], end: Instant) -> Result<String, String> {
     let name = program.to_string_lossy();
-    let a =
-        run_bounded_for(program, &name, dir, args, &[], deadline()).map_err(|e| e.to_string())?;
-    if !a.status.success() {
+    let left = end.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(TOTAL_EXCEEDED.to_string());
+    }
+    let ran = run_bounded_for(program, &name, dir, args, &[], deadline().min(left))
+        .map_err(|e| e.to_string())?;
+    if !ran.status.success() {
         return Err(format!(
             "{}: {}",
-            a.status,
-            a.stderr.lines().next().unwrap_or("").trim()
+            ran.status,
+            ran.stderr.lines().next().unwrap_or("").trim()
         ));
     }
-    Ok(String::from_utf8_lossy(&a.stdout).into_owned())
+    Ok(String::from_utf8_lossy(&ran.stdout).into_owned())
 }
 
 fn greentopo_program() -> std::ffi::OsString {
@@ -167,7 +188,7 @@ fn ranked_keys(out: &str) -> Vec<String> {
 }
 
 /// The decisions block: the first verdict line of each key `relevant` names.
-fn decisions(dir: &Path, query: &str, gaps: &mut Gaps) -> String {
+fn decisions(dir: &Path, query: &str, gaps: &mut Gaps, end: Instant) -> String {
     let program = greentopo_program();
     let relevant_said = match run(
         &program,
@@ -179,6 +200,7 @@ fn decisions(dir: &Path, query: &str, gaps: &mut Gaps) -> String {
             "--text",
             query,
         ],
+        end,
     ) {
         Ok(o) => o,
         Err(why) => return gaps.line("greentopo relevant", why),
@@ -195,7 +217,7 @@ fn decisions(dir: &Path, query: &str, gaps: &mut Gaps) -> String {
     let mut out = String::new();
     let more_keys = keys.len() > MAX_KEYS;
     for key in keys.into_iter().take(MAX_KEYS) {
-        match run(&program, dir, &["resolve", &key]) {
+        match run(&program, dir, &["resolve", &key], end) {
             Ok(o) => {
                 let line = o.lines().next().unwrap_or("").trim();
                 let cut: String = line.chars().take(400).collect();
@@ -223,8 +245,9 @@ fn inside(p: &str) -> bool {
 }
 
 /// The shared brief, a function of the plan, the repositories' `origin/HEAD`
-/// and greentopo's answers. A source that cannot be read is one
-/// `unavailable:` line, also returned in the second part for stderr.
+/// and greentopo's answers, all within one total deadline. A source that
+/// cannot be read is one `unavailable:` line, also returned in the second part
+/// for stderr.
 pub fn brief(
     text: &str,
     panel: &Panel,
@@ -245,6 +268,7 @@ pub fn brief(
         })
         .collect();
     let mut gaps = Gaps(Vec::new());
+    let end = Instant::now() + total_deadline();
     let mut out = format!("Panel: {header}\n");
     for (name, dir) in &dirs {
         out.push_str(&format!("Top level of {name} (origin/HEAD):\n"));
@@ -252,6 +276,7 @@ pub fn brief(
             OsStr::new("git"),
             dir,
             &["ls-tree", "--name-only", "origin/HEAD"],
+            end,
         ) {
             Ok(o) => out.push_str(&format!("{}\n", o.lines().collect::<Vec<_>>().join(" "))),
             Err(why) => out.push_str(&gaps.line(&format!("git ls-tree {name}"), why)),
@@ -264,7 +289,7 @@ pub fn brief(
         .map(|(_, d)| d.as_path())
         .unwrap_or(Path::new("."));
     out.push_str("Decisions the plan bears on (greentopo):\n");
-    out.push_str(&decisions(first, query.trim(), &mut gaps));
+    out.push_str(&decisions(first, query.trim(), &mut gaps, end));
     out.push_str("Files the plan names, with line counts:\n");
     let named = crate::file_types::named_paths(text);
     if named.is_empty() {
@@ -330,6 +355,18 @@ fn count_lines(
 #[cfg(test)]
 mod tests {
     use super::defuse;
+
+    #[test]
+    fn a_spent_total_deadline_spawns_nothing() {
+        let past = std::time::Instant::now();
+        let got = super::run(
+            std::ffi::OsStr::new("/nonexistent/never-spawned"),
+            std::path::Path::new("."),
+            &[],
+            past,
+        );
+        assert_eq!(got, Err(super::TOTAL_EXCEEDED.to_string()));
+    }
 
     #[test]
     fn a_line_that_looks_like_a_seat_header_is_indented() {

@@ -398,6 +398,108 @@ fn an_absent_or_hung_source_is_a_gap_and_never_a_failure() {
 }
 
 #[test]
+fn a_greentopo_that_hangs_on_every_resolve_ends_within_the_total_deadline() {
+    let world = World::new("total");
+    world.rust_cli();
+    let plan = world.plan("p.md", BODY);
+    // `relevant` answers at once; each `resolve` would take its whole 10 s.
+    let hang = world.stub_greentopo("[ \"$1\" = resolve ] && sleep 20");
+    let started = std::time::Instant::now();
+    let output = world
+        .bin()
+        .env("GREENBELAY_GREENTOPO", &hang)
+        .env("GREENBELAY_BRIEF_TOTAL_DEADLINE_MS", "1000")
+        .args([
+            "plan-panel",
+            "--seats",
+            "--round",
+            "1",
+            "--brief",
+            "--terms",
+            "x",
+        ])
+        .arg(&plan)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(8),
+        "{:?}",
+        started.elapsed()
+    );
+    let text = out(&output);
+    for key in ["k.one", "k.two"] {
+        assert!(
+            text.contains(&format!("unavailable: greentopo resolve {key}: ")),
+            "{text}"
+        );
+        assert!(
+            err(&output).contains(&format!("unavailable: greentopo resolve {key}: ")),
+            "{}",
+            err(&output)
+        );
+    }
+    let line = |key: &str| {
+        text.lines()
+            .find(|l| l.starts_with(&format!("unavailable: greentopo resolve {key}: ")))
+            .unwrap_or_default()
+            .to_string()
+    };
+    // The command in flight at the total reports its own timeout; later ones are not tried.
+    assert!(
+        line("k.one").starts_with("unavailable: greentopo resolve k.one: "),
+        "{text}"
+    );
+    assert!(!line("k.one").contains("total deadline exceeded"), "{text}");
+    assert_eq!(
+        line("k.two"),
+        "unavailable: greentopo resolve k.two: total deadline exceeded",
+        "{text}"
+    );
+}
+
+#[test]
+fn a_zero_or_huge_total_deadline_knob_is_a_gap_or_the_ceiling_and_never_a_panic() {
+    let world = World::new("total0");
+    world.rust_cli();
+    let plan = world.plan("p.md", BODY);
+    let stub = world.stub_greentopo("");
+    let run = |ms: &str| {
+        world
+            .bin()
+            .env("GREENBELAY_GREENTOPO", &stub)
+            .env("GREENBELAY_BRIEF_TOTAL_DEADLINE_MS", ms)
+            .args([
+                "plan-panel",
+                "--seats",
+                "--round",
+                "1",
+                "--brief",
+                "--terms",
+                "x",
+            ])
+            .arg(&plan)
+            .output()
+            .unwrap()
+    };
+    let output = run("0");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(
+        out(&output).contains("unavailable: greentopo relevant: total deadline exceeded"),
+        "{}",
+        out(&output)
+    );
+    assert!(
+        out(&output).contains("unavailable: git ls-tree tool: total deadline exceeded"),
+        "{}",
+        out(&output)
+    );
+    let output = run("18446744073709551615");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(out(&output).contains("- k.one: "), "{}", out(&output));
+}
+
+#[test]
 fn a_dash_value_for_terms_is_not_a_request_for_help_and_a_closed_pipe_is_quiet() {
     let w = World::new("pipe");
     w.rust_cli();
