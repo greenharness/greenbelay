@@ -296,3 +296,123 @@ fn finish_removes_a_squash_merged_branch_by_guarded_ref_delete() {
     assert!(!tree.exists());
     assert!(git(repo, &["branch", "--list", "feat/g"]).is_empty());
 }
+
+#[test]
+fn finish_keeps_a_tree_with_a_modified_tracked_file() {
+    let world = World::new("tracked");
+    let tree = started_with_work(&world, "t1", "feat/h");
+    merge_into_main(&world, "feat/h");
+    std::fs::write(tree.join("README.md"), "edited\n").unwrap();
+    let out = world.run(&world.root, &["finish", tree.to_str().unwrap(), "--json"]);
+    assert_eq!(code(&out), 1, "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(tree.is_dir());
+}
+
+#[test]
+fn finish_keeps_work_merged_only_in_a_local_main() {
+    let world = World::new("local-merge");
+    let tree = started_with_work(&world, "t1", "feat/i");
+    git(&world.repo, &["fetch", "-q", "origin"]);
+    git(
+        &world.repo,
+        &["merge", "-q", "--no-ff", "-m", "local", "origin/feat/i"],
+    );
+    // origin/main does not hold it: the merge was never pushed.
+    let out = world.run(&world.root, &["finish", tree.to_str().unwrap(), "--json"]);
+    assert_eq!(code(&out), 1, "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(tree.is_dir());
+}
+
+#[test]
+fn finish_leaves_a_locked_worktree_to_git() {
+    let world = World::new("locked");
+    let tree = started_with_work(&world, "t1", "feat/j");
+    merge_into_main(&world, "feat/j");
+    git(&world.repo, &["worktree", "lock", tree.to_str().unwrap()]);
+    let out = world.run(&world.root, &["finish", tree.to_str().unwrap(), "--json"]);
+    assert_eq!(code(&out), 1, "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(json(&out)["reason"], "git refused removal");
+    assert!(tree.is_dir());
+}
+
+#[test]
+fn start_refuses_a_slug_that_escapes_the_parent_directory() {
+    let world = World::new("slug");
+    let out = world.start("../evil", "feat/k", &[]);
+    assert_eq!(code(&out), 2, "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!world.top.join("evil").exists());
+}
+
+#[test]
+fn two_concurrent_starts_of_one_branch_leave_one_worktree() {
+    let world = World::new("race");
+    let first = std::thread::scope(|scope| {
+        let a = scope.spawn(|| world.start("t1", "feat/race", &[]));
+        let b = scope.spawn(|| world.start("t2", "feat/race", &[]));
+        [a.join().unwrap(), b.join().unwrap()]
+    });
+    let codes: Vec<i32> = first.iter().map(code).collect();
+    assert_eq!(codes.iter().filter(|c| **c == 0).count(), 1, "{codes:?}");
+    assert!(codes.iter().all(|c| matches!(c, 0..=2)), "{codes:?}");
+    let made = [world.tree("t1").exists(), world.tree("t2").exists()];
+    assert_eq!(made.iter().filter(|m| **m).count(), 1);
+}
+
+#[test]
+fn finish_keeps_a_worktree_a_session_owns_even_with_abandon() {
+    let world = World::new("owned");
+    let tree = started_with_work(&world, "t1", "feat/l");
+    merge_into_main(&world, "feat/l");
+    let pid = std::process::id();
+    std::fs::create_dir_all(world.top.join("sessions")).unwrap();
+    std::fs::write(
+        world.top.join("sessions").join(format!("{pid}.json")),
+        format!(
+            r#"{{"sessionId":"33333333-cccc-4ccc-8ccc-cccccccccccc","name":"owner-a","pid":{pid},"startedAt":1700000000000,"peerProtocol":1}}"#
+        ),
+    )
+    .unwrap();
+    let claim = Command::new(BIN)
+        .current_dir(&tree)
+        .args(["owner", "claim"])
+        .env("HOME", world.top.join("home"))
+        .env("CLAUDE_CONFIG_DIR", world.top.join("config"))
+        .env("GREENBELAY_HOST_SESSIONS_DIR", world.top.join("sessions"))
+        .env("GREENBELAY_TEST_CALLER_PID", std::process::id().to_string())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("XDG_STATE_HOME")
+        .output()
+        .unwrap();
+    assert!(
+        claim.status.success(),
+        "{}",
+        String::from_utf8_lossy(&claim.stderr)
+    );
+    for extra in [&[][..], &["--abandon"][..]] {
+        let mut args = vec!["finish", tree.to_str().unwrap(), "--json"];
+        args.extend_from_slice(extra);
+        let out = Command::new(BIN)
+            .current_dir(&world.root)
+            .arg("worktree")
+            .args(&args)
+            .env("HOME", world.top.join("home"))
+            .env("CLAUDE_CONFIG_DIR", world.top.join("config"))
+            .env("GREENBELAY_HOST_SESSIONS_DIR", world.top.join("sessions"))
+            .env("GREENBELAY_TEST_CALLER_PID", std::process::id().to_string())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GREENBELAY_PLAN_ROOT", &world.root)
+            .env_remove("XDG_STATE_HOME")
+            .output()
+            .unwrap();
+        assert_eq!(
+            code(&out),
+            1,
+            "{extra:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(tree.is_dir());
+    }
+}

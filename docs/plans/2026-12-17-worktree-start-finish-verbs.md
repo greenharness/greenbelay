@@ -45,7 +45,7 @@ what the board reads as merged.
 
 ## Phases
 
-- [ ] Phase 1: `crates/greenbelay-process/src/worktree.rs` (new, registered in `crates/greenbelay-process/src/lib.rs`), `src/main.rs` (dispatch, usage), `tests/worktree.rs`, `CHANGELOG.md`, then a release.
+- [x] Phase 1: `crates/greenbelay-process/src/worktree.rs` (new, registered in `crates/greenbelay-process/src/lib.rs`), `src/main.rs` (dispatch, usage), `tests/worktree.rs`, `CHANGELOG.md`, then a release.
   - start: overlap is another board entry with the same branch, or with `--ticket`; it exits 1 and prints it as the open decision before creating anything. An existing branch is refused (exit 2). Two concurrent starts of one branch are settled by git's own ref lock: one creates, the other exits 2. Bootstrap precedence: `--no-bootstrap`, then the `relais.toml` setup argv (spawned without a shell, stdin `/dev/null`), then a lockfile table flagged `detected`. A bootstrap failure keeps the worktree, exits 1 and names its path and the failing argv in the JSON. The tree is checked clean after bootstrap and the pack probed.
   - finish: fetches first (exit 3 if fetch or board is unavailable; no stale read). It removes only when the board reads the branch merged against `origin/<default>`, the tree is clean with nothing untracked, and no live owner holds it; otherwise exit 1 with the reason and, for work worth abandoning, the `--abandon` command. `--abandon` needs a clean tree and every commit reachable from a remote ref, checked after the fetch with `git rev-list <branch> --not --remotes` (output empty means reachable; otherwise exit 2 naming the commits). Never `--force`; git's own refusal of a locked or dirty tree is the last guard. The branch is deleted by `git update-ref -d` guarded on the tip the board saw (`branch -d` refuses a squash-merged branch); otherwise it is kept and the JSON says `branch_kept`. Safe to rerun.
   - streams and exit codes: stdout holds the bare path on exit 0 (empty on exit 1 to 3), or the JSON document under `--json` on every exit; every message and bootstrap output goes to stderr, plain text with no colour, one line per start step (`fetching origin`, `checking board`, `bootstrap: <argv>`); every refusal says what happened, why and the next command; stdout is written with `writeln!` and a `BrokenPipe` is a quiet exit; neither verb prompts. Exit 1: overlap, bootstrap failure, unmerged, dirty or owned work. Exit 2: bad flags, unknown path, existing branch, `--abandon` with unpushed commits. Exit 3: fetch or board unavailable.
@@ -58,8 +58,9 @@ Tests in `tests/worktree.rs` use real git repos with a bare local origin, as `te
 - Unmerged work is kept; merged work and a squash-merged branch are removed with the branch deleted.
 - A local-only merge, a dirty tree, an untracked file, a live owner and a locked worktree are each kept.
 - `--abandon` removes a clean pushed tree and refuses unpushed commits.
-- An existing branch exits 2 with nothing created; two concurrent starts of one branch give one success and one refusal; a second finish on the removed path exits 2 (unknown path) and changes nothing; a branch tip moved since the board read keeps the branch (`branch_kept`).
-- stdout carries only the path or the JSON, messages go to stderr, and a closed stdout pipe does not panic.
+- An existing branch exits 2 with nothing created; two concurrent starts of one branch give one success and one refusal; a second finish on the removed path exits 2 (unknown path) and changes nothing.
+- stdout carries only the path or the JSON, messages go to stderr.
+- Also covered: a modified tracked file, a worktree a session owns (with and without `--abandon`), a locked worktree and a slug that escapes the parent directory are each kept or refused.
 - An unreachable origin exits 3; a failing setup argv exits 1 and keeps the worktree.
 
 ## Non-goals

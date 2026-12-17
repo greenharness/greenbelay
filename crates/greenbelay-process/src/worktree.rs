@@ -19,6 +19,7 @@ use std::ffi::OsString;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::time::{Duration, Instant};
 
 const USAGE: &str = "usage:
   worktree start <repo> <slug> --branch <name> [--ticket <key>]
@@ -44,19 +45,90 @@ struct Out {
     stderr: String,
 }
 
+/// How long a fetch may take before it counts as unavailable.
+const FETCH_SECONDS: u64 = 60;
+/// How long one bootstrap argv may run.
+const SETUP_SECONDS: u64 = 600;
+
 fn run_in(dir: &Path, program: &str, args: &[&str]) -> Option<Out> {
-    let out = Command::new(program)
+    run_bounded(dir, program, args, None)
+}
+
+/// Runs a command with stdin closed and both streams captured, killing it
+/// after `limit` when one is given (exit code 124, as `timeout` does).
+fn run_bounded(dir: &Path, program: &str, args: &[&str], limit: Option<Duration>) -> Option<Out> {
+    let mut command = Command::new(program);
+    command
         .current_dir(dir)
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
-        .output()
-        .ok()?;
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if limit.is_some() && std::env::var_os("GIT_SSH_COMMAND").is_none() {
+        command.env(
+            "GIT_SSH_COMMAND",
+            "ssh -o BatchMode=yes -o ConnectTimeout=20",
+        );
+    }
+    let mut child = command.spawn().ok()?;
+    // Both pipes drain on threads, so a chatty child cannot fill one and stall.
+    let out = drain(child.stdout.take());
+    let err = drain(child.stderr.take());
+    let started = Instant::now();
+    let code = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.code().unwrap_or(-1),
+            Ok(None) if limit.is_some_and(|l| started.elapsed() > l) => {
+                let _ = child.kill(); // already gone is fine
+                let _ = child.wait();
+                break 124;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(_) => return None,
+        }
+    };
     Some(Out {
-        code: out.status.code().unwrap_or(-1),
-        stdout: String::from_utf8_lossy(&out.stdout).trim_end().to_string(),
-        stderr: String::from_utf8_lossy(&out.stderr).trim_end().to_string(),
+        code,
+        stdout: collected(out),
+        stderr: collected(err),
     })
+}
+
+fn drain<R: std::io::Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut bytes); // a broken pipe ends the read
+        }
+        bytes
+    })
+}
+
+fn collected(handle: std::thread::JoinHandle<Vec<u8>>) -> String {
+    String::from_utf8_lossy(&handle.join().unwrap_or_default())
+        .trim_end()
+        .to_string()
+}
+
+/// A git call that must succeed: its stdout, or why it did not.
+fn git_ok(dir: &Path, args: &[&str]) -> Result<String, String> {
+    match git(dir, args) {
+        Some(o) if o.code == 0 => Ok(o.stdout),
+        Some(o) => Err(format!("git {}: {}", args.join(" "), o.stderr)),
+        None => Err(format!("git {}: could not run", args.join(" "))),
+    }
+}
+
+/// `git fetch --prune origin`, bounded; the reason when it fails.
+fn fetch(dir: &Path) -> Result<(), String> {
+    let limit = Some(Duration::from_secs(FETCH_SECONDS));
+    match run_bounded(dir, "git", &["fetch", "--prune", "origin", "-q"], limit) {
+        Some(o) if o.code == 0 => Ok(()),
+        Some(o) if o.code == 124 => Err(format!("timed out after {FETCH_SECONDS}s")),
+        Some(o) => Err(o.stderr),
+        None => Err("git could not run".into()),
+    }
 }
 
 fn git(dir: &Path, args: &[&str]) -> Option<Out> {
@@ -119,7 +191,21 @@ fn parse(args: &[String]) -> Parsed {
         abandon: false,
         json: false,
     };
-    let mut iter = args.iter();
+    let mut split: Vec<String> = Vec::new();
+    let mut literal = false;
+    for arg in args {
+        match arg.split_once('=') {
+            Some((flag, value)) if !literal && flag.starts_with("--") => {
+                split.push(flag.to_string());
+                split.push(value.to_string());
+            }
+            _ => {
+                literal |= arg == "--";
+                split.push(arg.clone());
+            }
+        }
+    }
+    let mut iter = split.iter();
     while let Some(arg) = iter.next() {
         let mut value = |flag: &str| iter.next().cloned().ok_or(format!("{flag} needs a value"));
         let result = match arg.as_str() {
@@ -135,6 +221,7 @@ fn parse(args: &[String]) -> Parsed {
                 options.abandon = true;
                 Ok(())
             }
+            "--" => Ok(()),
             "--json" => {
                 options.json = true;
                 Ok(())
@@ -256,6 +343,15 @@ fn locate_repo(name: &str) -> Option<PathBuf> {
 fn start(options: &Options) -> Outcome {
     let (name, slug) = (&options.positional[0], &options.positional[1]);
     let branch = options.branch.clone().unwrap_or_default();
+    let slug_ok = !slug.is_empty()
+        && !slug.starts_with('.')
+        && slug
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if !slug_ok || options.base.starts_with('-') || branch.starts_with('-') {
+        say("the slug is letters, digits, `.`, `_` and `-` only; the branch and base never start with `-`");
+        return Outcome::stop(2, "bad name", json!({"repo": name, "slug": slug}));
+    }
     let Some(repo) = locate_repo(name).and_then(|d| main_checkout(&d)) else {
         say(&format!(
             "unknown repository `{name}`: pass a checkout path, or set {}",
@@ -264,10 +360,11 @@ fn start(options: &Options) -> Outcome {
         return Outcome::stop(2, "unknown repository", json!({"repo": name}));
     };
     say("fetching origin");
-    let fetched = git(&repo, &["fetch", "--prune", "origin", "-q"]);
-    if fetched.as_ref().is_none_or(|o| o.code != 0) {
-        say("fetch failed: the board is a gap; retry when origin answers");
-        return Outcome::stop(3, "fetch unavailable", json!({"repo": name}));
+    if let Err(why) = fetch(&repo) {
+        say(&format!(
+            "fetch failed ({why}): the board is a gap; retry when origin answers"
+        ));
+        return Outcome::stop(3, "fetch unavailable", json!({"repo": name, "detail": why}));
     }
     say("checking board");
     let Some(entries) = board_entries(&repo) else {
@@ -302,6 +399,10 @@ fn start(options: &Options) -> Outcome {
             "overlap",
             json!({"repo": name, "open_decision": "overlap", "overlaps": overlaps, "board": entries}),
         );
+    }
+    if git(&repo, &["check-ref-format", "--branch", &branch]).is_none_or(|o| o.code != 0) {
+        say(&format!("`{branch}` is not a valid branch name"));
+        return Outcome::stop(2, "bad name", json!({"repo": name, "branch": branch}));
     }
     let local = format!("refs/heads/{branch}");
     if git(&repo, &["rev-parse", "--verify", "-q", &local]).is_some_and(|o| o.code == 0) {
@@ -363,6 +464,10 @@ fn start(options: &Options) -> Outcome {
     if options.bootstrap {
         let (steps, how) = bootstrap_steps(&path);
         facts["bootstrap"] = json!(how);
+        if how == "declared but unreadable" {
+            say("relais.toml declares a setup this verb cannot read (one-line `argv = [\"...\"]` only); run it by hand, or fix the table");
+            stopped = Some("setup unreadable");
+        }
         for argv in steps {
             say(&format!("bootstrap: {}", argv.join(" ")));
             if !run_setup(&path, &argv) {
@@ -378,9 +483,7 @@ fn start(options: &Options) -> Outcome {
         }
     }
     if stopped.is_none() {
-        let status = git(&path, &["status", "--short"])
-            .map(|o| o.stdout)
-            .unwrap_or_default();
+        let status = git_ok(&path, &["status", "--short"]).unwrap_or_else(|why| why);
         if !status.is_empty() {
             facts["dirty_after_bootstrap"] = json!(status.lines().collect::<Vec<_>>());
             say("the tree is not clean after bootstrap; inspect `git status`");
@@ -407,7 +510,10 @@ fn start(options: &Options) -> Outcome {
 /// profile setup, else the lockfiles present (`detected`), else nothing.
 fn bootstrap_steps(path: &Path) -> (Vec<Vec<String>>, &'static str) {
     if let Ok(text) = std::fs::read_to_string(path.join("relais.toml")) {
-        let declared = relais_setup(&text);
+        let (declared, unreadable) = relais_setup(&text);
+        if unreadable {
+            return (Vec::new(), "declared but unreadable");
+        }
         if !declared.is_empty() {
             return (declared, "declared");
         }
@@ -429,31 +535,39 @@ fn bootstrap_steps(path: &Path) -> (Vec<Vec<String>>, &'static str) {
     (steps, how)
 }
 
-/// The `argv` of each `[[verification.profiles.default.setup]]` table.
-fn relais_setup(text: &str) -> Vec<Vec<String>> {
+/// The `argv` of each `[[verification.profiles.default.setup]]` table, and
+/// whether a table was found whose argv this reader could not parse (the
+/// caller stops rather than run a different bootstrap than the declared one).
+fn relais_setup(text: &str) -> (Vec<Vec<String>>, bool) {
     let mut inside = false;
+    let mut table_has_argv = true;
+    let mut unreadable = false;
     let mut found = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
+    for line in text.lines().map(str::trim) {
         if line.starts_with('[') {
+            unreadable |= inside && !table_has_argv;
             inside = line == "[[verification.profiles.default.setup]]";
-        } else if inside {
-            if let Some(rest) = line.strip_prefix("argv") {
-                if let Some(list) = rest.trim_start().strip_prefix('=') {
-                    if let Ok(Value::Array(items)) = serde_json::from_str::<Value>(list.trim()) {
-                        let argv: Vec<String> = items
+            table_has_argv = !inside;
+        } else if inside && line.starts_with("argv") {
+            let parsed = line
+                .split_once('=')
+                .and_then(|(_, list)| serde_json::from_str::<Value>(list.trim()).ok());
+            match parsed {
+                Some(Value::Array(items)) if !items.is_empty() => {
+                    found.push(
+                        items
                             .iter()
                             .filter_map(|v| v.as_str().map(str::to_string))
-                            .collect();
-                        if !argv.is_empty() {
-                            found.push(argv);
-                        }
-                    }
+                            .collect(),
+                    );
+                    table_has_argv = true;
                 }
+                _ => unreadable = true,
             }
         }
     }
-    found
+    unreadable |= inside && !table_has_argv;
+    (found, unreadable)
 }
 
 /// Runs one setup argv with no shell, stdin closed, its output on stderr.
@@ -473,7 +587,22 @@ fn run_setup(dir: &Path, argv: &[String]) -> bool {
     }
     #[cfg(not(unix))]
     command.stdout(Stdio::null());
-    command.status().is_ok_and(|s| s.success())
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if started.elapsed() > Duration::from_secs(SETUP_SECONDS) => {
+                let _ = child.kill(); // already gone is fine
+                let _ = child.wait();
+                return false;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(_) => return false,
+        }
+    }
 }
 
 /// `current`, `behind` (the probe's exit 1) or `unavailable`.
@@ -536,46 +665,65 @@ fn finish(options: &Options) -> Outcome {
         return Outcome::stop(1, "detached head", json!({"path": shown}));
     };
     say("fetching origin");
-    if git(&main, &["fetch", "--prune", "origin", "-q"]).is_none_or(|o| o.code != 0) {
-        say("fetch failed: the merged check would read stale refs; retry when origin answers");
+    if let Err(why) = fetch(&main) {
+        say(&format!(
+            "fetch failed ({why}): the merged check would read stale refs; retry when origin answers"
+        ));
         return Outcome::stop(
             3,
             "fetch unavailable",
-            json!({"path": shown, "branch": branch}),
+            json!({"path": shown, "branch": branch, "detail": why}),
         );
     }
-    let tip = git(&path, &["rev-parse", "HEAD"])
-        .map(|o| o.stdout)
-        .unwrap_or_default();
     let mut stops: Vec<String> = Vec::new();
-    let mut facts = json!({"path": shown, "branch": branch, "tip": tip});
-    let status = git(&path, &["status", "--porcelain"])
-        .map(|o| o.stdout)
-        .unwrap_or_default();
-    if !status.is_empty() {
-        facts["dirty"] = json!(status.lines().collect::<Vec<_>>());
-        stops.push("the tree has changes or untracked files".into());
+    let mut facts = json!({"path": shown, "branch": branch});
+    // Every probe that decides a removal must answer: a failed call never
+    // reads as a clean tree, pushed commits or a known tip.
+    let unreadable = |what: &str, why: String, facts: &Value| {
+        say(&format!("cannot read {what} ({why}); nothing was removed"));
+        let mut facts = facts.clone();
+        facts["detail"] = json!(why);
+        Outcome::stop(1, &format!("cannot read {what}"), facts)
+    };
+    let tip = match git_ok(&path, &["rev-parse", "HEAD"]) {
+        Ok(tip) if !tip.is_empty() => tip,
+        Ok(_) => return unreadable("the tip", "empty".into(), &facts),
+        Err(why) => return unreadable("the tip", why, &facts),
+    };
+    facts["tip"] = json!(tip);
+    match git_ok(&path, &["status", "--porcelain"]) {
+        Ok(status) if !status.is_empty() => {
+            facts["dirty"] = json!(status.lines().collect::<Vec<_>>());
+            stops.push("the tree has changes or untracked files".into());
+        }
+        Ok(_) => {}
+        Err(why) => return unreadable("the tree status", why, &facts),
+    }
+    say("checking board");
+    let Some(entries) = board_entries(&main) else {
+        say("board unavailable; retry `greenbelay board --json` to see why");
+        return Outcome::stop(3, "board unavailable", facts);
+    };
+    let entry = entries.iter().find(|e| {
+        e.get("path")
+            .and_then(Value::as_str)
+            .is_some_and(|p| real(Path::new(p)) == path)
+    });
+    if let Some(owner) = entry.and_then(|e| e.get("owner")).filter(|o| !o.is_null()) {
+        facts["owner"] = owner.clone();
+        stops.push("a session owns this worktree".into());
     }
     if options.abandon {
-        let unpushed = git(&path, &["rev-list", &branch, "--not", "--remotes"])
-            .map(|o| o.stdout)
-            .unwrap_or_default();
-        if !unpushed.is_empty() {
-            facts["unpushed"] = json!(unpushed.lines().collect::<Vec<_>>());
-            say("commits exist only here; push them or drop them yourself before --abandon");
-            return Outcome::stop(2, "unpushed commits", facts);
+        match git_ok(&path, &["rev-list", &branch, "--not", "--remotes"]) {
+            Ok(unpushed) if !unpushed.is_empty() => {
+                facts["unpushed"] = json!(unpushed.lines().collect::<Vec<_>>());
+                say("commits exist only here; push them or drop them yourself before --abandon");
+                return Outcome::stop(2, "unpushed commits", facts);
+            }
+            Ok(_) => {}
+            Err(why) => return unreadable("the unpushed commits", why, &facts),
         }
     } else {
-        say("checking board");
-        let Some(entries) = board_entries(&main) else {
-            say("board unavailable; retry `greenbelay board --json` to see why");
-            return Outcome::stop(3, "board unavailable", facts);
-        };
-        let entry = entries.iter().find(|e| {
-            e.get("path")
-                .and_then(Value::as_str)
-                .is_some_and(|p| real(Path::new(p)) == path)
-        });
         // The board's `merged` is a squash-merge verdict (same change, other
         // commits); a branch that is plainly an ancestor of the default
         // branch is merged too, and the board leaves it out of its list.
@@ -585,16 +733,16 @@ fn finish(options: &Options) -> Outcome {
         )
         .filter(|o| o.code == 0)
         .map_or_else(|| "origin/main".to_string(), |o| o.stdout);
-        let ancestor = git(&main, &["merge-base", "--is-ancestor", &tip, &default])
-            .is_some_and(|o| o.code == 0);
+        let ancestor = match git(&main, &["merge-base", "--is-ancestor", &tip, &default]) {
+            Some(o) if o.code == 0 => true,
+            Some(o) if o.code == 1 => false,
+            Some(o) => return unreadable("the default branch", o.stderr, &facts),
+            None => return unreadable("the default branch", "git could not run".into(), &facts),
+        };
         let merged =
             ancestor || entry.and_then(|e| e.get("merged")).and_then(Value::as_bool) == Some(true);
         if !merged {
             stops.push("the branch is not merged into origin's default branch".into());
-        }
-        if let Some(owner) = entry.and_then(|e| e.get("owner")).filter(|o| !o.is_null()) {
-            facts["owner"] = owner.clone();
-            stops.push("a session owns this worktree".into());
         }
     }
     if !stops.is_empty() {
