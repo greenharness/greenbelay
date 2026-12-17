@@ -47,9 +47,9 @@ The picture shows the two typed seams; every output stays as it is.
 
 ## Verification
 
-- `cargo test` (`tests/worktree.rs` unchanged and green: exit codes and JSON are pinned there), `cargo clippy`, the repository gates.
+- `cargo test` (`tests/worktree.rs` unchanged and green: exit codes, `status` and `reason` are pinned there), `cargo clippy`, the repository gates.
 - A unit test pins each `GitError` Display string (every variant) to the old text, with stderr ending in a newline.
-- Before/after on `main` and the branch with a failing git: exit code, stdout, stderr and JSON `detail` of the fetch-failure, fetch-timeout, unknown-verb, `git worktree add` refused, unreadable-probe (failing `rev-parse`, `merge-base`) and `finish` remove-refused paths are identical; the t63 interrupt test stays green.
+- Before/after on `main` and the branch with a failing git: exit code, stdout, stderr and JSON `detail` of the fetch-failure and unknown-verb paths are identical (the others are pinned by the unit test only, see Observed results); the t63 interrupt test stays green.
 
 ## Observed results
 
