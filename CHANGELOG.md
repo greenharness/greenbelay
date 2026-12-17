@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v6.33.0
+
 minor: new `greenbelay worktree start|finish` (decisions mechanical-verbs t03). `start <repo> <slug> --branch B [--ticket K] [--base origin/main] [--no-bootstrap] [--json]` fetches, reads the board, stops with exit 1 and the overlapping entries when work is already in flight on the branch or ticket, adds the worktree with `--no-track`, bootstraps (the `relais.toml` default-profile setup argv, else a lockfile table flagged `detected`) and checks the tree and the pack. `finish <path> [--abandon] [--json]` removes a worktree only when its branch is merged (an ancestor of origin's default branch, or the board's squash-merge verdict), its tree is clean and no session owns it; `--abandon` needs a clean tree whose commits are all on a remote. It never passes `--force`, and deletes the branch by `update-ref -d` guarded on the judged tip. Exit 0 done, 1 stopped on a judgement, 2 refused, 3 fetch or board unavailable; stdout is the path, or one JSON document with `--json`.
 
 minor: `plan-panel`'s `counts=` gains `custom-code:<phases|->` (phase numbers joined with `+`) and `stock-option:yes|no`, between `steps` and `merge-candidates` (follow-ups f245): the trigger of `change.custom-code-names-its-stock-option` (ADR-0106) for the backend seat. A phase counts when it names a `.sh`, `.py`, `.ts`, `.go` or `.rs` file outside test and fixture paths, or a Dockerfile; the seat decides whether the file is new. The `Counts` JSON gains `custom_code` and `stock_option`. Readers take keys by name.
