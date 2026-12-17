@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t66-worktree-verbs-typed-errors-command-enum
 repos: [greenbelay]
 adrs: []
@@ -7,6 +7,18 @@ ticket: greenbelay:follow-ups/t66-worktree-verbs-typed-errors-command-enum
 plan-id: p-01MA1WRJJYWDGTX6XAEZME7Y6F
 ---
 # worktree verbs: typed errors and a command enum
+
+## Observed results
+
+- Before/after, `main` (`4524f074`) against the branch, fixture repo with an unreachable origin, stdin from `/dev/null`: `finish <path> --json` gives exit 3, identical stdout JSON (`reason` `fetch unavailable`, `detail` the git stderr) and identical stderr; `worktree bogus` exit 2 `the verb is start or finish`; `start x` and `start --nope` usage errors identical. Only the temp directory name differs.
+- `cargo test -p greenbelay-process worktree` passes, including `git_error_text_is_the_old_string` (every variant, stderr ending in a newline) and `verbs_parse_by_word`; `cargo test --test worktree` (unchanged) passes, t63's interrupt test included.
+- Not run: fetch-timeout, add-refused and unreadable-probe paths against a failing git; their text is pinned by the unit test and `tests/worktree.rs` pins their exit codes and `reason`.
+
+## Implementation review
+
+- implementation-review: round 1 rework (tests and renames lost to a blocked command, optional verb); delta approve-with-changes, verification wording fixed to what ran.
+- backend: round 1 approve-with-changes; delta approve.
+- lang:rust: round 1 approve-with-changes; delta approve. `Debug` on `Verb` and the `Verb::Start` placeholder in `Options`: deliberate: low, no behaviour.
 
 ## Review panel
 
@@ -43,7 +55,7 @@ The picture shows the two typed seams; every output stays as it is.
 
 ## Phases
 
-- [ ] Phase 1 — in `crates/greenbelay-process/src/worktree.rs`: `enum Verb { Start, Finish }` set by `parse` (the typed word is kept beside it only to name a bad verb) (an unknown verb stays the usage error `the verb is start or finish`), matched in `run`; `enum GitError { Failed { args (joined with a space), stderr (untrimmed) }, Unrunnable { args }, FetchTimeout(u64), Stderr(String) (a probe's own stderr or fixed reason, for fetch and for non-fetch probes alike), NotRun }`, with a `Display` that does not trim and yields the current strings, returned by `git_ok` and `fetch`; the call sites format with `{why}` and put `why.to_string()` in `detail`.
+- [x] Phase 1 — in `crates/greenbelay-process/src/worktree.rs`: `enum Verb { Start, Finish }` set by `parse` (the typed word is kept beside it only to name a bad verb) (an unknown verb stays the usage error `the verb is start or finish`), matched in `run`; `enum GitError { Failed { args (joined with a space), stderr (untrimmed) }, Unrunnable { args }, FetchTimeout(u64), Stderr(String) (a probe's own stderr or fixed reason, for fetch and for non-fetch probes alike), NotRun }`, with a `Display` that does not trim and yields the current strings, returned by `git_ok` and `fetch`; the call sites format with `{why}` and put `why.to_string()` in `detail`.
 
 ## Verification
 
