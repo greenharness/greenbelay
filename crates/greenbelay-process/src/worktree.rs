@@ -156,7 +156,7 @@ fn collected(handle: std::thread::JoinHandle<Vec<u8>>) -> String {
 }
 
 /// Why a git call the verbs depend on gave no answer.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Eq)]
 enum GitError {
     /// git ran and exited non-zero.
     Failed { args: String, stderr: String },
@@ -164,10 +164,10 @@ enum GitError {
     Unrunnable { args: String },
     /// `git fetch` ran past its bound (seconds).
     FetchTimeout(u64),
-    /// `git fetch` exited non-zero.
-    FetchFailed(String),
-    /// `git fetch` could not be started.
-    FetchUnrunnable,
+    /// git exited non-zero; its stderr, or a fixed reason.
+    Stderr(String),
+    /// git could not be started (no command line to name).
+    NotRun,
 }
 
 impl std::fmt::Display for GitError {
@@ -176,11 +176,13 @@ impl std::fmt::Display for GitError {
             GitError::Failed { args, stderr } => write!(f, "git {args}: {stderr}"),
             GitError::Unrunnable { args } => write!(f, "git {args}: could not run"),
             GitError::FetchTimeout(seconds) => write!(f, "timed out after {seconds}s"),
-            GitError::FetchFailed(stderr) => f.write_str(stderr),
-            GitError::FetchUnrunnable => f.write_str("git could not run"),
+            GitError::Stderr(stderr) => f.write_str(stderr),
+            GitError::NotRun => f.write_str("git could not run"),
         }
     }
 }
+
+impl std::error::Error for GitError {}
 
 /// A git call that must succeed: its stdout, or why it did not.
 fn git_ok(dir: &Path, args: &[&str]) -> Result<String, GitError> {
@@ -202,8 +204,8 @@ fn fetch(dir: &Path) -> Result<(), GitError> {
     match run_bounded(dir, "git", &["fetch", "--prune", "origin", "-q"], limit) {
         Some(o) if o.code == 0 => Ok(()),
         Some(o) if o.code == 124 => Err(GitError::FetchTimeout(FETCH_SECONDS)),
-        Some(o) => Err(GitError::FetchFailed(o.stderr)),
-        None => Err(GitError::FetchUnrunnable),
+        Some(o) => Err(GitError::Stderr(o.stderr)),
+        None => Err(GitError::NotRun),
     }
 }
 
@@ -331,9 +333,7 @@ impl Verb {
 }
 
 struct Options {
-    verb: Option<Verb>,
-    /// The verb word as typed, kept to name a bad one.
-    verb_word: String,
+    verb: Verb,
     positional: Vec<String>,
     branch: Option<String>,
     ticket: Option<String>,
@@ -352,8 +352,7 @@ enum Parsed {
 
 fn parse(args: &[String]) -> Parsed {
     let mut options = Options {
-        verb: None,
-        verb_word: String::new(),
+        verb: Verb::Start,
         positional: Vec::new(),
         branch: None,
         ticket: None,
@@ -381,14 +380,15 @@ fn parse(args: &[String]) -> Parsed {
             }
         }
     }
+    let mut verb_word = String::new();
     let mut iter = split.iter();
     let mut after_dashes = false;
     while let Some(arg) = iter.next() {
         let mut value = |flag: &str| iter.next().cloned().ok_or(format!("{flag} needs a value"));
         let result = match arg.as_str() {
             word if after_dashes => {
-                if options.verb_word.is_empty() {
-                    options.verb_word = word.to_string();
+                if verb_word.is_empty() {
+                    verb_word = word.to_string();
                 } else {
                     options.positional.push(word.to_string());
                 }
@@ -421,8 +421,8 @@ fn parse(args: &[String]) -> Parsed {
             flag if flag.starts_with('-') => Err(format!(
                 "unknown flag `{flag}` (value flags take `--flag value` or `--flag=value`)"
             )),
-            word if options.verb_word.is_empty() => {
-                options.verb_word = word.to_string();
+            word if verb_word.is_empty() => {
+                verb_word = word.to_string();
                 Ok(())
             }
             word => {
@@ -434,13 +434,15 @@ fn parse(args: &[String]) -> Parsed {
             return Parsed::Usage(why);
         }
     }
-    options.verb = Verb::from_word(&options.verb_word);
-    match options.verb {
-        Some(Verb::Start) if options.positional.len() == 2 && options.branch.is_some() => {}
-        Some(Verb::Start) => return Parsed::Usage("start needs <repo> <slug> and --branch".into()),
-        Some(Verb::Finish) if options.positional.len() == 1 => {}
-        Some(Verb::Finish) => return Parsed::Usage("finish needs <path>".into()),
-        None => return Parsed::Usage("the verb is start or finish".into()),
+    let Some(verb) = Verb::from_word(&verb_word) else {
+        return Parsed::Usage("the verb is start or finish".into());
+    };
+    options.verb = verb;
+    match verb {
+        Verb::Start if options.positional.len() == 2 && options.branch.is_some() => {}
+        Verb::Start => return Parsed::Usage("start needs <repo> <slug> and --branch".into()),
+        Verb::Finish if options.positional.len() == 1 => {}
+        Verb::Finish => return Parsed::Usage("finish needs <path>".into()),
     }
     Parsed::Run(options)
 }
@@ -468,8 +470,8 @@ pub fn run(args: &[OsString]) -> ExitCode {
         Parsed::Run(options) => options,
     };
     let outcome = match options.verb {
-        Some(Verb::Start) => start(&options),
-        _ => finish(&options),
+        Verb::Start => start(&options),
+        Verb::Finish => finish(&options),
     };
     let format = if options.json {
         Format::Json
@@ -1073,7 +1075,7 @@ fn finish(options: &Options) -> Outcome {
     };
     let tip = match git_ok(&path, &["rev-parse", "HEAD"]) {
         Ok(tip) if !tip.is_empty() => tip,
-        Ok(_) => return unreadable("the tip", GitError::FetchFailed("empty".into()), &facts),
+        Ok(_) => return unreadable("the tip", GitError::Stderr("empty".into()), &facts),
         Err(why) => return unreadable("the tip", why, &facts),
     };
     facts["tip"] = json!(tip);
@@ -1127,14 +1129,8 @@ fn finish(options: &Options) -> Outcome {
         let ancestor = match git(&main, &["merge-base", "--is-ancestor", &tip, &default]) {
             Some(o) if o.code == 0 => true,
             Some(o) if o.code == 1 => false,
-            Some(o) => {
-                return unreadable(
-                    "the default branch",
-                    GitError::FetchFailed(o.stderr),
-                    &facts,
-                )
-            }
-            None => return unreadable("the default branch", GitError::FetchUnrunnable, &facts),
+            Some(o) => return unreadable("the default branch", GitError::Stderr(o.stderr), &facts),
+            None => return unreadable("the default branch", GitError::NotRun, &facts),
         };
         let merged =
             ancestor || entry.and_then(|e| e.get("merged")).and_then(Value::as_bool) == Some(true);
@@ -1180,4 +1176,35 @@ fn finish(options: &Options) -> Outcome {
         }
     ));
     Outcome::stop(0, "removed", facts)
+}
+
+#[cfg(test)]
+mod typed_error_tests {
+    use super::*;
+
+    #[test]
+    fn git_error_text_is_the_old_string() {
+        let failed = GitError::Failed {
+            args: "status --short".into(),
+            stderr: "boom\nmore\n".into(),
+        };
+        assert_eq!(failed.to_string(), "git status --short: boom\nmore\n");
+        let unrunnable = GitError::Unrunnable {
+            args: "rev-parse HEAD".into(),
+        };
+        assert_eq!(unrunnable.to_string(), "git rev-parse HEAD: could not run");
+        assert_eq!(
+            GitError::FetchTimeout(30).to_string(),
+            "timed out after 30s"
+        );
+        assert_eq!(GitError::Stderr("x\n".into()).to_string(), "x\n");
+        assert_eq!(GitError::NotRun.to_string(), "git could not run");
+    }
+
+    #[test]
+    fn verbs_parse_by_word() {
+        assert!(Verb::from_word("start") == Some(Verb::Start));
+        assert!(Verb::from_word("finish") == Some(Verb::Finish));
+        assert!(Verb::from_word("stop").is_none());
+    }
 }
