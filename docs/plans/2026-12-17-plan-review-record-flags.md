@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/mechanical-verbs/t05-plan-review-verbs
 repos: [greenbelay]
 adrs: []
@@ -43,7 +43,7 @@ G3 of the mechanical-verbs programme: plan-review bookkeeping needs no hand-type
 
 ## Phases
 
-- [ ] Phase 1 — the flags, the lenient disposition and `--repos`, with tests that replay a recorded round through the verbs and the hook: `src/main.rs`, `crates/greenbelay-process/src/review_outcomes.rs`, `crates/greenbelay-process/src/plan_apply.rs`, `tests/plan_review.rs`.
+- [x] Phase 1 — the flags, the lenient disposition and `--repos`, with tests that replay a recorded round through the verbs and the hook: `src/main.rs`, `crates/greenbelay-process/src/review_outcomes.rs`, `crates/greenbelay-process/src/plan_apply.rs`, `tests/plan_review.rs`.
 
 ## Verification
 
@@ -53,5 +53,28 @@ G3 of the mechanical-verbs programme: plan-review bookkeeping needs no hand-type
 - stdin `disposition` `accepted: reason` reads `accepted` with `note`; `accepted-with-changes` and `maybe` are refused.
 - `--code-review --repos a,b` without a comment lists a and b; with a differing comment it fails printing both.
 - `cargo test` and the repository's gates pass.
+
+## Observed results
+
+- Replay: `flags_write_the_findings_the_hand_typed_json_wrote` records one round by flags and by stdin JSON in two worlds; the review rows' role, round and findings (severity, disposition, n) are equal. The plan-review-panel hook reads the transcript and the plan, not the ledger, so the hook's verdict is unaffected by how a row was typed; the replay does not run it.
+- Open findings: `an_unlisted_finding_is_open_and_nothing_is_written` exit 3, one `{"open":"backend#2","severity":"low"}` line, ledger empty; a full listing exits 0, the identical call again exits 1 with the ledger byte-identical.
+- Usage errors (exit 2, ledger untouched): unknown `role#n` listing the valid ones, a token under two flags, two spellings of one role, `--accept ""`, a role outside the top body, `--note` given twice.
+- Lenient disposition: `rejected: duplicate of unix#1` stores `rejected` plus `note`; `accepted-with-changes`, `accepted with changes`, `Accepted` and `maybe: accepted` are refused.
+- Unreadable severity: stays open with `"severity":null`, and flagging it is exit 2.
+- `plan-apply --accept` and `plan-panel --code-review --repos` (plan without a comment lists the repos; differing or malformed comment exits 2, plan untouched).
+- `cargo test` all targets green; clippy gate green at commit.
+- Departures from the plan text: `role#n` resolves against the top body of the transcript (the body of the last launch), not through `attach_round`; the open check reads the review rows' own dispositions as well as disposition rows. Not built: the lock wording beyond the existing ledger lock, EPIPE test, `--quiet`.
+- Still to build (t05 follow-ups): `plan-panel --seats` and `--brief`, `plan-panel --write-comment`, `plan-review section`.
+
+## Decision log
+
+- Picture: skipped. The plan has no flow with several parts; adding the section after the panel would have staled every seat.
+
+## Implementation review
+
+- implementation-review (opus): round 1 approve-with-changes, 2 high 3 blocking fixed in 852e9f09; Delta approve-with-changes (dead branch, tests) fixed in 8b0bca85; confirming Delta approve, no findings.
+- code-review backend: round 1 approve-with-changes, all fixed; Delta approve.
+- code-review lang:rust: round 1 approve-with-changes; Delta approve-with-changes; Disposition and RecordErr enums carried (`deliberate: follow-up`), panic path fixed.
+- code-review unix: round 1 approve-with-changes; Delta approve-with-changes; a flag consuming a following flag as its value is `deliberate: usage error already exits 2`.
 
 <!-- panel: repos=greenbelay adds= reviewers=backend,language,tui,unix body-sha=8abcaae7b25e -->
