@@ -3640,19 +3640,43 @@ fn run_write_comment(file: &str, repos: Option<&str>, adds: Option<&str>) -> Exi
     }
 }
 
-/// Every flag of `plan-panel`, and whether it takes a value: the one list the
-/// parser reads, so a flag is known, and swallows its value, in one place.
-const PLAN_PANEL_FLAGS: &[(&str, bool)] = &[
-    ("--code-review", false),
-    ("--seats", false),
-    ("--brief", false),
-    ("--write-comment", false),
-    ("-C", true),
-    ("--base", true),
-    ("--repos", true),
-    ("--adds", true),
-    ("--round", true),
-    ("--terms", true),
+/// A flag of `plan-panel`.
+#[derive(Clone, Copy)]
+enum PlanPanelFlag {
+    CodeReview,
+    Seats,
+    Brief,
+    WriteComment,
+    Dir,
+    Base,
+    Repos,
+    Adds,
+    Round,
+    Terms,
+}
+
+impl PlanPanelFlag {
+    fn takes_value(self) -> bool {
+        !matches!(
+            self,
+            Self::CodeReview | Self::Seats | Self::Brief | Self::WriteComment
+        )
+    }
+}
+
+/// Every flag of `plan-panel` by its spelling: the one list the parser reads,
+/// so a flag is known, and swallows its value, in one place.
+const PLAN_PANEL_FLAGS: &[(&str, PlanPanelFlag)] = &[
+    ("--code-review", PlanPanelFlag::CodeReview),
+    ("--seats", PlanPanelFlag::Seats),
+    ("--brief", PlanPanelFlag::Brief),
+    ("--write-comment", PlanPanelFlag::WriteComment),
+    ("-C", PlanPanelFlag::Dir),
+    ("--base", PlanPanelFlag::Base),
+    ("--repos", PlanPanelFlag::Repos),
+    ("--adds", PlanPanelFlag::Adds),
+    ("--round", PlanPanelFlag::Round),
+    ("--terms", PlanPanelFlag::Terms),
 ];
 
 /// What the command line of `plan-panel` said, before any mode reads it.
@@ -3662,6 +3686,7 @@ struct PlanPanelArgs {
     seats: bool,
     brief: bool,
     writing: bool,
+    /// Only `--seats` reads a bad value's message; elsewhere `--round` is refused first.
     round: Option<Result<Round, String>>,
     terms: Option<String>,
     adds: Option<String>,
@@ -3708,21 +3733,21 @@ fn parse_plan_panel(args: &[String]) -> Parsed {
                 _ => (word, None),
             },
         };
-        let Some(&(_, takes_value)) = PLAN_PANEL_FLAGS.iter().find(|(name, _)| *name == flag)
-        else {
+        let Some(&(_, known)) = PLAN_PANEL_FLAGS.iter().find(|(name, _)| *name == flag) else {
             problem.get_or_insert(format!("unknown option {word}"));
             continue;
         };
-        if !takes_value {
+        if !known.takes_value() {
             if attached.is_some() {
                 problem.get_or_insert(format!("unknown option {word}"));
                 continue;
             }
-            match flag {
-                "--code-review" => parsed.proposing = true,
-                "--seats" => parsed.seats = true,
-                "--brief" => parsed.brief = true,
-                _ => parsed.writing = true,
+            match known {
+                PlanPanelFlag::CodeReview => parsed.proposing = true,
+                PlanPanelFlag::Seats => parsed.seats = true,
+                PlanPanelFlag::Brief => parsed.brief = true,
+                PlanPanelFlag::WriteComment => parsed.writing = true,
+                _ => unreachable!("a flag that takes a value"),
             }
             continue;
         }
@@ -3737,13 +3762,14 @@ fn parse_plan_panel(args: &[String]) -> Parsed {
                 value.clone()
             }
         };
-        match flag {
-            "-C" => parsed.dir = Some(value),
-            "--repos" => parsed.repos = Some(value),
-            "--adds" => parsed.adds = Some(value),
-            "--round" => parsed.round = Some(Round::parse(&value)),
-            "--terms" => parsed.terms = Some(value),
-            _ => parsed.base = Some(value),
+        match known {
+            PlanPanelFlag::Dir => parsed.dir = Some(value),
+            PlanPanelFlag::Repos => parsed.repos = Some(value),
+            PlanPanelFlag::Adds => parsed.adds = Some(value),
+            PlanPanelFlag::Round => parsed.round = Some(Round::parse(&value)),
+            PlanPanelFlag::Terms => parsed.terms = Some(value),
+            PlanPanelFlag::Base => parsed.base = Some(value),
+            _ => unreachable!("a flag that takes no value"),
         }
     }
     match (help, problem) {

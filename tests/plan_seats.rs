@@ -570,19 +570,19 @@ fn more_keys_than_the_cap_print_a_truncated_gap() {
 
 #[test]
 fn the_parser_reads_dashes_and_unknown_flags_the_same_on_every_path() {
-    let w = World::new("dashes");
-    w.rust_cli();
-    let plan = w.plan("p.md", BODY);
-    let run = |args: &[&str]| w.bin().arg("plan-panel").args(args).output().unwrap();
-    let p = plan.to_str().unwrap();
+    let world = World::new("dashes");
+    world.rust_cli();
+    let plan = world.plan("p.md", BODY);
+    let run = |args: &[&str]| world.bin().arg("plan-panel").args(args).output().unwrap();
+    let plan_path = plan.to_str().unwrap();
     // An unknown option: exit 2, the cause first, the usage after, stdout empty.
     for args in [
-        vec!["--rond", "x", p],
-        vec!["-x", p],
-        vec!["--seats", "--rond", "x", p],
-        vec!["--seats", "-x", p],
-        vec!["--seats=1", p],
-        vec!["--rond", "--code-review", "--seats", p],
+        vec!["--rond", "x", plan_path],
+        vec!["-x", plan_path],
+        vec!["--seats", "--rond", "x", plan_path],
+        vec!["--seats", "-x", plan_path],
+        vec!["--seats=1", plan_path],
+        vec!["--rond", "--code-review", "--seats", plan_path],
     ] {
         let o = run(&args);
         assert_eq!(o.status.code(), Some(2), "{args:?}: {o:?}");
@@ -593,7 +593,7 @@ fn the_parser_reads_dashes_and_unknown_flags_the_same_on_every_path() {
         );
         assert!(e.contains("\n\nusage:"), "{args:?}: {e}");
         assert!(
-            e.contains("`-` is not stdin") || e.contains("`-` is a file name, never"),
+            e.contains("`-` is a file name, never standard input"),
             "{e}"
         );
         assert_eq!(out(&o), "", "{args:?}");
@@ -608,13 +608,19 @@ fn the_parser_reads_dashes_and_unknown_flags_the_same_on_every_path() {
         assert_eq!(o.status.code(), Some(0), "{args:?}: {o:?}");
         assert!(out(&o).starts_with("usage:"), "{args:?}");
     }
-    for args in [
-        vec!["--terms", "-h", p],
-        vec!["--terms", "--", p],
-        vec!["-C", "-h", p],
+    for (args, said) in [
+        (vec!["--terms", "-h", plan_path], "--terms needs --seats"),
+        (vec!["--terms", "--", plan_path], "--terms needs --seats"),
+        (
+            vec!["-C", "-h", plan_path],
+            "-C and --base need --code-review",
+        ),
     ] {
         let o = run(&args);
+        // The value was consumed, the plan read as the operand: only the mode check speaks.
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {o:?}");
         assert!(!out(&o).starts_with("usage:"), "{args:?}: {o:?}");
+        assert!(err(&o).contains(said), "{args:?}: {}", err(&o));
     }
     // `--` ends the options on both paths; `-` is an operand, never help or stdin.
     for args in [
@@ -630,14 +636,14 @@ fn the_parser_reads_dashes_and_unknown_flags_the_same_on_every_path() {
         assert!(!err(&o).contains("usage:"), "{args:?}: {}", err(&o));
     }
     // Error precedence: the mode conflict still speaks before a bad round.
-    let o = run(&["--seats", "--code-review", "--round", "3", p]);
+    let o = run(&["--seats", "--code-review", "--round", "3", plan_path]);
     assert_eq!(o.status.code(), Some(2));
     assert!(err(&o).contains("--seats excludes"), "{}", err(&o));
-    let o = run(&["--seats", "--round", "3", p]);
+    let o = run(&["--seats", "--round", "3", plan_path]);
     assert!(err(&o).contains("no round 3"), "{}", err(&o));
-    let o = run(&["--round", "3", p]);
+    let o = run(&["--round", "3", plan_path]);
     assert!(err(&o).contains("--round needs --seats"), "{}", err(&o));
     // `-C<dir>` attached still parses (it needs --code-review, so no other error).
-    let o = run(&["--seats", "-Cdir", p]);
+    let o = run(&["--seats", "-Cdir", plan_path]);
     assert!(err(&o).contains("--seats excludes"), "{}", err(&o));
 }
