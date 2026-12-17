@@ -390,7 +390,12 @@ fn finish_keeps_a_worktree_a_session_owns_even_with_abandon() {
         "{}",
         String::from_utf8_lossy(&claim.stderr)
     );
-    for extra in [&[][..], &["--abandon"][..]] {
+    for extra in [
+        &[][..],
+        &["--abandon"][..],
+        &["--dry-run"][..],
+        &["--abandon", "--dry-run"][..],
+    ] {
         let mut args = vec!["finish", tree.to_str().unwrap(), "--json"];
         args.extend_from_slice(extra);
         let out = Command::new(BIN)
@@ -414,6 +419,9 @@ fn finish_keeps_a_worktree_a_session_owns_even_with_abandon() {
             String::from_utf8_lossy(&out.stderr)
         );
         assert!(tree.is_dir());
+        let doc = json(&out);
+        assert_eq!(doc["reason"], "kept", "{extra:?}");
+        assert!(!doc["owner"].is_null(), "{extra:?}: the owner is named");
     }
 }
 
@@ -459,6 +467,8 @@ fn dry_run_flag_edges() {
     );
     assert_eq!(code(&skip), 0, "{}", String::from_utf8_lossy(&skip.stderr));
     assert_eq!(json(&skip)["bootstrap"], "skipped");
+    assert_eq!(json(&skip)["status"], "dry-run");
+    assert_eq!(json(&skip)["reason"], "would start");
     let base = world.start("t1", "feat/n", &["--dry-run", "--base", "origin/nope"]);
     assert_eq!(code(&base), 2);
     assert_eq!(json(&base)["reason"], "worktree add refused");
@@ -471,6 +481,8 @@ fn dry_run_flag_edges() {
     );
     let offline = world.start("t1", "feat/n", &["--dry-run"]);
     assert_eq!(code(&offline), 3);
+    assert!(!String::from_utf8_lossy(&offline.stderr).contains("would start"));
+    assert_eq!(snapshot(&world), before);
 }
 
 /// What a dry run must leave alone: the worktree list, the local branches,
@@ -587,6 +599,27 @@ fn finish_dry_run_with_abandon_refuses_unpushed_commits() {
     );
     assert_eq!(code(&out), 2, "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(json(&out)["reason"], "unpushed commits");
+    assert!(tree.is_dir());
+    assert_eq!(snapshot(&world), before);
+}
+
+#[test]
+fn finish_dry_run_with_abandon_would_remove_pushed_work() {
+    let world = World::new("dry-abandon-ok");
+    let tree = started_with_work(&world, "t1", "feat/g");
+    let before = snapshot(&world);
+    let out = world.run(
+        &world.root,
+        &[
+            "finish",
+            tree.to_str().unwrap(),
+            "--abandon",
+            "--dry-run",
+            "--json",
+        ],
+    );
+    assert_eq!(code(&out), 0, "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(json(&out)["reason"], "would remove");
     assert!(tree.is_dir());
     assert_eq!(snapshot(&world), before);
 }

@@ -39,8 +39,9 @@ finish: remove the worktree only when its branch is merged and its tree is
   real call would go ahead, else the stop the real call makes. Nothing is
   created or removed and stdout carries one `would …` line, never a bare
   path; only the fetch runs, and it moves remote-tracking refs alone. The
-  verdict stops short of git's own refusal at `worktree add|remove` and of
-  start's bootstrap, tree and pack checks.
+  verdict is not a reservation: git may still refuse when the real command
+  runs, start's bootstrap, tree and pack checks are not run, and
+  `would_delete_branch` assumes the branch tip does not move first.
 
 stdout: the path on exit 0, or one JSON document with --json. Exit 0 done,
 1 stopped on a judgement, 2 refused, 3 fetch or board unavailable.
