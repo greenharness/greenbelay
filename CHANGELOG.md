@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+minor: `plan-panel` reads its command line in one pass over one flag table (follow-ups t69): `--` ends the options on every mode, a lone `-` is a file name (never stdin), `--round` is a typed value, and an unknown option now exits 2 with `unknown option <flag>` and the usage with or without `--seats` (outside `--seats` it was a read error, exit 1). Help still wins over every other flag and error; the seat output and the open-choice JSON are unchanged.
+
 minor: `plan-review section <plan>` fills the `📍` counts line and the `**Verdicts:**` line of a plan's `## Review panel` from `counts=`, the top recorded round's verdicts and the ledger (mechanical-verbs t13): counts in words, `Panel:` roles with their model, verdict counts, `carried` and `words A → B (×ratio)`. It never writes the Decide or Changed-by lines: a missing one is named in `{"open":[…]}` on stdout (exit still 0). `--next <action>` beats the line's own `next:`. The write is atomic and keeps the mode and line endings; the body sha does not move. The `remove`/`merge` clause is left to the agent (the ledger records no finding kind).
 
 minor: `greenbelay worktree start` and `finish` take `--dry-run` (follow-ups t64): every check before the mutating git call runs and nothing is created or removed. A pass exits 0 with status `dry-run` and reason `would start` or `would remove` (`finish` adds `would_delete_branch`); path mode prints one `would …` line, never a bare path; a stop keeps its exit code and reason. `start` also checks the base commit (exit 2). Git's own refusal at `worktree add|remove` and `start`'s bootstrap, tree and pack stops are not predicted; the fetch still runs and moves remote-tracking refs only.

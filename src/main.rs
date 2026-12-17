@@ -3388,6 +3388,9 @@ or its Code review section does not parse, or --write-comment cannot compute
 the panel or finds the plan changed (the reason on stderr; rerun the same
 command), 2 on a usage error, 3 when --seats waits on a choice only you
 can make.
+
+`--` ends the options: what follows is a plan file, whatever it starts
+with. `-` is a file name, never standard input. An unknown option is exit 2.
 "
 );
 
@@ -3459,19 +3462,58 @@ fn write_stdout(text: &str) -> ExitCode {
     }
 }
 
-fn run_plan_panel_seats(
-    operands: &[&String],
-    proposing: bool,
-    round: Option<String>,
+/// The round a `plan-panel --seats` run is for: the first is the whole panel,
+/// the second a delta; there is no third.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Round {
+    One,
+    Two,
+}
+
+impl Round {
+    fn parse(word: &str) -> Result<Round, String> {
+        match word {
+            "1" => Ok(Round::One),
+            "2" => Ok(Round::Two),
+            other => Err(format!(
+                "--round {other}: only 1 or 2 (there is no round 3)"
+            )),
+        }
+    }
+
+    fn number(self) -> u8 {
+        match self {
+            Round::One => 1,
+            Round::Two => 2,
+        }
+    }
+}
+
+/// What `plan-panel --seats` was given, read by [`run_plan_panel_seats`].
+struct SeatsArgs {
+    operands: Vec<String>,
+    /// A bad `--round` value is kept as its message, so the mode checks that
+    /// come before it in the run still speak first.
+    round: Option<Result<Round, String>>,
     brief: bool,
     terms: Option<String>,
-    other_mode_flags: bool,
-) -> ExitCode {
+    /// A flag of another mode was given: `--seats` excludes it.
+    other_mode: bool,
+}
+
+fn run_plan_panel_seats(args: SeatsArgs) -> ExitCode {
+    let SeatsArgs {
+        operands,
+        round,
+        brief,
+        terms,
+        other_mode,
+    } = args;
     let usage = |why: &str| {
         eprint!("{BIN}: plan-panel: {why}\n\n{PLAN_PANEL_USAGE}");
         ExitCode::from(2)
     };
-    if proposing || other_mode_flags {
+    if other_mode {
         return usage(
             "--seats excludes --code-review, --write-comment, --adds, --repos, -C and --base",
         );
@@ -3479,20 +3521,12 @@ fn run_plan_panel_seats(
     if terms.is_some() && !brief {
         return usage("--terms needs --brief");
     }
-    let round = match round.as_deref() {
+    let round = match round {
         None => None,
-        Some("1") => Some(1u8),
-        Some("2") => Some(2u8),
-        Some(other) => {
-            return usage(&format!(
-                "--round {other}: only 1 or 2 (there is no round 3)"
-            ))
-        }
+        Some(Ok(round)) => Some(round),
+        Some(Err(why)) => return usage(&why),
     };
-    if let Some(flag) = operands.iter().find(|o| o.len() > 1 && o.starts_with('-')) {
-        return usage(&format!("unknown option {flag}"));
-    }
-    let [file] = operands else {
+    let [file] = operands.as_slice() else {
         return usage("plan-panel takes one plan file");
     };
     let path = std::path::Path::new(file.as_str());
@@ -3528,7 +3562,7 @@ fn run_plan_panel_seats(
     };
     if brief && terms.is_none() {
         println!("{{\"open\":\"terms\"}}");
-        eprintln!("{BIN}: plan-panel: the plan's key terms are yours: rerun with `{BIN} plan-panel --seats --round {round} --brief --terms \"<words>\" {file}`");
+        eprintln!("{BIN}: plan-panel: the plan's key terms are yours: rerun with `{BIN} plan-panel --seats --round {} --brief --terms \"<words>\" {file}`", round.number());
         return ExitCode::from(3);
     }
     let mut out = String::new();
@@ -3552,7 +3586,7 @@ fn run_plan_panel_seats(
             }
         }
     }
-    match plan_seats::seats(path, &text, &panel, round, brief) {
+    match plan_seats::seats(path, &text, &panel, round.number(), brief) {
         Ok(s) => out.push_str(&s),
         Err(why) => {
             eprintln!("{BIN}: plan-panel: {why}");
@@ -3606,48 +3640,95 @@ fn run_write_comment(file: &str, repos: Option<&str>, adds: Option<&str>) -> Exi
     }
 }
 
-fn run_plan_panel(args: &[OsString]) -> ExitCode {
-    let args: Vec<String> = args
-        .iter()
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect();
-    // A value that follows a value-taking flag (`--terms -h`) is not a request for help.
-    let asks_help = args.iter().enumerate().any(|(i, a)| {
-        (a == "--help" || a == "-h")
-            && !(i > 0
-                && ["-C", "--base", "--repos", "--adds", "--round", "--terms"]
-                    .contains(&args[i - 1].as_str()))
-    });
-    if asks_help {
-        print!("{PLAN_PANEL_USAGE}");
-        return ExitCode::SUCCESS;
-    }
-    let mut proposing = false;
-    let (mut seats, mut brief) = (false, false);
-    let (mut round_flag, mut terms_flag): (Option<String>, Option<String>) = (None, None);
-    let mut writing = false;
-    let mut adds_flag: Option<String> = None;
-    let (mut branch_dir, mut branch_base): (Option<String>, Option<String>) = (None, None);
-    let mut operands: Vec<&String> = Vec::new();
-    let mut repos_flag: Option<String> = None;
+/// A flag of `plan-panel` that stands alone.
+#[derive(Clone, Copy)]
+enum Switch {
+    CodeReview,
+    Seats,
+    Brief,
+    WriteComment,
+}
+
+/// A flag of `plan-panel` that takes a value.
+#[derive(Clone, Copy)]
+enum Valued {
+    Dir,
+    Base,
+    Repos,
+    Adds,
+    Round,
+    Terms,
+}
+
+#[derive(Clone, Copy)]
+enum PlanPanelFlag {
+    Switch(Switch),
+    Valued(Valued),
+}
+
+/// Every flag of `plan-panel` by its spelling: the one list the parser reads,
+/// so a flag is known, and swallows its value, in one place.
+const PLAN_PANEL_FLAGS: &[(&str, PlanPanelFlag)] = &[
+    ("--code-review", PlanPanelFlag::Switch(Switch::CodeReview)),
+    ("--seats", PlanPanelFlag::Switch(Switch::Seats)),
+    ("--brief", PlanPanelFlag::Switch(Switch::Brief)),
+    (
+        "--write-comment",
+        PlanPanelFlag::Switch(Switch::WriteComment),
+    ),
+    ("-C", PlanPanelFlag::Valued(Valued::Dir)),
+    ("--base", PlanPanelFlag::Valued(Valued::Base)),
+    ("--repos", PlanPanelFlag::Valued(Valued::Repos)),
+    ("--adds", PlanPanelFlag::Valued(Valued::Adds)),
+    ("--round", PlanPanelFlag::Valued(Valued::Round)),
+    ("--terms", PlanPanelFlag::Valued(Valued::Terms)),
+];
+
+/// What the command line of `plan-panel` said, before any mode reads it.
+#[derive(Default)]
+struct PlanPanelArgs {
+    proposing: bool,
+    seats: bool,
+    brief: bool,
+    writing: bool,
+    /// Only `--seats` reads a bad value's message; elsewhere `--round` is refused first.
+    round: Option<Result<Round, String>>,
+    terms: Option<String>,
+    adds: Option<String>,
+    repos: Option<String>,
+    dir: Option<String>,
+    base: Option<String>,
+    operands: Vec<String>,
+}
+
+enum Parsed {
+    Help,
+    Args(PlanPanelArgs),
+    /// The first problem in the words; help later on the line still wins.
+    Usage(String),
+}
+
+/// One pass over the words: `--` ends the options, a lone `-` and any word
+/// not starting with `-` is an operand, a valued flag takes the next word
+/// whatever it is (`--terms -h`), and `-h`/`--help` is help only where a flag
+/// could stand.
+fn parse_plan_panel(args: &[String]) -> Parsed {
+    let mut parsed = PlanPanelArgs::default();
+    let (mut help, mut problem) = (false, None::<String>);
     let mut i = 0;
     while i < args.len() {
         let word = args[i].as_str();
         i += 1;
-        if word == "--code-review" {
-            proposing = true;
+        if word == "--" {
+            parsed.operands.extend(args[i..].iter().cloned());
+            break;
+        }
+        if word == "--help" || word == "-h" {
+            help = true;
             continue;
         }
-        if word == "--seats" {
-            seats = true;
-            continue;
-        }
-        if word == "--brief" {
-            brief = true;
-            continue;
-        }
-        if word == "--write-comment" {
-            writing = true;
+        if word.len() < 2 || !word.starts_with('-') {
+            parsed.operands.push(word.to_string());
             continue;
         }
         let (flag, attached) = match word.split_once('=') {
@@ -3657,44 +3738,95 @@ fn run_plan_panel(args: &[OsString]) -> ExitCode {
                 _ => (word, None),
             },
         };
-        if !["-C", "--base", "--repos", "--adds", "--round", "--terms"].contains(&flag) {
-            operands.push(&args[i - 1]);
+        let Some(&(_, known)) = PLAN_PANEL_FLAGS.iter().find(|(name, _)| *name == flag) else {
+            problem.get_or_insert(format!("unknown option {word}"));
             continue;
-        }
+        };
+        let valued = match known {
+            PlanPanelFlag::Switch(_) if attached.is_some() => {
+                problem.get_or_insert(format!("unknown option {word}"));
+                continue;
+            }
+            PlanPanelFlag::Switch(switch) => {
+                match switch {
+                    Switch::CodeReview => parsed.proposing = true,
+                    Switch::Seats => parsed.seats = true,
+                    Switch::Brief => parsed.brief = true,
+                    Switch::WriteComment => parsed.writing = true,
+                }
+                continue;
+            }
+            PlanPanelFlag::Valued(valued) => valued,
+        };
         let value = match attached {
             Some(value) => value,
             None => {
                 let Some(value) = args.get(i) else {
-                    eprintln!("{BIN}: plan-panel: {flag} needs a value");
-                    return ExitCode::from(2);
+                    problem.get_or_insert(format!("{flag} needs a value"));
+                    break;
                 };
                 i += 1;
                 value.clone()
             }
         };
-        match flag {
-            "-C" => branch_dir = Some(value),
-            "--repos" => repos_flag = Some(value),
-            "--adds" => adds_flag = Some(value),
-            "--round" => round_flag = Some(value),
-            "--terms" => terms_flag = Some(value),
-            _ => branch_base = Some(value),
+        match valued {
+            Valued::Dir => parsed.dir = Some(value),
+            Valued::Repos => parsed.repos = Some(value),
+            Valued::Adds => parsed.adds = Some(value),
+            Valued::Round => parsed.round = Some(Round::parse(&value)),
+            Valued::Terms => parsed.terms = Some(value),
+            Valued::Base => parsed.base = Some(value),
         }
     }
+    match (help, problem) {
+        (true, _) => Parsed::Help,
+        (false, Some(why)) => Parsed::Usage(why),
+        (false, None) => Parsed::Args(parsed),
+    }
+}
+
+fn run_plan_panel(args: &[OsString]) -> ExitCode {
+    let args: Vec<String> = args
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let PlanPanelArgs {
+        proposing,
+        seats,
+        brief,
+        writing,
+        round: round_flag,
+        terms: terms_flag,
+        adds: adds_flag,
+        repos: repos_flag,
+        dir: branch_dir,
+        base: branch_base,
+        operands,
+    } = match parse_plan_panel(&args) {
+        Parsed::Help => {
+            print!("{PLAN_PANEL_USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Parsed::Usage(why) => {
+            eprint!("{BIN}: plan-panel: {why}\n\n{PLAN_PANEL_USAGE}");
+            return ExitCode::from(2);
+        }
+        Parsed::Args(parsed) => parsed,
+    };
     if seats {
-        let other_mode_flags = branch_dir.is_some()
+        let other_mode = proposing
+            || branch_dir.is_some()
             || branch_base.is_some()
             || repos_flag.is_some()
             || adds_flag.is_some()
             || writing;
-        return run_plan_panel_seats(
-            &operands,
-            proposing,
-            round_flag,
+        return run_plan_panel_seats(SeatsArgs {
+            operands,
+            round: round_flag,
             brief,
-            terms_flag,
-            other_mode_flags,
-        );
+            terms: terms_flag,
+            other_mode,
+        });
     }
     for (given, flag) in [
         (round_flag.is_some(), "--round"),
