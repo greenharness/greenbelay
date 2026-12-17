@@ -3360,6 +3360,21 @@ fn a_refusal_leaves_the_plan_byte_identical() {
     let (code, _, err) = w.write_comment(&p4, &[]);
     assert_eq!(code, Some(1), "{err}");
     assert_eq!(std::fs::read_to_string(&p4).unwrap(), bad);
+    // `--repos` fixes what the flag gave; the comment's own bad `adds=` is
+    // still the plan's (exit 1), not the caller's.
+    let (code, _, err) = w.write_comment(&p4, &["--repos", "tool"]);
+    assert_eq!(code, Some(1), "{err}");
+    // A CRLF plan keeps its line ending, and the hook's sha agrees.
+    let crlf = BODY.replace('\n', "\r\n");
+    let p5 = w.bare_plan("crlf.md", &crlf);
+    assert_eq!(w.write_comment(&p5, &["--repos", "tool"]).0, Some(0));
+    let written = std::fs::read(&p5).unwrap();
+    assert!(written.ends_with(b"-->\r\n"), "{written:?}");
+    assert!(String::from_utf8(written.clone())
+        .unwrap()
+        .contains(&format!("body-sha={} -->", w.short(&p5))),);
+    assert_eq!(w.write_comment(&p5, &[]).0, Some(0));
+    assert_eq!(std::fs::read(&p5).unwrap(), written);
     let p3 = w.bare_plan("nonl.md", BODY.trim_end());
     assert_eq!(w.write_comment(&p3, &["--repos", "tool"]).0, Some(0));
     let once = std::fs::read(&p3).unwrap();

@@ -3433,7 +3433,8 @@ fn run_write_comment(file: &str, repos: Option<&str>, adds: Option<&str>) -> Exi
             // kills the process first (`die_on_sigpipe`), any other write
             // error is told.
             if let Err(e) = writeln!(std::io::stdout(), "{}", done.line) {
-                eprintln!("{BIN}: plan-panel: the comment was written but not printed: {e}");
+                eprintln!("{BIN}: plan-panel: the comment was written but not printed: {e}; the plan is whole, rerun to print it");
+                return ExitCode::from(1);
             }
             ExitCode::SUCCESS
         }

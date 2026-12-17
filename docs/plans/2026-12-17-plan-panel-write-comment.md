@@ -62,7 +62,7 @@ An agent types the plan's last line, `<!-- panel: repos=… adds=… reviewers=�
 - Hook: `a_written_comment_is_accepted_by_the_hook_and_a_second_run_changes_nothing` writes the comment on a plan with none, binds the full panel to it and the hook answers silent; the second run is byte-identical and says `already current`.
 - Refresh: a body edit then a bare run moves only the comment line, the `plan-id:` is kept; `adds=large` survives a bare refresh, `--adds=` and `--adds ""` clear it, `--repos` replaces the comment.
 - Refusals (plan byte-identical): no comment and no `--repos` exit 2; bad adds, bad name, a trailing `--repos` exit 2; an unresolvable repository exit 1 with no `plan-id:` added; a comment that is not last exit 1; no trailing newline gets one.
-- Flags and help: `--adds` without `--write-comment`, both modes, `-C` with the verb exit 2; help within 80 columns. `plan_id::ensure_with` has three unit tests (one write for id and text, no lock when current; an approved id whose body moved is replaced in the same write; an injected edit is refused on the kept-id path). A bad value already in the comment exits 1, from a flag exits 2.
+- Flags and help: `--adds` without `--write-comment`, both modes, `-C` with the verb exit 2; help within 80 columns. `plan_id::ensure_with` has three unit tests (one write for id and text, no lock when current; an approved id whose body moved is replaced in the same write; an injected edit is refused on the kept-id path). A bad value already in the comment exits 1, from a flag exits 2 (decided per field); a CRLF plan keeps CRLF and its sha agrees.
 - Dogfood: the plan's own comment was written by the verb and equals the hand-typed one.
 - Review fixes: one stderr line (`wrote <file> (assigned plan-id …)`), CRLF plans keep their line ending when the comment is appended, a write error on stdout other than a closed pipe is told.
 - Departure from the plan text: a closed stdout kills the binary with SIGPIPE like every greenbelay command (`die_on_sigpipe`), not exit 0; the file is written first and stays whole. Not built: the mode-bit test (`write_atomic` carries the mode already), a symlink test.
@@ -73,9 +73,9 @@ An agent types the plan's last line, `<!-- panel: repos=… adds=… reviewers=�
 
 ## Implementation review
 
-- implementation-review (opus): round 1 approve-with-changes, 2 blocking (dropped results, no same-line reason) fixed.
-- code-review backend: approve-with-changes; one stderr line, CRLF append, comment-vs-flag exit codes fixed; typed errors `deliberate: follow-up`, the plan's Replaced-id case tested.
-- code-review lang:rust: approve-with-changes; `sha.get`, mtime assertion dropped fixed; `CommentError` typed variants, duplicate fence tracking, `Request` taking raw strings `deliberate: two exit-code variants carry the hints, the only fence logic is a private helper`.
-- code-review unix: approve-with-changes; one stderr line fixed; usage wording in the plan, `--write-comment=x` falls to the operand path like `--code-review=x` (`deliberate: existing behaviour`).
+- implementation-review (opus): round 1 approve-with-changes, 2 blocking (dropped results) fixed; Delta approve-with-changes (CRLF test, per-field exit) fixed.
+- code-review backend: round 1 and Delta approve-with-changes; one stderr line, CRLF append and test, per-field exit codes fixed.
+- code-review lang:rust: round 1 approve-with-changes; Delta approve; `CommentError` typed variants, duplicate fence tracking and raw-string `Request` are `deliberate: two exit-code variants carry the hints; the fence helper is private`.
+- code-review unix: round 1 approve-with-changes, one stderr line fixed; Delta approve; `--write-comment=x` is `deliberate: same as --code-review=x`; a stdout write error other than a closed pipe exits 1.
 
-<!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=e4a126e8b7bd -->
+<!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=ea604677446c -->

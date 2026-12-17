@@ -160,9 +160,13 @@ pub fn write(plan_file: &Path, req: &Request) -> Result<Written, CommentError> {
     let draft = with_comment(&text, last, &comment_line(&repos, &adds, None));
     // A bad value is the caller's (exit 2) when a flag gave it, the plan's
     // (exit 1) when it came from the comment already there.
-    let from_flags = req.repos.is_some() || req.adds.is_some();
     let m = meta(&draft).map_err(|why| {
-        if from_flags {
+        let from_flag = if why.contains("`adds=`") {
+            req.adds.is_some()
+        } else {
+            req.repos.is_some()
+        };
+        if from_flag {
             CommentError::Usage(why)
         } else {
             CommentError::Failed(format!(
