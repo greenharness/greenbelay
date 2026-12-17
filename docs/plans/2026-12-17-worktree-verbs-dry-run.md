@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t64-worktree-verbs-dry-run
 repos: [greenbelay]
 adrs: []
@@ -38,7 +38,7 @@ plan-id: p-01MA1ECCMZ5XP3CBHFJBVC37E4
 
 ## Phases
 
-- [ ] Phase 1 — the flag on both verbs (an `Outcome::dry` constructor with status `dry-run` in place of `stop`'s done/stopped choice, `path` left `None`) with a no-change test each: `crates/greenbelay-process/src/worktree.rs`, `tests/worktree.rs`, a changelog note.
+- [x] Phase 1 — the flag on both verbs (an `Outcome::dry` constructor with status `dry-run` in place of `stop`'s done/stopped choice, `path` left `None`) with a no-change test each: `crates/greenbelay-process/src/worktree.rs`, `tests/worktree.rs`, a changelog note.
 
 ## Verification
 
@@ -53,7 +53,22 @@ plan-id: p-01MA1ECCMZ5XP3CBHFJBVC37E4
 - The changelog names the `dry-run` status and the `would_delete_branch` fact.
 - `cargo test` and the repository's gates pass.
 
+## Observed results
+
+- `start --dry-run` (clean repo): exit 0, status `dry-run`, reason `would start`, `bootstrap` `would run`; path mode prints `would start <path>`; worktree list, `refs/heads` and the parent directory unchanged; the same call without the flag then creates the worktree (`start_dry_run_reports_the_verdict_and_creates_nothing`).
+- Stops: existing branch exit 2 `branch exists`, existing path exit 2 `path exists`, overlap exit 1 `overlap`, bad `--base` exit 2 `worktree add refused`, unreachable origin exit 3; snapshot unchanged each time (`start_dry_run_stops_where_the_real_verb_stops`, `dry_run_flag_edges`).
+- `--no-bootstrap`: `bootstrap` `skipped`; repeated `--dry-run` accepted; `--dry-run=x` exit 2, nothing created.
+- `finish --dry-run`: unmerged exit 1 `kept`; merged exit 0 `would remove` with `would_delete_branch` true, path mode `would remove <path>`, tree and branch still there, then the real call removes it; `--abandon` with unpushed commits exit 2, pushed work exit 0 `would remove`; a session-owned tree exit 1 `kept` with `owner`, with and without `--abandon`.
+- `cargo test --test worktree` green; the commit gates (clippy, 27 checks) pass.
+
 ## Decision log
 
 - Picture: skipped. One flag on two verbs has no flow worth drawing.
+- Departure: `Outcome::dry` carries the `would …` line in `path` (the field printed on exit 0 in path mode), not `None`; the plan text said otherwise.
+- Not built, deliberate: a `-n` short flag (the verbs have no short flags), a locked-worktree probe, a `dry-run:` stderr prefix.
+
+## Implementation review
+
+- implementation-review (opus): round 1 approve-with-changes (2 blocking on plan closure, 1 high owner test), fixed in 92bc53ec and this closing commit; Delta approve-with-changes, its two blocking findings were this plan's closure, committed here.
+- code-review backend, lang:rust, unix, tui: round 1 approve-with-changes, low findings fixed (tests, USAGE wording); `deliberate: Outcome::dry mirrors Outcome::stop, a rename is a follow-up`, `deliberate: no short flags on these verbs`.
 <!-- panel: repos=greenbelay adds= reviewers=backend,language,tui,unix body-sha=a247ee47461b -->
