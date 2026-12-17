@@ -68,4 +68,6 @@ none: adds flags to an existing verb; no new flow between components.
 - implementation-review (opus): approve-with-changes, 1 blocking 2 high fixed (stdout write errors, the missing-file gap, this plan's ticks); the `-h` value, dead cap and vacuous block test fixed.
 - code-review backend, lang:rust, unix: approve-with-changes; fixed: seat blocks defused, unparseable greentopo output is a gap, FIFO/size guard on counted files, unknown options exit 2, flag dispatch by `match`. Carried as deliberate: `Result<_, String>` errors follow `plan_review`; no total brief deadline beyond 10 s per command.
 
+- Final tree df72afeb, profiles built from `review-brief`: backend, lang:rust, unix each approve-with-changes, no rework. Carried as `deliberate: follow-up`: a total deadline for the brief (each command has 10 s), a typed `Round` and `SeatsArgs`, `--` handling and a lone `-` in plan-panel's parser (the non-seats path is the same), the two open-choice `println!` lines (the binary dies on SIGPIPE), `{shared brief}` not defused, a read error reported as `not found`, a key starting with `-` in greentopo's output. The implementation-review delta's low note (the cap test's stub ignores `--top`) is carried the same way.
+
 <!-- panel: repos=greenbelay -->
