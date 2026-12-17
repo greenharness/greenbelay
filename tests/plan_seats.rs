@@ -439,7 +439,59 @@ fn a_greentopo_that_hangs_on_every_resolve_ends_within_the_total_deadline() {
             err(&o)
         );
     }
-    assert!(text.contains("total deadline exceeded"), "{text}");
+    let line = |key: &str| {
+        text.lines()
+            .find(|l| l.starts_with(&format!("unavailable: greentopo resolve {key}: ")))
+            .unwrap_or_default()
+            .to_string()
+    };
+    // The command in flight at the total reports its own timeout; later ones are not tried.
+    assert!(!line("k.one").contains("total deadline exceeded"), "{text}");
+    assert_eq!(
+        line("k.two"),
+        "unavailable: greentopo resolve k.two: total deadline exceeded",
+        "{text}"
+    );
+}
+
+#[test]
+fn a_zero_or_huge_total_deadline_knob_is_a_gap_or_the_ceiling_and_never_a_panic() {
+    let w = World::new("total0");
+    w.rust_cli();
+    let plan = w.plan("p.md", BODY);
+    let stub = w.stub_greentopo("");
+    let run = |ms: &str| {
+        w.bin()
+            .env("GREENBELAY_GREENTOPO", &stub)
+            .env("GREENBELAY_BRIEF_TOTAL_DEADLINE_MS", ms)
+            .args([
+                "plan-panel",
+                "--seats",
+                "--round",
+                "1",
+                "--brief",
+                "--terms",
+                "x",
+            ])
+            .arg(&plan)
+            .output()
+            .unwrap()
+    };
+    let o = run("0");
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    assert!(
+        out(&o).contains("unavailable: greentopo relevant: total deadline exceeded"),
+        "{}",
+        out(&o)
+    );
+    assert!(
+        out(&o).contains("unavailable: git ls-tree tool: total deadline exceeded"),
+        "{}",
+        out(&o)
+    );
+    let o = run("18446744073709551615");
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    assert!(out(&o).contains("- k.one: "), "{}", out(&o));
 }
 
 #[test]

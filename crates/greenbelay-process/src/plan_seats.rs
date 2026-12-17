@@ -21,6 +21,8 @@ const DEADLINE: Duration = Duration::from_secs(10);
 /// The deadline of the whole brief: every command shares it, so twenty slow
 /// resolves cannot add up to minutes.
 const TOTAL_DEADLINE: Duration = Duration::from_secs(30);
+/// The reason of a source reached after the total deadline is spent.
+const TOTAL_EXCEEDED: &str = "total deadline exceeded";
 /// The most decision keys the brief resolves.
 const MAX_KEYS: usize = 20;
 /// The largest file whose lines the brief counts.
@@ -42,6 +44,8 @@ fn total_deadline() -> Duration {
         .and_then(|v| v.parse().ok())
         .map(Duration::from_millis)
         .unwrap_or(TOTAL_DEADLINE)
+        // The knob only shortens: a huge value would overflow the `Instant`.
+        .min(TOTAL_DEADLINE)
 }
 
 /// A line that would pass for a seat header is indented, so a splitter sees
@@ -150,7 +154,7 @@ fn run(program: &OsStr, dir: &Path, args: &[&str], end: Instant) -> Result<Strin
     let name = program.to_string_lossy();
     let left = end.saturating_duration_since(Instant::now());
     if left.is_zero() {
-        return Err("total deadline exceeded".to_string());
+        return Err(TOTAL_EXCEEDED.to_string());
     }
     let a = run_bounded_for(program, &name, dir, args, &[], deadline().min(left))
         .map_err(|e| e.to_string())?;
@@ -241,8 +245,9 @@ fn inside(p: &str) -> bool {
 }
 
 /// The shared brief, a function of the plan, the repositories' `origin/HEAD`
-/// and greentopo's answers, all within one total deadline. A source that cannot be read is one
-/// `unavailable:` line, also returned in the second part for stderr.
+/// and greentopo's answers, all within one total deadline. A source that
+/// cannot be read is one `unavailable:` line, also returned in the second part
+/// for stderr.
 pub fn brief(
     text: &str,
     panel: &Panel,
@@ -360,7 +365,7 @@ mod tests {
             &[],
             past,
         );
-        assert_eq!(got, Err("total deadline exceeded".to_string()));
+        assert_eq!(got, Err(super::TOTAL_EXCEEDED.to_string()));
     }
 
     #[test]

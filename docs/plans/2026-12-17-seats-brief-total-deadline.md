@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t68-seats-brief-total-deadline
 repos: [greenbelay]
 adrs: []
@@ -37,7 +37,7 @@ One `end` instant is shared by every command of the brief.
 
 ## Phases
 
-- [ ] Phase 1 — In `crates/greenbelay-process/src/plan_seats.rs`, `run` takes an `end` instant fixed at the start of `brief` and cuts each command's deadline to the time left; in `tests/plan_seats.rs`, a stub that hangs on every resolve proves it.
+- [x] Phase 1 — In `crates/greenbelay-process/src/plan_seats.rs`, `run` takes an `end` instant fixed at the start of `brief` and cuts each command's deadline to the time left; in `tests/plan_seats.rs`, a stub that hangs on every resolve proves it.
 
 ## Verification
 
@@ -49,6 +49,17 @@ One `end` instant is shared by every command of the brief.
 
 - greenbelay: backend, lang:rust (unix, tui, architect left out: one verb's internals, no output or contract change)
 
+## Observed results
+
+- Hang stub, total 1 s: exit 0; k.one is its own timeout, k.two `total deadline exceeded`; `cargo test --test plan_seats` passes.
+- Past `end`: unit test returns `total deadline exceeded` with no spawn. Knob `0`: every source is a gap; a huge value is clamped to 30 s, no panic.
+
+## Implementation review
+
+- implementation-review: approve-with-changes; phase ticked, first-key assertion and `0` knob test added (fixed).
+- backend: approve-with-changes; assertions tightened, knob tests added; stub orphan `sleep` is run_bounded_for's reap (t30), deliberate: unchanged.
+- lang:rust: approve-with-changes; huge knob clamped to the ceiling, `TOTAL_EXCEEDED` const, comment rewrapped (fixed).
+
 ## Full reviews (reference)
 
 Carried into implementation (round 2, medium or low): name how a cut-deadline timeout reads and assert its text; test that a bad or `0` knob falls back or makes every source a gap; unit test fixes `end` with `Instant::now()` taken before the call; gap line may say `(N s budget; source not tried)`; stderr could summarise skipped sources; no progress output while waiting. All are wording or test detail, none blocks.
@@ -57,6 +68,5 @@ Carried into implementation (round 2, medium or low): name how a cut-deadline ti
 - rust r1 approve-with-changes (28k, 19 s); r2 approve.
 - tui r1 approve-with-changes (13k, 17 s); r2 approve-with-changes.
 - unix r1 approve-with-changes (12k, 12 s); r2 approve-with-changes.
-
 
 <!-- panel: repos=greenbelay reviewers=backend,language,tui,unix body-sha=35f1faa0cd0b -->
