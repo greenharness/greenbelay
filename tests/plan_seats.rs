@@ -247,6 +247,14 @@ fn usage_errors_exit_2_naming_the_flag() {
             "excludes --code-review",
         ),
         (
+            vec!["--seats", "--round", "1", "--write-comment"],
+            "--seats excludes --code-review, --write-comment",
+        ),
+        (
+            vec!["--seats", "--round", "1", "--adds=cli"],
+            "--seats excludes",
+        ),
+        (
             vec!["--seats", "--round", "1", "--terms", "a"],
             "--terms needs --brief",
         ),

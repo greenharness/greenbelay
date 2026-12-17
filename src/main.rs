@@ -3465,14 +3465,16 @@ fn run_plan_panel_seats(
     round: Option<String>,
     brief: bool,
     terms: Option<String>,
-    code_review_flags: bool,
+    other_mode_flags: bool,
 ) -> ExitCode {
     let usage = |why: &str| {
         eprint!("{BIN}: plan-panel: {why}\n\n{PLAN_PANEL_USAGE}");
         ExitCode::from(2)
     };
-    if proposing || code_review_flags {
-        return usage("--seats excludes --code-review, --repos, -C and --base");
+    if proposing || other_mode_flags {
+        return usage(
+            "--seats excludes --code-review, --write-comment, --adds, --repos, -C and --base",
+        );
     }
     if terms.is_some() && !brief {
         return usage("--terms needs --brief");
@@ -3613,7 +3615,7 @@ fn run_plan_panel(args: &[OsString]) -> ExitCode {
     let asks_help = args.iter().enumerate().any(|(i, a)| {
         (a == "--help" || a == "-h")
             && !(i > 0
-                && ["-C", "--base", "--repos", "--round", "--terms"]
+                && ["-C", "--base", "--repos", "--adds", "--round", "--terms"]
                     .contains(&args[i - 1].as_str()))
     });
     if asks_help {
@@ -3680,7 +3682,7 @@ fn run_plan_panel(args: &[OsString]) -> ExitCode {
         }
     }
     if seats {
-        let code_review_flags = branch_dir.is_some()
+        let other_mode_flags = branch_dir.is_some()
             || branch_base.is_some()
             || repos_flag.is_some()
             || adds_flag.is_some()
@@ -3691,7 +3693,7 @@ fn run_plan_panel(args: &[OsString]) -> ExitCode {
             round_flag,
             brief,
             terms_flag,
-            code_review_flags,
+            other_mode_flags,
         );
     }
     for (given, flag) in [
