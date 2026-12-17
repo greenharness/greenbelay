@@ -1,6 +1,6 @@
 //! `greenbelay worktree start <repo> <slug> --branch B [--ticket K]
-//! [--base origin/main] [--no-bootstrap] [--json]` and
-//! `greenbelay worktree finish <path> [--abandon] [--json]`: the mechanical
+//! [--base origin/main] [--no-bootstrap] [--dry-run] [--json]` and
+//! `greenbelay worktree finish <path> [--abandon] [--dry-run] [--json]`: the mechanical
 //! steps of a per-task worktree (decisions mechanical-verbs t02, t03).
 //!
 //! `start` fetches, reads the board, stops on overlapping work, adds the
@@ -23,8 +23,8 @@ use std::time::{Duration, Instant};
 
 const USAGE: &str = "usage:
   worktree start <repo> <slug> --branch <name> [--ticket <key>]
-                 [--base <ref>] [--no-bootstrap] [--json]
-  worktree finish <path> [--abandon] [--json]
+                 [--base <ref>] [--no-bootstrap] [--dry-run] [--json]
+  worktree finish <path> [--abandon] [--dry-run] [--json]
 
 start: fetch, read the board, stop (exit 1) on work already in flight on the
   branch or ticket, add the worktree with --no-track from the base (default
@@ -33,6 +33,15 @@ start: fetch, read the board, stop (exit 1) on work already in flight on the
 finish: remove the worktree only when its branch is merged and its tree is
   clean and unowned; --abandon instead needs a clean tree whose commits are
   all on a remote. Never --force. Run it from outside the worktree.
+
+--dry-run: run every check the verb makes before it changes anything, then
+  stop: exit 0 and status `dry-run` (`would start` / `would remove`) when the
+  real call would go ahead, else the stop the real call makes. Nothing is
+  created or removed and stdout carries one `would …` line, never a bare
+  path; only the fetch runs, and it moves remote-tracking refs alone. The
+  verdict is not a reservation: git may still refuse when the real command
+  runs, start's bootstrap, tree and pack checks are not run, and
+  `would_delete_branch` assumes the branch tip does not move first.
 
 stdout: the path on exit 0, or one JSON document with --json. Exit 0 done,
 1 stopped on a judgement, 2 refused, 3 fetch or board unavailable.
@@ -168,6 +177,21 @@ impl Outcome {
             path: None,
         }
     }
+
+    /// A dry run that found nothing to stop it: exit 0, nothing written.
+    /// `line` is what path mode prints (`would …`, never a bare path: no
+    /// directory exists to `cd` into).
+    fn dry(reason: &str, line: String, mut json: Value) -> Outcome {
+        if let Value::Object(map) = &mut json {
+            map.insert("status".into(), json!("dry-run"));
+            map.insert("reason".into(), json!(reason));
+        }
+        Outcome {
+            code: 0,
+            json,
+            path: Some(line),
+        }
+    }
 }
 
 struct Options {
@@ -178,6 +202,7 @@ struct Options {
     base: String,
     bootstrap: bool,
     abandon: bool,
+    dry_run: bool,
     json: bool,
 }
 
@@ -196,6 +221,7 @@ fn parse(args: &[String]) -> Parsed {
         base: "origin/main".into(),
         bootstrap: true,
         abandon: false,
+        dry_run: false,
         json: false,
     };
     // `--flag=value` is accepted for the value-taking flags only; anything
@@ -239,6 +265,10 @@ fn parse(args: &[String]) -> Parsed {
             }
             "--abandon" => {
                 options.abandon = true;
+                Ok(())
+            }
+            "--dry-run" => {
+                options.dry_run = true;
                 Ok(())
             }
             "--" => {
@@ -472,6 +502,33 @@ fn start(options: &Options) -> Outcome {
         );
     }
     let path_text = path.display().to_string();
+    if options.dry_run {
+        // `git worktree add` would refuse an unknown base; say so now.
+        let base_ref = format!("{}^{{commit}}", options.base);
+        if git(&repo, &["rev-parse", "--verify", "-q", &base_ref]).is_none_or(|o| o.code != 0) {
+            say(&format!(
+                "git worktree add would refuse: no commit `{}`",
+                options.base
+            ));
+            return Outcome::stop(
+                2,
+                "worktree add refused",
+                json!({"repo": name, "detail": format!("no commit `{}`", options.base)}),
+            );
+        }
+        return Outcome::dry(
+            "would start",
+            format!("would start {path_text}"),
+            json!({
+                "repo": name,
+                "path": path_text,
+                "branch": branch,
+                "base": options.base,
+                "bootstrap": if options.bootstrap { "would run" } else { "skipped" },
+                "board": entries,
+            }),
+        );
+    }
     let added = git(
         &repo,
         &[
@@ -810,6 +867,10 @@ fn finish(options: &Options) -> Outcome {
         say(&format!("kept {shown}: {}.{next}", stops.join("; ")));
         facts["kept"] = json!(stops);
         return Outcome::stop(1, "kept", facts);
+    }
+    if options.dry_run {
+        facts["would_delete_branch"] = json!(true);
+        return Outcome::dry("would remove", format!("would remove {shown}"), facts);
     }
     let removed = git(&main, &["worktree", "remove", &shown]);
     if removed.as_ref().is_none_or(|o| o.code != 0) {
