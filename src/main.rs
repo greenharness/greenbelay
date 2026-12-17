@@ -3640,13 +3640,18 @@ fn run_write_comment(file: &str, repos: Option<&str>, adds: Option<&str>) -> Exi
     }
 }
 
-/// A flag of `plan-panel`.
+/// A flag of `plan-panel` that stands alone.
 #[derive(Clone, Copy)]
-enum PlanPanelFlag {
+enum Switch {
     CodeReview,
     Seats,
     Brief,
     WriteComment,
+}
+
+/// A flag of `plan-panel` that takes a value.
+#[derive(Clone, Copy)]
+enum Valued {
     Dir,
     Base,
     Repos,
@@ -3655,28 +3660,28 @@ enum PlanPanelFlag {
     Terms,
 }
 
-impl PlanPanelFlag {
-    fn takes_value(self) -> bool {
-        !matches!(
-            self,
-            Self::CodeReview | Self::Seats | Self::Brief | Self::WriteComment
-        )
-    }
+#[derive(Clone, Copy)]
+enum PlanPanelFlag {
+    Switch(Switch),
+    Valued(Valued),
 }
 
 /// Every flag of `plan-panel` by its spelling: the one list the parser reads,
 /// so a flag is known, and swallows its value, in one place.
 const PLAN_PANEL_FLAGS: &[(&str, PlanPanelFlag)] = &[
-    ("--code-review", PlanPanelFlag::CodeReview),
-    ("--seats", PlanPanelFlag::Seats),
-    ("--brief", PlanPanelFlag::Brief),
-    ("--write-comment", PlanPanelFlag::WriteComment),
-    ("-C", PlanPanelFlag::Dir),
-    ("--base", PlanPanelFlag::Base),
-    ("--repos", PlanPanelFlag::Repos),
-    ("--adds", PlanPanelFlag::Adds),
-    ("--round", PlanPanelFlag::Round),
-    ("--terms", PlanPanelFlag::Terms),
+    ("--code-review", PlanPanelFlag::Switch(Switch::CodeReview)),
+    ("--seats", PlanPanelFlag::Switch(Switch::Seats)),
+    ("--brief", PlanPanelFlag::Switch(Switch::Brief)),
+    (
+        "--write-comment",
+        PlanPanelFlag::Switch(Switch::WriteComment),
+    ),
+    ("-C", PlanPanelFlag::Valued(Valued::Dir)),
+    ("--base", PlanPanelFlag::Valued(Valued::Base)),
+    ("--repos", PlanPanelFlag::Valued(Valued::Repos)),
+    ("--adds", PlanPanelFlag::Valued(Valued::Adds)),
+    ("--round", PlanPanelFlag::Valued(Valued::Round)),
+    ("--terms", PlanPanelFlag::Valued(Valued::Terms)),
 ];
 
 /// What the command line of `plan-panel` said, before any mode reads it.
@@ -3737,20 +3742,22 @@ fn parse_plan_panel(args: &[String]) -> Parsed {
             problem.get_or_insert(format!("unknown option {word}"));
             continue;
         };
-        if !known.takes_value() {
-            if attached.is_some() {
+        let valued = match known {
+            PlanPanelFlag::Switch(_) if attached.is_some() => {
                 problem.get_or_insert(format!("unknown option {word}"));
                 continue;
             }
-            match known {
-                PlanPanelFlag::CodeReview => parsed.proposing = true,
-                PlanPanelFlag::Seats => parsed.seats = true,
-                PlanPanelFlag::Brief => parsed.brief = true,
-                PlanPanelFlag::WriteComment => parsed.writing = true,
-                _ => unreachable!("a flag that takes a value"),
+            PlanPanelFlag::Switch(switch) => {
+                match switch {
+                    Switch::CodeReview => parsed.proposing = true,
+                    Switch::Seats => parsed.seats = true,
+                    Switch::Brief => parsed.brief = true,
+                    Switch::WriteComment => parsed.writing = true,
+                }
+                continue;
             }
-            continue;
-        }
+            PlanPanelFlag::Valued(valued) => valued,
+        };
         let value = match attached {
             Some(value) => value,
             None => {
@@ -3762,14 +3769,13 @@ fn parse_plan_panel(args: &[String]) -> Parsed {
                 value.clone()
             }
         };
-        match known {
-            PlanPanelFlag::Dir => parsed.dir = Some(value),
-            PlanPanelFlag::Repos => parsed.repos = Some(value),
-            PlanPanelFlag::Adds => parsed.adds = Some(value),
-            PlanPanelFlag::Round => parsed.round = Some(Round::parse(&value)),
-            PlanPanelFlag::Terms => parsed.terms = Some(value),
-            PlanPanelFlag::Base => parsed.base = Some(value),
-            _ => unreachable!("a flag that takes no value"),
+        match valued {
+            Valued::Dir => parsed.dir = Some(value),
+            Valued::Repos => parsed.repos = Some(value),
+            Valued::Adds => parsed.adds = Some(value),
+            Valued::Round => parsed.round = Some(Round::parse(&value)),
+            Valued::Terms => parsed.terms = Some(value),
+            Valued::Base => parsed.base = Some(value),
         }
     }
     match (help, problem) {
