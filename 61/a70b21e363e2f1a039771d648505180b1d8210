@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit 61a70b21e363e2f1a039771d648505180b1d8210
+tree 81b48e7aeaebf35f6f71700c7c398dcf4738c588
+canon 5946f70cbeecc74960009f59ce6990b43564aa77
+patch 2ac32fe6c55a60297c8bcd8ee3df1726b9e99be6
+plan docs/plans/2026-12-17-worktree-verbs-typed-errors.md bc1f020befc22225fc4715b3283ad777fe1bc5081b824bf1d534d39184852777
+review by-patch 14090ad36106b666a1ce5d9d17e64fbf9eeb47b100d23a33d44491df454dbe3c
+code-review backend by-patch 14090ad36106b666a1ce5d9d17e64fbf9eeb47b100d23a33d44491df454dbe3c
+code-review lang:rust by-patch 14090ad36106b666a1ce5d9d17e64fbf9eeb47b100d23a33d44491df454dbe3c
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAfpJHvnswRyFMwZvhC7fSdrtqjlov2vE0PBdQyvurlw
+H4oz8nYyiEoJCUjA8EfeAJdq31ePsSitmpUJVDLCR4CQ==
+-----END SSH SIGNATURE-----
