@@ -1,0 +1,19 @@
+greengate-provenance-v1
+commit 4fd2d5e4e247d4a674dfdf38c527c916fdf9ad58
+tree 8331cd18f41e7902800056e0cbc3bdb179621480
+canon 1b29eb6ea3ce487bf13d2e3bd4337be5c8309da5
+patch 8774a6507bdb69d78f2580ae37c1c1b440c23099
+plan docs/plans/2026-12-17-plan-panel-seat-prompts.md d11796cea53fa56f334697e4b87bf8277ab164c408be703de4262cf77b3a41ef
+review reviewed 746f8262118bb45f212edfae08a09b0071f7f859fd5c180e263651b1d2d87426
+code-review backend reviewed 746f8262118bb45f212edfae08a09b0071f7f859fd5c180e263651b1d2d87426
+code-review lang:rust reviewed 746f8262118bb45f212edfae08a09b0071f7f859fd5c180e263651b1d2d87426
+code-review unix reviewed 746f8262118bb45f212edfae08a09b0071f7f859fd5c180e263651b1d2d87426
+preview not-required
+producer greenbelay 6.31.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAYe83bFJNPk0XG7oWg8tdnpe4r6kK3qeXgLRWUrJyQC
+7uHyfxxzxp5eqQH4H+B8iHWnZI48gwUZeVU4eI7qAOAw==
+-----END SSH SIGNATURE-----
