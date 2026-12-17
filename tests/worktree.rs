@@ -416,3 +416,34 @@ fn finish_keeps_a_worktree_a_session_owns_even_with_abandon() {
         assert!(tree.is_dir());
     }
 }
+
+#[test]
+fn a_setup_table_start_cannot_read_stops_instead_of_guessing() {
+    let world = World::new("unreadable");
+    commit_file(
+        &world.repo,
+        "relais.toml",
+        "[[verification.profiles.default.setup]]\nargv = ['x']\n",
+    );
+    git(&world.repo, &["push", "-q", "origin", "main"]);
+    let out = world.start("t1", "feat/u", &[]);
+    assert_eq!(code(&out), 1, "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(json(&out)["reason"], "setup unreadable");
+}
+
+#[test]
+fn a_boolean_flag_with_a_value_is_a_usage_error() {
+    let world = World::new("boolflag");
+    let out = world.run(&world.root, &["finish", "/nowhere", "--abandon=no"]);
+    assert_eq!(code(&out), 2);
+}
+
+#[test]
+fn finish_stops_on_a_detached_head() {
+    let world = World::new("detached");
+    let tree = started_with_work(&world, "t1", "feat/v");
+    git(&tree, &["checkout", "-q", "--detach"]);
+    let out = world.run(&world.root, &["finish", tree.to_str().unwrap(), "--json"]);
+    assert_eq!(code(&out), 1, "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(tree.is_dir());
+}

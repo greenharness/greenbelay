@@ -47,6 +47,8 @@ struct Out {
 
 /// How long a fetch may take before it counts as unavailable.
 const FETCH_SECONDS: u64 = 60;
+/// How long the board may take to answer.
+const BOARD_SECONDS: u64 = 120;
 /// How long one bootstrap argv may run.
 const SETUP_SECONDS: u64 = 600;
 
@@ -82,7 +84,12 @@ fn run_bounded(dir: &Path, program: &str, args: &[&str], limit: Option<Duration>
             Ok(None) if limit.is_some_and(|l| started.elapsed() > l) => {
                 let _ = child.kill(); // already gone is fine
                 let _ = child.wait();
-                break 124;
+                // A grandchild may still hold the pipes: do not wait for EOF.
+                return Some(Out {
+                    code: 124,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                });
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
             Err(_) => return None,
@@ -191,11 +198,15 @@ fn parse(args: &[String]) -> Parsed {
         abandon: false,
         json: false,
     };
+    // `--flag=value` is accepted for the value-taking flags only; anything
+    // after a bare `--` is a word, never a flag.
     let mut split: Vec<String> = Vec::new();
     let mut literal = false;
     for arg in args {
         match arg.split_once('=') {
-            Some((flag, value)) if !literal && flag.starts_with("--") => {
+            Some((flag, value))
+                if !literal && matches!(flag, "--branch" | "--ticket" | "--base") =>
+            {
                 split.push(flag.to_string());
                 split.push(value.to_string());
             }
@@ -206,9 +217,18 @@ fn parse(args: &[String]) -> Parsed {
         }
     }
     let mut iter = split.iter();
+    let mut after_dashes = false;
     while let Some(arg) = iter.next() {
         let mut value = |flag: &str| iter.next().cloned().ok_or(format!("{flag} needs a value"));
         let result = match arg.as_str() {
+            word if after_dashes => {
+                if options.verb.is_empty() {
+                    options.verb = word.to_string();
+                } else {
+                    options.positional.push(word.to_string());
+                }
+                Ok(())
+            }
             "-h" | "--help" => return Parsed::Help,
             "--branch" => value("--branch").map(|v| options.branch = Some(v)),
             "--ticket" => value("--ticket").map(|v| options.ticket = Some(v)),
@@ -221,12 +241,17 @@ fn parse(args: &[String]) -> Parsed {
                 options.abandon = true;
                 Ok(())
             }
-            "--" => Ok(()),
+            "--" => {
+                after_dashes = true;
+                Ok(())
+            }
             "--json" => {
                 options.json = true;
                 Ok(())
             }
-            flag if flag.starts_with('-') => Err(format!("unknown flag `{flag}`")),
+            flag if flag.starts_with('-') => Err(format!(
+                "unknown flag `{flag}` (value flags take `--flag value` or `--flag=value`)"
+            )),
             word if options.verb.is_empty() => {
                 options.verb = word.to_string();
                 Ok(())
@@ -299,7 +324,12 @@ fn emit(outcome: &Outcome, json: bool) -> ExitCode {
 /// binary so the merged verdict is the one `board` prints.
 fn board_entries(dir: &Path) -> Option<Vec<Value>> {
     let exe = std::env::current_exe().ok()?;
-    let out = run_in(dir, exe.to_str()?, &["board", "--json"])?;
+    let out = run_bounded(
+        dir,
+        exe.to_str()?,
+        &["board", "--json"],
+        Some(Duration::from_secs(BOARD_SECONDS)),
+    )?;
     if out.code != 0 {
         say(&format!("board failed: {}", out.stderr));
         return None;
@@ -483,7 +513,14 @@ fn start(options: &Options) -> Outcome {
         }
     }
     if stopped.is_none() {
-        let status = git_ok(&path, &["status", "--short"]).unwrap_or_else(|why| why);
+        let status = match git_ok(&path, &["status", "--short"]) {
+            Ok(status) => status,
+            Err(why) => {
+                facts["detail"] = json!(why);
+                stopped = Some("cannot read the tree status");
+                String::new()
+            }
+        };
         if !status.is_empty() {
             facts["dirty_after_bootstrap"] = json!(status.lines().collect::<Vec<_>>());
             say("the tree is not clean after bootstrap; inspect `git status`");
@@ -709,6 +746,11 @@ fn finish(options: &Options) -> Outcome {
             .and_then(Value::as_str)
             .is_some_and(|p| real(Path::new(p)) == path)
     });
+    if entry.is_none() {
+        facts["board_entry"] = json!("missing");
+        say("the board has no entry for this worktree, so its owner cannot be read; nothing was removed");
+        return Outcome::stop(1, "board has no entry", facts);
+    }
     if let Some(owner) = entry.and_then(|e| e.get("owner")).filter(|o| !o.is_null()) {
         facts["owner"] = owner.clone();
         stops.push("a session owns this worktree".into());
