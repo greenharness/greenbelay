@@ -308,6 +308,31 @@ impl Transcript {
         self
     }
 
+    /// A background review that completes with `report` as its result.
+    fn review_reporting(&mut self, w: &World, agent: &str, block: &str, report: &str) -> &mut Self {
+        let id = w.id();
+        self.launch(&id, agent, &format!("Review the plan.\n{block}\n"));
+        self.lines.push(
+            serde_json::json!({
+                "type": "user",
+                "message": {"role": "user", "content": [{
+                    "type": "tool_result", "tool_use_id": id, "content": [{"type": "text", "text": "launched"}]
+                }]},
+                "toolUseResult": {"status": "async_launched", "isAsync": true, "agentId": format!("a-{agent}")}
+            })
+            .to_string(),
+        );
+        let note = format!("<task-notification>\n<task-id>a-{agent}</task-id>\n<tool-use-id>{id}</tool-use-id>\n<status>completed</status>\n<summary>done</summary>\n<result>{report}</result>\n</task-notification>");
+        self.lines.push(
+            serde_json::json!({
+                "type": "user", "origin": {"kind": "task-notification"},
+                "message": {"role": "user", "content": note}
+            })
+            .to_string(),
+        );
+        self
+    }
+
     fn review(&mut self, w: &World, agent: &str, block: &str, done: Done) -> &mut Self {
         let id = w.id();
         self.launch(&id, agent, &format!("Review the plan.\n{block}\n"));
@@ -2758,4 +2783,253 @@ fn plan_panel_names_the_phases_that_add_custom_code() {
         "{head}- [ ] Phase 1 — `tests/helper.py`, `docs/a.md`, `x.fixture.ts`\n"
     ));
     assert!(none.contains(",custom-code:-,"), "{none}");
+}
+
+/// Two reviewers' findings, as the reviewers wrote them.
+fn reviewed_with_findings(world: &World, plan: &Path) -> Transcript {
+    let mut transcript = Transcript::default();
+    transcript.review_reporting(
+        world,
+        "plan-review-backend",
+        &world.block(plan, None),
+        "Verdict: approve-with-changes\n\nFindings:\n1. [high] one\n2. [low] two\n",
+    );
+    transcript.review_reporting(
+        world,
+        "plan-review-unix",
+        &world.block(plan, None),
+        "Verdict: approve\n\nFindings:\n1. [medium] three\n",
+    );
+    transcript
+}
+
+/// `record` with flags: its stdout, stderr and exit code.
+fn record_with(
+    world: &World,
+    transcript: &Transcript,
+    plan: &Path,
+    flags: &[&str],
+) -> (String, String, Option<i32>) {
+    let file = world.root.join("t.jsonl");
+    std::fs::write(&file, transcript.lines.join("\n") + "\n").unwrap();
+    let out = world
+        .bin()
+        .args(["plan-review", "record", "--transcript"])
+        .arg(&file)
+        .arg(plan)
+        .args(flags)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    (
+        String::from_utf8(out.stdout).unwrap(),
+        String::from_utf8(out.stderr).unwrap(),
+        out.status.code(),
+    )
+}
+
+fn ledger_bytes(world: &World) -> Vec<u8> {
+    std::fs::read(world.store().join("outcomes.jsonl")).unwrap_or_default()
+}
+
+fn dispositions(world: &World) -> Vec<serde_json::Value> {
+    ledger_bytes(world)
+        .split(|b| *b == b'\n')
+        .filter_map(|l| serde_json::from_slice::<serde_json::Value>(l).ok())
+        .filter(|v| {
+            v.get("disposition").is_some() && v.get("role").is_some() && v.get("round").is_none()
+        })
+        .collect()
+}
+
+#[test]
+fn flags_record_the_round_without_typed_json() {
+    let world = World::new("record-flags");
+    rust_cli(&world);
+    let plan = world.plan("x.md", BODY, "repos=tool");
+    let transcript = reviewed_with_findings(&world, &plan);
+    let (out, err, code) = record_with(
+        &world,
+        &transcript,
+        &plan,
+        &[
+            "--accept",
+            "backend#1",
+            "--reject=backend#2,unix#1",
+            "--note",
+            "unix#1=no screen, really=yes",
+        ],
+    );
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.is_empty(), "{out}");
+    assert!(err.contains("recorded") || err.contains("wrote"), "{err}");
+    let rows = review_rows(&world);
+    let backend = rows.iter().find(|r| r["role"] == "backend").unwrap();
+    assert_eq!(backend["findings"][0]["severity"], "high", "{backend}");
+    assert_eq!(
+        backend["findings"][0]["disposition"], "accepted",
+        "{backend}"
+    );
+    let unix = rows.iter().find(|r| r["role"] == "unix").unwrap();
+    assert_eq!(
+        unix["findings"][0]["note"], "no screen, really=yes",
+        "{unix}"
+    );
+    assert_eq!(unix["findings"][0]["disposition"], "rejected", "{unix}");
+    // A second round of flags on recorded reviews appends disposition rows.
+    let (_, err, code) = record_with(
+        &world,
+        &transcript,
+        &plan,
+        &[
+            "--accept",
+            "backend#1,unix#1",
+            "--decision",
+            "backend#2",
+            "--note",
+            "backend#2=ask",
+        ],
+    );
+    assert_eq!(code, Some(0), "{err}");
+    let ds = dispositions(&world);
+    assert_eq!(ds.len(), 3, "{ds:?}");
+    assert!(ds.iter().any(|d| d["note"] == "ask"), "{ds:?}");
+}
+
+#[test]
+fn an_unlisted_finding_is_open_and_nothing_is_written() {
+    let world = World::new("record-open");
+    rust_cli(&world);
+    let plan = world.plan("x.md", BODY, "repos=tool");
+    let transcript = reviewed_with_findings(&world, &plan);
+    let (out, err, code) = record_with(
+        &world,
+        &transcript,
+        &plan,
+        &["--accept", "backend#1,unix#1"],
+    );
+    assert_eq!(code, Some(3), "{err}");
+    let lines: Vec<serde_json::Value> = out
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 1, "{out}");
+    assert_eq!(lines[0]["open"], "backend#2");
+    assert_eq!(lines[0]["severity"], "low");
+    assert!(err.contains("1 findings open"), "{err}");
+    assert!(ledger_bytes(&world).is_empty(), "nothing is written");
+    // Listed in full, the round is written; the same call again is unchanged.
+    let all = ["--accept", "backend#1,unix#1", "--decision", "backend#2"];
+    assert_eq!(record_with(&world, &transcript, &plan, &all).2, Some(0));
+    let before = ledger_bytes(&world);
+    let (_, err, code) = record_with(&world, &transcript, &plan, &all);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("unchanged"), "{err}");
+    assert_eq!(ledger_bytes(&world), before);
+}
+
+#[test]
+fn a_bad_role_number_or_a_duplicate_is_a_usage_error() {
+    let world = World::new("record-usage");
+    rust_cli(&world);
+    let plan = world.plan("x.md", BODY, "repos=tool");
+    let transcript = reviewed_with_findings(&world, &plan);
+    let (_, err, code) = record_with(&world, &transcript, &plan, &["--accept", "unix#9"]);
+    assert_eq!(code, Some(2), "{err}");
+    assert!(
+        err.contains("unix#9 names no finding") && err.contains("backend#1"),
+        "{err}"
+    );
+    let (_, err, code) = record_with(
+        &world,
+        &transcript,
+        &plan,
+        &["--accept", "unix#1", "--reject", "unix#1"],
+    );
+    assert_eq!(code, Some(2), "{err}");
+    assert!(
+        err.contains("--accept") && err.contains("--reject"),
+        "{err}"
+    );
+    assert!(ledger_bytes(&world).is_empty());
+}
+
+#[test]
+fn a_reason_after_the_disposition_word_is_kept_as_a_note() {
+    let world = World::new("record-lenient");
+    rust_cli(&world);
+    let plan = world.plan("x.md", BODY, "repos=tool");
+    let transcript = reviewed_with_findings(&world, &plan);
+    let file = world.root.join("t.jsonl");
+    std::fs::write(&file, transcript.lines.join("\n") + "\n").unwrap();
+    let run = |json: &str| {
+        use std::io::Write;
+        let mut child = world
+            .bin()
+            .args(["plan-review", "record", "--transcript"])
+            .arg(&file)
+            .arg(&plan)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(json.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        (out.status.code(), String::from_utf8(out.stderr).unwrap())
+    };
+    let (code, err) = run(
+        r#"[{"role":"backend","n":1,"severity":"high","disposition":"accepted-with-changes"}]"#,
+    );
+    assert_eq!(code, Some(2), "{err}");
+    assert!(err.contains("--accept"), "{err}");
+    let (code, err) = run(
+        r#"[{"role":"backend","n":1,"severity":"high","disposition":"rejected: duplicate of unix#1"}]"#,
+    );
+    assert_eq!(code, Some(0), "{err}");
+    let rows = review_rows(&world);
+    let f = &rows.iter().find(|r| r["role"] == "backend").unwrap()["findings"][0];
+    assert_eq!(f["disposition"], "rejected", "{f}");
+    assert_eq!(f["note"], "duplicate of unix#1");
+}
+
+#[test]
+fn code_review_takes_the_repositories_from_a_flag_until_the_plan_has_a_comment() {
+    let w = World::new("code-review-repos");
+    rust_cli(&w);
+    let bare = w.root.join("plans").join("bare.md");
+    std::fs::write(&bare, BODY).unwrap();
+    let run = |plan: &Path, repos: &str| {
+        w.bin()
+            .args(["plan-panel", "--code-review", "--repos", repos])
+            .arg(plan)
+            .output()
+            .unwrap()
+    };
+    let o = run(&bare, "tool");
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        "tool\tbackend,lang:rust,unix,tui\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&bare).unwrap(),
+        BODY,
+        "plan untouched"
+    );
+    // With a comment of its own the plan wins: a differing flag is refused.
+    let plan = w.plan("c.md", BODY, "repos=tool");
+    let o = run(&plan, "tool,notes");
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    let said = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        said.contains("tool,notes") && said.contains("repos=tool"),
+        "{said}"
+    );
+    assert_eq!(run(&plan, "tool").status.code(), Some(0));
 }

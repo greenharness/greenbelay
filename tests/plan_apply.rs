@@ -1209,3 +1209,27 @@ fn fallback_on_a_held_ledger_exits_within_the_budget_and_changes_nothing() {
     assert_eq!(o.status.code(), Some(0), "{}", err(&o));
     assert_eq!(w.rows().len(), rows_before + 1);
 }
+
+#[test]
+fn accept_flags_name_the_findings_without_stdin() {
+    let mut w = World::new("accept-flag");
+    w.review(
+        "backend",
+        "a1",
+        &patches(&[(1, "alpha beta", "ALPHA BETA")]),
+    );
+    // Stdin holds nothing: the flag names the finding.
+    let o = w.run(&["--accept", "backend#1"], "");
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(
+        out(&o).contains("applied backend#1 Context\n"),
+        "{}",
+        out(&o)
+    );
+    assert!(w.text().contains("ALPHA BETA\n"));
+    let o = w.run(&["--accept=backend#1,backend#1"], "");
+    assert_eq!(o.status.code(), Some(2), "{}", err(&o));
+    assert!(err(&o).contains("backend#1 twice"), "{}", err(&o));
+    let o = w.run(&["--accept", "backend"], "");
+    assert_eq!(o.status.code(), Some(2), "{}", err(&o));
+}

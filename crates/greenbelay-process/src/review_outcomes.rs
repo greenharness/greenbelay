@@ -23,6 +23,8 @@ pub const USAGE: &str = concat!(
 usage: ",
     greenbelay_guard::bin!(),
     " plan-review record <plan.md> [--transcript <path>]
+                          [--accept role#n,...] [--reject role#n,...]
+                          [--decision role#n,...] [--note role#n=text]...
        ",
     greenbelay_guard::bin!(),
     " plan-review stats [--json] [--model <id>]
@@ -41,9 +43,21 @@ reviewed this plan, the one that reviewed its current body, then the newest.
 A session's side transcripts (<session>/subagents/*.jsonl, where a programme
 ticket agent's own panel ran) are among those candidates.
 
+Dispositions as flags (no stdin is read): each finding of the top round's
+reviewers is named `role#n` (the reviewer's role and the finding's number) and
+listed under --accept, --reject or --decision; flags may repeat. --note
+role#n=text keeps a reason (the text may hold `=` and commas; the first `=`
+splits). A finding no flag names and no earlier disposition settles is open:
+it is printed on stdout as {\"open\":\"role#n\",\"severity\":\"high\"}, nothing
+is written, and the exit is 3. Exit 1 on a flag run means every row was already
+recorded; 2 is a usage error (a `role#n` that names no finding, or one under
+two flags). Example: record plan.md --accept backend#1,unix#3 --reject tui#2
+--note tui#2=\"no screen\".
+
 stdin: a JSON array of findings (empty stdin is `[]`):
   {\"role\": str, \"severity\": \"blocking\"|\"high\"|\"medium\"|\"low\",
-   \"disposition\": \"accepted\"|\"rejected\"|\"decision\",
+   \"disposition\": \"accepted\"|\"rejected\"|\"decision\" (a reason after the word,
+   `rejected: duplicate`, is kept as the row's `note`),
    \"n\": number (optional), \"section\": str (optional), \"area\": str (optional)}
 They are attached to the rows written by this call for the highest round.
 
@@ -144,9 +158,21 @@ pub fn run(args: &[OsString]) -> (String, ExitCode) {
     // The last `--transcript` wins, in either form.
     let mut transcript: Option<String> = None;
     let mut operands_only = false;
+    let mut flags = Flags::default();
     while let Some(a) = it.next() {
         if !operands_only && a == "--" {
             operands_only = true;
+        } else if let Some((flag, rest)) = disposition_flag(a).filter(|_| !operands_only) {
+            let value = match rest {
+                Some(v) => v.to_string(),
+                None => match it.next() {
+                    Some(v) => v.clone(),
+                    None => return usage(&format!("--{flag} needs role#n[,role#n...]")),
+                },
+            };
+            if let Err(why) = flags.add(flag, &value) {
+                return usage(&why);
+            }
         } else if !operands_only && a == "--transcript" {
             let Some(v) = it.next() else {
                 return usage("--transcript needs a path");
@@ -163,6 +189,26 @@ pub fn run(args: &[OsString]) -> (String, ExitCode) {
     let Some(plan) = plan else {
         return usage("record needs a plan file");
     };
+    if flags.any() {
+        return match record_flagged(Path::new(plan), transcript.map(PathBuf::from), &flags) {
+            Ok(Flagged::Done(said, code)) => {
+                eprint!("{said}");
+                (String::new(), ExitCode::from(code))
+            }
+            Ok(Flagged::Open(lines, said)) => {
+                eprint!("{said}");
+                (lines, ExitCode::from(3))
+            }
+            Ok(Flagged::Usage(why)) => usage(&why),
+            Err(why) => {
+                eprintln!("{BIN}: {why}");
+                (String::new(), ExitCode::from(1))
+            }
+        };
+    }
+    if !flags.notes.is_empty() {
+        return usage("--note needs --accept, --reject or --decision");
+    }
     let mut stdin = String::new();
     if let Err(e) = std::io::stdin().read_to_string(&mut stdin) {
         return usage(&format!("stdin cannot be read: {e}"));
@@ -184,6 +230,245 @@ pub fn run(args: &[OsString]) -> (String, ExitCode) {
     }
 }
 
+/// The disposition flag `a` is, with its inline value for `--flag=value`.
+fn disposition_flag(a: &str) -> Option<(&'static str, Option<&str>)> {
+    for flag in ["accept", "reject", "decision", "note"] {
+        let long = format!("--{flag}");
+        if a == long {
+            return Some((flag, None));
+        }
+        if let Some(v) = a.strip_prefix(&format!("{long}=")) {
+            return Some((flag, Some(v)));
+        }
+    }
+    None
+}
+
+/// The dispositions given as flags: `role#n` under `--accept`, `--reject`
+/// or `--decision`, and the free text of `--note role#n=text`.
+#[derive(Default)]
+struct Flags {
+    /// `role#n` as written → (role, n, disposition, the flag that named it).
+    given: BTreeMap<String, (String, u64, &'static str, &'static str)>,
+    notes: BTreeMap<String, String>,
+}
+
+/// A `role#n` token split into its role and number.
+fn split_token(tok: &str) -> Option<(String, u64)> {
+    let (role, n) = tok.rsplit_once('#')?;
+    (!role.is_empty()).then_some(())?;
+    Some((role.to_string(), n.parse().ok()?))
+}
+
+impl Flags {
+    fn any(&self) -> bool {
+        !self.given.is_empty()
+    }
+
+    fn add(&mut self, flag: &'static str, value: &str) -> Result<(), String> {
+        if flag == "note" {
+            // The first `=` splits; the text keeps any other `=` and comma.
+            let (tok, text) = value
+                .split_once('=')
+                .ok_or_else(|| format!("--note takes role#n=text, not `{value}`"))?;
+            split_token(tok).ok_or_else(|| format!("--note: `{tok}` is not role#n"))?;
+            self.notes.insert(tok.to_string(), text.to_string());
+            return Ok(());
+        }
+        let disposition = match flag {
+            "accept" => "accepted",
+            "reject" => "rejected",
+            _ => "decision",
+        };
+        for tok in value.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+            let (role, n) =
+                split_token(tok).ok_or_else(|| format!("--{flag}: `{tok}` is not role#n"))?;
+            if let Some((_, _, _, other)) = self.given.get(tok) {
+                return Err(format!("{tok} is named under --{other} and under --{flag}"));
+            }
+            self.given
+                .insert(tok.to_string(), (role, n, disposition, flag));
+        }
+        Ok(())
+    }
+}
+
+/// A finding a flag can name: its severity and its reviewer's agent id.
+type Avail<'a> = (Option<Severity>, Option<&'a str>);
+
+/// What `record` with disposition flags came to.
+enum Flagged {
+    /// What was said on stderr, and the exit code.
+    Done(String, u8),
+    /// The open findings as JSON lines for stdout, and the stderr line.
+    Open(String, String),
+    /// A usage error.
+    Usage(String),
+}
+
+/// `record` with the dispositions as flags: the findings are the numbered
+/// ones in the top round's reviewer output, so nobody types their severity.
+/// A finding no flag names and no disposition row settles is open; the open
+/// ones are listed and nothing is written.
+fn record_flagged(
+    plan: &Path,
+    transcript: Option<PathBuf>,
+    flags: &Flags,
+) -> Result<Flagged, String> {
+    let store = prepare_store()?;
+    let _held = lock_ledger(&store)?;
+    let text = std::fs::read_to_string(plan)
+        .map_err(|e| format!("cannot read {}: {e}", plan.display()))?;
+    let real = plan_review::real(plan).to_string_lossy().into_owned();
+    let plan_sha = crate::plan_text::body_sha(&text);
+    let (transcript, found) = match transcript {
+        Some(t) => {
+            let l = launches_resumable(&t, &real)
+                .map_err(|e| format!("cannot read transcript {}: {e}", t.display()))?;
+            (t, l)
+        }
+        None => discover(&real, &plan_sha, launches_resumable)
+            .ok_or_else(|| no_transcript_message(&real))?,
+    };
+    let Some(top) = found.last().map(|l| l.sha.clone()) else {
+        return Err(format!(
+            "{} has no completed plan-review of {real}",
+            transcript.display()
+        ));
+    };
+    // The latest completed launch of each role on the top body.
+    let mut latest: BTreeMap<&str, &Launch> = BTreeMap::new();
+    for l in found.iter().filter(|l| l.sha == top) {
+        latest.insert(l.role.as_str(), l);
+    }
+    let known: Vec<String> = found.iter().map(|l| l.role.clone()).collect();
+    let rows = match read_rows(&store.join("outcomes.jsonl")) {
+        Ok(r) => r,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(format!("cannot read the ledger: {e}")),
+    };
+    let settled = Settled::of(&rows);
+    // A finding settled when its review row was written carries its
+    // disposition there; a later disposition row wins.
+    let mut prior_of: BTreeMap<(String, String, u64), String> = BTreeMap::new();
+    for r in &rows {
+        let text = |k: &str| r.get(k).and_then(|v| v.as_str());
+        if !text("schema").is_some_and(is_outcome_schema) {
+            continue;
+        }
+        let (Some(id), Some(sha)) = (text("agent_id"), text("body_sha")) else {
+            continue;
+        };
+        for f in r
+            .get("findings")
+            .and_then(|f| f.as_array())
+            .into_iter()
+            .flatten()
+        {
+            if let (Some(n), Some(d)) = (
+                f.get("n").and_then(|n| n.as_u64()),
+                f.get("disposition").and_then(|d| d.as_str()),
+            ) {
+                prior_of.insert((id.to_string(), sha.to_string(), n), d.to_string());
+            }
+        }
+    }
+    for ((id, sha, n), d) in &settled.dispositions {
+        prior_of.insert((id.to_string(), sha.to_string(), *n), d.to_string());
+    }
+    // (role, n) → (severity, agent id)
+    let mut available: BTreeMap<(String, u32), Avail> = BTreeMap::new();
+    for (role, l) in &latest {
+        let (parsed, unparsed) = findings_of(&l.done.result);
+        if unparsed > 0 {
+            eprintln!("{BIN}: {role}: {unparsed} numbered lines have no readable severity");
+        }
+        for (n, sev) in parsed {
+            available.insert(
+                ((*role).to_string(), n),
+                (Some(sev), l.done.agent_id.as_deref()),
+            );
+        }
+    }
+    let mut chosen: BTreeMap<(String, u32), (&str, Option<&String>)> = BTreeMap::new();
+    for (tok, (role, n, disposition, _)) in &flags.given {
+        let role = plan_review::resolve_role(role, &known).map_err(|e| format!("{tok}: {e}"))?;
+        let key = (role, u32::try_from(*n).unwrap_or(u32::MAX));
+        if !available.contains_key(&key) {
+            let valid: Vec<String> = available.keys().map(|(r, n)| format!("{r}#{n}")).collect();
+            return Ok(Flagged::Usage(format!(
+                "{tok} names no finding; reviewers gave: {}",
+                valid.join(", ")
+            )));
+        }
+        chosen.insert(key, (disposition, flags.notes.get(tok)));
+    }
+    for tok in flags.notes.keys() {
+        if !flags.given.contains_key(tok) {
+            return Ok(Flagged::Usage(format!("--note {tok}: no flag names {tok}")));
+        }
+    }
+    // Open: not chosen, and no disposition row of the reviewer's yet.
+    let mut open = String::new();
+    let mut n_open = 0;
+    let mut all_same = true;
+    for ((role, n), (sev, id)) in &available {
+        let row = latest.get(role.as_str());
+        let sha = row.map_or("", |l| l.sha.as_str());
+        let prior =
+            id.and_then(|id| prior_of.get(&(id.to_string(), sha.to_string(), u64::from(*n))));
+        match (chosen.get(&(role.clone(), *n)), prior) {
+            (Some((d, _)), Some(p)) if p == d => {}
+            (Some(_), _) => all_same = false,
+            (None, Some(_)) => {}
+            (None, None) => {
+                n_open += 1;
+                let line = serde_json::json!({
+                    "open": format!("{role}#{n}"),
+                    "severity": sev.map(Severity::as_str),
+                });
+                open.push_str(&format!("{line}\n"));
+            }
+        }
+    }
+    if n_open > 0 {
+        let said = format!(
+            "{BIN}: {n_open} findings open: add each to --accept, --reject or --decision, then rerun: {BIN} plan-review record <plan> --accept ...\n"
+        );
+        return Ok(Flagged::Open(open, said));
+    }
+    if all_same {
+        return Ok(Flagged::Done(
+            format!("unchanged: all {} rows already recorded\n", chosen.len()),
+            1,
+        ));
+    }
+    let findings: Vec<serde_json::Value> = chosen
+        .iter()
+        .map(|((role, n), (disposition, note))| {
+            let sev = available
+                .get(&(role.clone(), *n))
+                .and_then(|(s, _)| s.map(Severity::as_str));
+            let mut f = serde_json::json!({
+                "role": role, "n": n, "severity": sev, "disposition": disposition,
+            });
+            if let Some(note) = note {
+                f["note"] = (*note).clone().into();
+            }
+            f
+        })
+        .collect();
+    // Findings of unreadable severity cannot be stored: say so, never guess.
+    if findings.iter().any(|f| f["severity"].is_null()) {
+        return Err("a flagged finding has no readable severity".into());
+    }
+    let (said, code) = record_locked(&store, plan, Some(transcript.clone()), &findings)?;
+    Ok(Flagged::Done(
+        format!("{said}transcript: {}\n", transcript.display()),
+        code,
+    ))
+}
+
 /// The findings on stdin, checked: an unknown severity would poison every
 /// later aggregate, so it is refused here rather than stored.
 fn parse_findings(text: &str) -> Result<Vec<serde_json::Value>, String> {
@@ -195,6 +480,26 @@ fn parse_findings(text: &str) -> Result<Vec<serde_json::Value>, String> {
     let Some(list) = v.as_array() else {
         return Err("stdin must be a JSON array of findings".into());
     };
+    // A reason typed after the word (`rejected: duplicate of x#2`) is the
+    // finding's note, not its disposition: read the first word exactly.
+    let mut list = list.clone();
+    for f in &mut list {
+        let Some(d) = f.get("disposition").and_then(|d| d.as_str()) else {
+            continue;
+        };
+        if DISPOSITIONS.contains(&d) {
+            continue;
+        }
+        let word = d.split([' ', ':']).next().unwrap_or("");
+        if DISPOSITIONS.contains(&word) && d.len() > word.len() {
+            let note = d[word.len()..].trim_start_matches([':', ' ']).to_string();
+            eprintln!("{BIN}: read disposition \"{d}\" as {word}; the rest is kept as its note");
+            f["disposition"] = word.into();
+            if !note.is_empty() {
+                f["note"] = note.into();
+            }
+        }
+    }
     for (i, f) in list.iter().enumerate() {
         let s = |k: &str| f.get(k).and_then(|v| v.as_str());
         if s("role").is_none() {
@@ -208,7 +513,7 @@ fn parse_findings(text: &str) -> Result<Vec<serde_json::Value>, String> {
                 Some(v) if allowed.contains(&v) => {}
                 other => {
                     let hint = if key == "disposition" {
-                        " (the finding is named by its number in \"n\", not by text)"
+                        " (the finding is named by its number in \"n\", not by text; or pass --accept/--reject/--decision role#n)"
                     } else {
                         ""
                     };
@@ -229,7 +534,7 @@ fn parse_findings(text: &str) -> Result<Vec<serde_json::Value>, String> {
             }
         }
     }
-    Ok(list.clone())
+    Ok(list)
 }
 
 /// One completed reviewer of the plan, with the body it reviewed.
@@ -1201,7 +1506,7 @@ fn record_locked(
             let (false, Some(l)) = (taken, target) else {
                 continue;
             };
-            let row = serde_json::json!({
+            let mut row = serde_json::json!({
                 "schema": DISPOSITION_SCHEMA,
                 "recorded_at": at,
                 "agent_id": l.done.agent_id,
@@ -1210,6 +1515,9 @@ fn record_locked(
                 "n": f.get("n").cloned().unwrap_or(serde_json::Value::Null),
                 "disposition": f.get("disposition"),
             });
+            if let Some(note) = f.get("note").filter(|n| n.is_string()) {
+                row["note"] = note.clone();
+            }
             buffer.push_str(&row.to_string());
             buffer.push('\n');
             dispositions += 1;
@@ -2260,13 +2568,27 @@ mod tests {
     }
 
     #[test]
+    fn a_reason_after_the_word_is_the_note_and_only_an_exact_word_counts() {
+        let ok = super::parse_findings(
+            r#"[{"role":"unix","severity":"low","disposition":"rejected: duplicate of tui#2"}]"#,
+        )
+        .unwrap();
+        assert_eq!(ok[0]["disposition"], "rejected");
+        assert_eq!(ok[0]["note"], "duplicate of tui#2");
+        for bad in ["accepted-with-changes", "Accepted", "maybe: accepted"] {
+            let json = format!(r#"[{{"role":"unix","severity":"low","disposition":"{bad}"}}]"#);
+            assert!(super::parse_findings(&json).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn a_bad_disposition_says_the_finding_is_named_by_n() {
         let err =
             super::parse_findings(r#"[{"role":"unix","severity":"low","disposition":"fixed it"}]"#)
                 .unwrap_err();
         assert_eq!(
             err,
-            "finding 0: unknown disposition fixed it; one of accepted|rejected|decision (the finding is named by its number in \"n\", not by text)"
+            "finding 0: unknown disposition fixed it; one of accepted|rejected|decision (the finding is named by its number in \"n\", not by text; or pass --accept/--reject/--decision role#n)"
         );
         let sev =
             super::parse_findings(r#"[{"role":"unix","severity":"x","disposition":"accepted"}]"#)
