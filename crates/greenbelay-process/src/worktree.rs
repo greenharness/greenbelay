@@ -282,13 +282,18 @@ pub fn run(args: &[OsString]) -> ExitCode {
         .collect();
     let options = match parse(&args) {
         Parsed::Help => {
-            let _ = write!(std::io::stdout(), "{USAGE}");
+            let _ = write!(std::io::stdout(), "{USAGE}"); // a closed stdout has nobody left to read the help
             return ExitCode::SUCCESS;
         }
         Parsed::Usage(why) => {
             let outcome = Outcome::stop(2, &why, json!({}));
             eprint!("{BIN}: worktree: {why}\n\n{USAGE}");
-            return emit(&outcome, args.iter().any(|a| a == "--json"));
+            let format = if args.iter().any(|a| a == "--json") {
+                Format::Json
+            } else {
+                Format::Path
+            };
+            return emit(&outcome, format);
         }
         Parsed::Run(options) => options,
     };
@@ -296,16 +301,25 @@ pub fn run(args: &[OsString]) -> ExitCode {
         "start" => start(&options),
         _ => finish(&options),
     };
-    emit(&outcome, options.json)
+    let format = if options.json {
+        Format::Json
+    } else {
+        Format::Path
+    };
+    emit(&outcome, format)
 }
 
-fn emit(outcome: &Outcome, json: bool) -> ExitCode {
-    let text = if json {
-        Some(outcome.json.to_string())
-    } else if outcome.code == 0 {
-        outcome.path.clone()
-    } else {
-        None
+/// What stdout carries: the JSON document, or the bare path on success.
+enum Format {
+    Json,
+    Path,
+}
+
+fn emit(outcome: &Outcome, format: Format) -> ExitCode {
+    let text = match format {
+        Format::Json => Some(outcome.json.to_string()),
+        Format::Path if outcome.code == 0 => outcome.path.clone(),
+        Format::Path => None,
     };
     if let Some(text) = text {
         match writeln!(std::io::stdout(), "{text}") {
@@ -378,7 +392,7 @@ fn start(options: &Options) -> Outcome {
         && slug
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
-    if !slug_ok || options.base.starts_with('-') || branch.starts_with('-') {
+    if !slug_ok || options.base.starts_with('-') || branch.starts_with('-') || branch.is_empty() {
         say("the slug is letters, digits, `.`, `_` and `-` only; the branch and base never start with `-`");
         return Outcome::stop(2, "bad name", json!({"repo": name, "slug": slug}));
     }
