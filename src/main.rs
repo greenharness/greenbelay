@@ -77,6 +77,7 @@ use greenbelay_guard::transcript;
 use greenbelay_guard::ui;
 use greenbelay_process::board;
 use greenbelay_process::shipped;
+use greenbelay_process::worktree;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -189,6 +190,11 @@ usage: ",
                         what shipped under a plan, derived from git: per
                         repository its merge commits, PRs, releases, and
                         signed provenance
+  worktree start|finish ...
+                        start a per-task worktree (fetch, board overlap
+                        check, add from origin, bootstrap) or finish one
+                        (remove only merged work, never --force); see
+                        `worktree --help`
   board [--repo <name>...] [--since <dur>] [--fetch] [--json]
                         the work in flight per repository (worktrees, live
                         unmerged branches, their active plan, the sessions
@@ -279,6 +285,7 @@ enum Sub {
     Quiet,
     Shipped,
     Board,
+    Worktree,
     Owner,
     WhoPushed,
     Open,
@@ -287,7 +294,7 @@ enum Sub {
     Migrate,
 }
 
-const SUBCOMMANDS: [(&str, Sub); 40] = [
+const SUBCOMMANDS: [(&str, Sub); 41] = [
     ("hook", Sub::Hook),
     ("install", Sub::Install),
     ("uninstall", Sub::Uninstall),
@@ -322,6 +329,7 @@ const SUBCOMMANDS: [(&str, Sub); 40] = [
     ("quiet", Sub::Quiet),
     ("shipped", Sub::Shipped),
     ("board", Sub::Board),
+    ("worktree", Sub::Worktree),
     ("owner", Sub::Owner),
     ("who-pushed", Sub::WhoPushed),
     ("open", Sub::Open),
@@ -868,6 +876,7 @@ fn main() -> ExitCode {
             Sub::PlanSha => run_plan_sha(&args),
             Sub::Shipped => shipped::run(&args),
             Sub::Board => board::run(&args),
+            Sub::Worktree => worktree::run(&args),
             Sub::Rulings => rulings::run(&args),
             Sub::Owner => {
                 let words: Vec<String> = args
