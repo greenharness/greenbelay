@@ -19,7 +19,7 @@ impl World {
             "greenbelay-plan-review-section-{name}-{}",
             std::process::id()
         ));
-        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&root); // a leftover of an earlier run
         std::fs::create_dir_all(root.join("claude")).unwrap();
         std::fs::create_dir_all(root.join("plans")).unwrap();
         let plan = std::fs::canonicalize(root.join("plans"))
@@ -73,7 +73,7 @@ impl World {
 
 impl Drop for World {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
+        let _ = std::fs::remove_dir_all(&self.root); // best-effort test cleanup
     }
 }
 
@@ -179,7 +179,7 @@ fn a_flag_beats_the_line_and_missing_lines_are_named_open() {
         "{\"open\":[\"decide\",\"changed-by\",\"next\"]}\n"
     );
     assert!(
-        stderr(&out).contains("missing: decide, changed-by, next"),
+        stderr(&out).contains("still yours to give: decide, changed-by, next"),
         "{}",
         stderr(&out)
     );

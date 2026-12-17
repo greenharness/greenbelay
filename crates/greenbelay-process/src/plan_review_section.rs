@@ -31,7 +31,7 @@ Fill the `📍` counts line and the `**Verdicts:**` line of the plan's
 ledger. An existing line is replaced in place; a missing one is inserted
 (`📍` after the Decide line, else after a `⚠ unreviewed` line, else after the
 heading; `**Verdicts:**` after the Changed-by line, else after `📍`). Nothing
-else in the file changes, so the plan's body sha is the same before and after.
+else in the file changes, so the plan's body hash (`plan-sha`) is the same before and after.
 
 The Decide and Changed-by lines are yours: the verb never writes them. When one
 is missing, or the `next:` action is unknown, stdout is one JSON line,
@@ -46,9 +46,13 @@ counts findings (across rounds) whose latest disposition note starts with the
 word `carried`. The ledger holds no finding kind, so the `remove`/`merge`
 clause is not written: add it by hand when it applies.
 
-Exit 1: no `## Review panel` heading, no `repos=` in the machine comment, no
-recorded reviews of the plan, an I/O error, or the plan changed while it was
-read. Exit 2: usage. stdin is never read.
+Exit codes:
+  0  written (or unchanged); stdout names what is still open
+  1  no `## Review panel` heading, no `repos=` in the machine comment, no
+     recorded reviews of the plan, an I/O error, or the plan changed while it
+     was read
+  2  usage
+stdin is never read.
 "
 );
 
@@ -57,16 +61,16 @@ const WORD_BUDGET: usize = 20;
 
 /// What the ledger says about one plan.
 #[derive(Debug, Default, PartialEq)]
-pub struct Ledger {
+struct Ledger {
     /// The top round, one seat per role: `(role, model)`.
-    pub seats: Vec<(String, String)>,
+    seats: Vec<(String, String)>,
     /// Verdict -> seats, over the top round.
-    pub verdicts: BTreeMap<String, usize>,
+    verdicts: BTreeMap<String, usize>,
     /// Findings, across rounds, whose latest disposition note is `carried…`.
-    pub carried: usize,
+    carried: usize,
 }
 
-fn text<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
+fn str_field<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
     v.get(k).and_then(|x| x.as_str())
 }
 
@@ -80,21 +84,23 @@ fn is_carried(note: &str) -> bool {
 
 /// The plan's rows of `rows`: by `plan_id` when the plan has one, else by
 /// `plan_path`. A plan with no rows is `Err`.
-pub fn gather(rows: &[Value], plan_id: Option<&str>, plan_path: &str) -> Result<Ledger, String> {
+fn gather(rows: &[Value], plan_id: Option<&str>, plan_path: &str) -> Result<Ledger, String> {
     let mine = |r: &Value| match plan_id {
-        Some(id) => text(r, "plan_id") == Some(id),
-        None => text(r, "plan_path") == Some(plan_path),
+        Some(id) => str_field(r, "plan_id") == Some(id),
+        None => str_field(r, "plan_path") == Some(plan_path),
     };
     let reviews: Vec<&Value> = rows
         .iter()
-        .filter(|r| text(r, "schema").is_some_and(is_outcome_schema) && mine(r))
+        .filter(|r| str_field(r, "schema").is_some_and(is_outcome_schema) && mine(r))
         .collect();
     let Some(top) = reviews
         .iter()
         .filter_map(|r| r.get("round").and_then(|n| n.as_u64()))
         .max()
     else {
-        return Err("no recorded reviews of this plan; run: greenbelay plan-review record <plan> --accept ...".into());
+        return Err(format!(
+            "no recorded reviews of this plan; record them first: {BIN} plan-review record <plan> --accept role#n"
+        ));
     };
     // The latest row per role of the top round.
     let mut seats: BTreeMap<&str, &Value> = BTreeMap::new();
@@ -102,58 +108,63 @@ pub fn gather(rows: &[Value], plan_id: Option<&str>, plan_path: &str) -> Result<
         .iter()
         .filter(|r| r.get("round").and_then(|n| n.as_u64()) == Some(top))
     {
-        if let Some(role) = text(r, "role") {
+        if let Some(role) = str_field(r, "role") {
             seats.insert(role, r);
         }
     }
     let mut verdicts = BTreeMap::new();
     let mut listed = Vec::new();
     for (role, r) in &seats {
-        let model = text(r, "model").unwrap_or("").trim_start_matches("claude-");
+        let model = str_field(r, "model")
+            .unwrap_or("")
+            .trim_start_matches("claude-");
         listed.push(((*role).to_string(), model.to_string()));
-        if let Some(v) = text(r, "verdict") {
+        if let Some(v) = str_field(r, "verdict") {
             *verdicts.entry(v.to_string()).or_insert(0) += 1;
         }
     }
-    // Carried: the latest note per finding (role, n), over every round, in
-    // ledger order; a disposition row names its reviewer by agent id.
-    let agents: BTreeMap<&str, &str> = reviews
+    // Carried: the latest note per finding, keyed by its reviewer's agent id
+    // and number (so each round counts apart), in ledger order.
+    let agents: std::collections::BTreeSet<&str> = reviews
         .iter()
-        .filter_map(|r| Some((text(r, "agent_id")?, text(r, "role")?)))
+        .filter_map(|r| str_field(r, "agent_id"))
         .collect();
-    let mut notes: BTreeMap<(String, u64), bool> = BTreeMap::new();
+    let mut carried_by_finding: BTreeMap<(&str, u64), bool> = BTreeMap::new();
     for r in rows {
-        let schema = text(r, "schema").unwrap_or("");
-        if is_outcome_schema(schema) && mine(r) {
-            let role = text(r, "role").unwrap_or("");
-            for f in r
-                .get("findings")
-                .and_then(|f| f.as_array())
-                .into_iter()
-                .flatten()
-            {
-                if let (Some(n), Some(note)) =
-                    (f.get("n").and_then(|n| n.as_u64()), text(f, "note"))
-                {
-                    notes.insert((role.to_string(), n), is_carried(note));
+        let schema = str_field(r, "schema").unwrap_or("");
+        let Some(agent) = str_field(r, "agent_id").filter(|a| agents.contains(a)) else {
+            continue;
+        };
+        if is_outcome_schema(schema) {
+            let listed = r.get("findings").and_then(|f| f.as_array());
+            for f in listed.into_iter().flatten() {
+                if let Some(n) = f.get("n").and_then(|n| n.as_u64()) {
+                    let carried = str_field(f, "note").is_some_and(is_carried);
+                    carried_by_finding.insert((agent, n), carried);
                 }
             }
         } else if is_disposition_schema(schema) {
-            let role = text(r, "agent_id").and_then(|a| agents.get(a)).copied();
-            if let (Some(role), Some(n)) = (role, r.get("n").and_then(|n| n.as_u64())) {
+            if let Some(n) = r.get("n").and_then(|n| n.as_u64()) {
                 // A disposition row without a note clears an earlier one.
-                notes.insert(
-                    (role.to_string(), n),
-                    text(r, "note").is_some_and(is_carried),
-                );
+                let carried = str_field(r, "note").is_some_and(is_carried);
+                carried_by_finding.insert((agent, n), carried);
             }
         }
     }
     Ok(Ledger {
         seats: listed,
         verdicts,
-        carried: notes.values().filter(|c| **c).count(),
+        carried: carried_by_finding.values().filter(|c| **c).count(),
     })
+}
+
+/// What the `📍` line drops, each level also dropping the ones before it.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+enum Trim {
+    Nothing,
+    Words,
+    Merge,
+    RepoNames,
 }
 
 fn plural(n: usize, one: &str, many: &str) -> String {
@@ -166,13 +177,13 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 /// are always left out, and zero counts never show.
 fn panel_line(
     repos: &[String],
-    c: &Counts,
+    counts: &Counts,
     next: Option<&str>,
     seats: &[(String, String)],
 ) -> String {
-    let render = |words: bool, merge: bool, names: bool| {
+    let render = |trim: Trim| {
         let mut parts: Vec<String> = Vec::new();
-        parts.push(if names || repos.len() <= 3 {
+        parts.push(if trim <= Trim::Merge || repos.len() <= 3 {
             repos.join(", ")
         } else {
             format!("{} repos", repos.len())
@@ -182,25 +193,25 @@ fn panel_line(
                 parts.push(plural(n, one, many));
             }
         };
-        push(c.phases, "phase", "phases");
-        if c.prs != repos.len() {
-            push(c.prs, "PR", "PRs");
+        push(counts.phases, "phase", "phases");
+        if counts.prs != repos.len() {
+            push(counts.prs, "PR", "PRs");
         }
-        push(c.releases, "release", "releases");
-        push(c.person, "decision", "decisions");
-        push(c.steps, "step for you", "steps for you");
-        if merge {
+        push(counts.releases, "release", "releases");
+        push(counts.person, "decision", "decisions");
+        push(counts.steps, "step for you", "steps for you");
+        if trim < Trim::Merge {
             push(
-                c.merge_candidates.len(),
+                counts.merge_candidates.len(),
                 "merge candidate",
                 "merge candidates",
             );
         }
-        if words {
-            push(c.words, "word", "words");
+        if trim < Trim::Words {
+            push(counts.words, "word", "words");
         }
-        if let Some(n) = next {
-            parts.push(format!("next: {n}"));
+        if let Some(action) = next {
+            parts.push(format!("next: {action}"));
         }
         let models: std::collections::BTreeSet<&str> =
             seats.iter().map(|(_, m)| m.as_str()).collect();
@@ -230,24 +241,19 @@ fn panel_line(
         format!("📍 {}. Panel: {roles}.", parts.join(" · "))
     };
     let budget = |l: &str| l.split_whitespace().filter(|w| *w != "·").count();
-    for (words, merge, names) in [
-        (true, true, true),
-        (false, true, true),
-        (false, false, true),
-        (false, false, false),
-    ] {
-        let line = render(words, merge, names);
+    for trim in [Trim::Nothing, Trim::Words, Trim::Merge] {
+        let line = render(trim);
         if budget(&line) <= WORD_BUDGET {
             return line;
         }
     }
-    render(false, false, false)
+    render(Trim::RepoNames)
 }
 
 /// `**Verdicts:** 2 approve-with-changes, 1 approve; 3 carried; words 776 →
 /// 900 (×1.16).`
-fn verdict_line(l: &Ledger, c: &Counts) -> String {
-    let mut by_count: Vec<(&String, &usize)> = l.verdicts.iter().collect();
+fn verdict_line(ledger: &Ledger, counts: &Counts) -> String {
+    let mut by_count: Vec<(&String, &usize)> = ledger.verdicts.iter().collect();
     by_count.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
     let verdicts = if by_count.is_empty() {
         "no verdicts".to_string()
@@ -258,31 +264,76 @@ fn verdict_line(l: &Ledger, c: &Counts) -> String {
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let words = match c.round1_words {
+    let words = match counts.round1_words {
         Some(first) if first > 0 => format!(
             "words {first} → {} (×{:.2})",
-            c.words,
-            c.words as f64 / first as f64
+            counts.words,
+            counts.words as f64 / first as f64
         ),
-        _ => format!("words {}", c.words),
+        _ => format!("words {}", counts.words),
     };
-    format!("**Verdicts:** {verdicts}; {} carried; {words}.", l.carried)
+    format!(
+        "**Verdicts:** {verdicts}; {} carried; {words}.",
+        ledger.carried
+    )
 }
 
-/// What the plan's `📍` line says after `next:`, if anything.
-pub fn existing_next(text: &str) -> Option<String> {
-    let line = text.lines().find(|l| l.trim_start().starts_with('📍'))?;
+/// A line of the review section the verb never writes, or the action `next:`
+/// it cannot know: still the agent's to give.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Open {
+    Decide,
+    ChangedBy,
+    Next,
+}
+
+impl Open {
+    /// The key a caller reads in the `open` array: public interface.
+    fn key(self) -> &'static str {
+        match self {
+            Open::Decide => "decide",
+            Open::ChangedBy => "changed-by",
+            Open::Next => "next",
+        }
+    }
+}
+
+/// The lines of the `## Review panel` section: the heading's index and the
+/// index of the next `## ` heading (or the end). `None` without the heading.
+fn review_section(lines: &[String]) -> Option<(usize, usize)> {
+    let mut fence = Fence::default();
+    let mut head = None;
+    for (i, line) in lines.iter().enumerate() {
+        if let Some(title) = fence.h2(line.trim_end_matches(['\r', '\n'])) {
+            if head.is_some() {
+                return head.map(|h| (h, i));
+            }
+            if title == REVIEW_SECTION {
+                head = Some(i);
+            }
+        }
+    }
+    head.map(|h| (h, lines.len()))
+}
+
+/// What the section's `📍` line says after `next:`, if anything.
+fn existing_next(text: &str) -> Option<String> {
+    let lines: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
+    let (head, end) = review_section(&lines)?;
+    let line = lines[head + 1..end]
+        .iter()
+        .find(|l| l.trim_start().starts_with('📍'))?;
     let after = &line[line.find("next: ")? + "next: ".len()..];
-    let end = after.find(". Panel:").or_else(|| after.rfind('.'))?;
-    let next = after[..end].trim();
-    (!next.is_empty()).then(|| next.to_string())
+    let stop = after.find(". Panel:").or_else(|| after.rfind('.'))?;
+    let action = after[..stop].trim();
+    (!action.is_empty()).then(|| action.to_string())
 }
 
 /// The plan text with its two lines written, and what is still open.
 #[derive(Debug, PartialEq)]
-pub struct Spliced {
-    pub text: String,
-    pub open: Vec<&'static str>,
+struct Spliced {
+    text: String,
+    open: Vec<Open>,
 }
 
 fn starts(line: &str, marks: &[&str]) -> bool {
@@ -290,45 +341,37 @@ fn starts(line: &str, marks: &[&str]) -> bool {
     marks.iter().any(|m| t.starts_with(m))
 }
 
+const DECIDE: &[&str] = &["👉", "**Decide"];
+const CHANGED: &[&str] = &["**Changed by review"];
+
+/// `new` as a line ending in `eol`, in place of line `at`.
+fn replace_line(lines: &mut [String], at: usize, new: &str, eol: &str) {
+    lines[at] = format!("{new}{eol}");
+}
+
+/// `new` as a line ending in `eol`, before line `at`. The line before it may
+/// be the file's last, with no terminator.
+fn insert_line(lines: &mut Vec<String>, at: usize, new: &str, eol: &str) {
+    if at > 0 && !lines[at - 1].ends_with('\n') {
+        lines[at - 1].push_str(eol);
+    }
+    lines.insert(at, format!("{new}{eol}"));
+}
+
 /// Writes `panel` and `verdicts` into the review section, line endings kept.
 /// `None` when the plan has no `## Review panel` heading.
-pub fn splice(text: &str, panel: &str, verdicts: &str) -> Option<Spliced> {
+fn splice(text: &str, panel: &str, verdicts: &str) -> Option<Spliced> {
     let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
-    let mut fence = Fence::default();
-    let (mut head, mut end) = (None, lines.len());
-    for (i, line) in lines.iter().enumerate() {
-        if let Some(title) = fence.h2(line.trim_end_matches(['\r', '\n'])) {
-            if head.is_some() {
-                end = i;
-                break;
-            }
-            if title == REVIEW_SECTION {
-                head = Some(i);
-            }
-        }
-    }
-    let head = head?;
+    let (head, mut end) = review_section(&lines)?;
     let find = |lines: &[String], end: usize, marks: &[&str]| {
         (head + 1..end).find(|&i| starts(&lines[i], marks))
     };
-    let set = |lines: &mut Vec<String>, at: usize, new: &str, replace: bool| {
-        // The last line of a file may have no terminator.
-        let line = format!("{new}{eol}");
-        if replace {
-            lines[at] = line;
-        } else {
-            if at > 0 && !lines[at - 1].ends_with('\n') {
-                lines[at - 1].push_str(eol);
-            }
-            lines.insert(at, line);
-        }
-    };
     // The 📍 line.
     match find(&lines, end, &["📍"]) {
-        Some(i) => set(&mut lines, i, panel, true),
+        Some(i) => replace_line(&mut lines, i, panel, eol),
         None => {
-            let at = find(&lines, end, &["👉", "**Decide"])
+            let at = find(&lines, end, DECIDE)
                 .or_else(|| find(&lines, end, &["⚠"]))
                 .map(|i| i + 1)
                 .unwrap_or_else(|| {
@@ -338,27 +381,27 @@ pub fn splice(text: &str, panel: &str, verdicts: &str) -> Option<Spliced> {
                     }
                     at
                 });
-            set(&mut lines, at, panel, false);
+            insert_line(&mut lines, at, panel, eol);
             end += 1;
         }
     }
     // The Verdicts line.
     match find(&lines, end, &["**Verdicts:**"]) {
-        Some(i) => set(&mut lines, i, verdicts, true),
+        Some(i) => replace_line(&mut lines, i, verdicts, eol),
         None => {
-            let anchor = find(&lines, end, &["**Changed by review"])
+            let anchor = find(&lines, end, CHANGED)
                 .or_else(|| find(&lines, end, &["📍"]))
                 .unwrap_or(head);
-            set(&mut lines, anchor + 1, verdicts, false);
+            insert_line(&mut lines, anchor + 1, verdicts, eol);
             end += 1;
         }
     }
     let mut open = Vec::new();
-    if find(&lines, end, &["👉", "**Decide"]).is_none() {
-        open.push("decide");
+    if find(&lines, end, DECIDE).is_none() {
+        open.push(Open::Decide);
     }
-    if find(&lines, end, &["**Changed by review"]).is_none() {
-        open.push("changed-by");
+    if find(&lines, end, CHANGED).is_none() {
+        open.push(Open::ChangedBy);
     }
     Some(Spliced {
         text: lines.concat(),
@@ -366,10 +409,12 @@ pub fn splice(text: &str, panel: &str, verdicts: &str) -> Option<Spliced> {
     })
 }
 
-/// Writes `new` over `path` through a temp file of the same mode, unless it
-/// equals `original`. `before_rename` runs after the temp file is written; the
-/// file is then re-read, and a change since `original` stops the write.
-pub fn write_atomic(
+/// Writes `new` over `path` through a synced temp file of the same mode,
+/// unless it equals `original`. `before_rename` runs after the temp file is
+/// written; the file is then re-read, and a change since `original` stops the
+/// write (best effort: the window to the rename stays). Errors are the crate's
+/// plain strings, as `plan_review::meta` returns.
+fn write_atomic(
     path: &Path,
     original: &str,
     new: &str,
@@ -388,8 +433,12 @@ pub fn write_atomic(
         let what = what.to_string();
         move |e: std::io::Error| format!("{what}: {e}")
     };
-    std::fs::write(&tmp, new).map_err(io(&format!("cannot write {}", tmp.display())))?;
     let result = (|| {
+        let mut file =
+            std::fs::File::create(&tmp).map_err(io(&format!("cannot create {}", tmp.display())))?;
+        std::io::Write::write_all(&mut file, new.as_bytes())
+            .and_then(|()| file.sync_all())
+            .map_err(io(&format!("cannot write {}", tmp.display())))?;
         let perms = std::fs::metadata(path)
             .map_err(io(&format!("cannot stat {}", path.display())))?
             .permissions();
@@ -407,16 +456,13 @@ pub fn write_atomic(
         std::fs::rename(&tmp, path).map_err(io(&format!("cannot replace {}", path.display())))
     })();
     if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+        // The error is the one reported; a temp file left behind is harmless.
+        let _ = std::fs::remove_file(&tmp); // cleanup after the reported error
     }
     result.map(|()| true)
 }
 
 pub fn run(args: &[OsString]) -> (String, ExitCode) {
-    let args: Vec<String> = args
-        .iter()
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect();
     let usage = |why: &str| {
         eprint!("{BIN}: {why}\n\n{USAGE}");
         (String::new(), ExitCode::from(2))
@@ -425,23 +471,30 @@ pub fn run(args: &[OsString]) -> (String, ExitCode) {
         eprintln!("{BIN}: {why}");
         (String::new(), ExitCode::from(1))
     };
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        return (USAGE.to_string(), ExitCode::SUCCESS);
-    }
-    let (mut plan, mut next): (Option<&String>, Option<String>) = (None, None);
-    let mut it = args.iter();
+    let (mut plan, mut next): (Option<String>, Option<String>) = (None, None);
+    let mut operands_only = false;
+    let mut it = args.iter().map(|a| a.to_string_lossy().into_owned());
     while let Some(a) = it.next() {
-        if a == "--next" {
+        if operands_only || !a.starts_with('-') || a == "-" {
+            if a == "-" {
+                return usage("stdin is never read: name the plan file");
+            }
+            if plan.replace(a.clone()).is_some() {
+                return usage(&format!("unexpected argument `{a}`"));
+            }
+        } else if a == "--" {
+            operands_only = true;
+        } else if a == "--help" || a == "-h" {
+            return (USAGE.to_string(), ExitCode::SUCCESS);
+        } else if a == "--next" {
             match it.next() {
-                Some(v) => next = Some(v.clone()),
+                Some(v) => next = Some(v),
                 None => return usage("--next needs an action"),
             }
         } else if let Some(v) = a.strip_prefix("--next=") {
             next = Some(v.to_string());
-        } else if a.starts_with('-') || plan.is_some() {
-            return usage(&format!("unexpected argument `{a}`"));
         } else {
-            plan = Some(a);
+            return usage(&format!("unexpected argument `{a}`"));
         }
     }
     let Some(plan) = plan else {
@@ -450,16 +503,18 @@ pub fn run(args: &[OsString]) -> (String, ExitCode) {
     if next.as_deref().is_some_and(|n| n.trim().is_empty()) {
         return usage("--next needs an action");
     }
-    let path = PathBuf::from(plan);
-    let original = match std::fs::read_to_string(&path) {
+    let given = PathBuf::from(plan);
+    let original = match std::fs::read_to_string(&given) {
         Ok(t) => t,
-        Err(e) => return fail(&format!("cannot read {}: {e}", path.display())),
+        Err(e) => return fail(&format!("cannot read {}: {e}", given.display())),
     };
     let meta = match plan_review::meta(&original) {
         Ok(m) => m,
         Err(why) => return fail(&format!("{why} (the machine comment names repos=)")),
     };
-    let real = plan_review::real(&path).display().to_string();
+    // A symlinked plan is written through to its target, never replaced.
+    let path = plan_review::real(&given);
+    let real = path.display().to_string();
     let id = crate::plan_id::read(&original);
     let ledger_path = match greenbelay_guard::journal::dir() {
         Some(d) => d.join("plan-review").join("outcomes.jsonl"),
@@ -479,7 +534,10 @@ pub fn run(args: &[OsString]) -> (String, ExitCode) {
     let panel = panel_line(&meta.repos, &counts, next.as_deref(), &ledger.seats);
     let verdicts = verdict_line(&ledger, &counts);
     let Some(spliced) = splice(&original, &panel, &verdicts) else {
-        return fail("the plan has no `## Review panel` heading; add the section first");
+        return fail(&format!(
+            "{} has no `## Review panel` heading; add the section under the title (plan-review skill, step 0)",
+            given.display()
+        ));
     };
     let wrote = match write_atomic(&path, &original, &spliced.text, || {}) {
         Ok(w) => w,
@@ -487,23 +545,24 @@ pub fn run(args: &[OsString]) -> (String, ExitCode) {
     };
     let mut open = spliced.open;
     if next.is_none() {
-        open.push("next");
+        open.push(Open::Next);
     }
-    let name = path.display();
-    if wrote {
-        eprint!("{name}: wrote counts and verdicts");
+    let name = given.display();
+    let status = if wrote {
+        "wrote counts and verdicts"
     } else {
-        eprint!("{name}: unchanged");
-    }
-    if !open.is_empty() {
-        eprint!("; missing: {} (yours to write)", open.join(", "));
-    }
-    eprintln!();
-    let out = if open.is_empty() {
-        String::new()
-    } else {
-        format!("{}\n", serde_json::json!({ "open": open }))
+        "unchanged"
     };
+    if open.is_empty() {
+        eprintln!("{name}: {status}");
+        return (String::new(), ExitCode::SUCCESS);
+    }
+    let keys: Vec<&str> = open.iter().map(|o| o.key()).collect();
+    eprintln!(
+        "{name}: {status}; still yours to give: {} (the Decide and Changed-by lines, and `--next <action>`)",
+        keys.join(", ")
+    );
+    let out = format!("{}\n", serde_json::json!({ "open": keys }));
     (out, ExitCode::SUCCESS)
 }
 
@@ -607,6 +666,27 @@ mod tests {
     }
 
     #[test]
+    fn a_finding_number_reused_in_a_later_round_counts_apart() {
+        let rows = vec![
+            review(
+                "backend",
+                "m",
+                1,
+                "rework",
+                json!([{"n": 1, "note": "carried into implementation"}]),
+            ),
+            review("backend", "m", 2, "approve", json!([{"n": 1}])),
+        ];
+        assert_eq!(gather(&rows, Some("p-1"), "/p.md").unwrap().carried, 1);
+    }
+
+    #[test]
+    fn the_next_action_is_read_from_the_review_section_only() {
+        let text = "# T\n\n📍 elsewhere · next: Wrong. Panel: x.\n\n## Review panel\n\n📍 r · next: Right. Panel: y.\n\n## B\n";
+        assert_eq!(existing_next(text), Some("Right".into()));
+    }
+
+    #[test]
     fn the_verdict_line_computes_the_ratio_and_falls_back_without_a_round_one() {
         let l = Ledger {
             seats: vec![],
@@ -671,7 +751,7 @@ mod tests {
             s.text,
             "# T\n\n## Review panel\n\n📍 P\n**Verdicts:** V\n📄 Full reviews: a.md\n\n## Body\n\n<!-- panel: repos=r -->\n"
         );
-        assert_eq!(s.open, vec!["decide", "changed-by"]);
+        assert_eq!(s.open, vec![Open::Decide, Open::ChangedBy]);
         let skipped = "# T\n\n## Review panel\n\n⚠ unreviewed: no time\n\n## B\n";
         let s = splice(skipped, "📍 P", "**Verdicts:** V").unwrap();
         assert!(s
@@ -680,7 +760,7 @@ mod tests {
         let decided = "# T\n\n## Review panel\n\n👉 **Decide:** none\n\n## B\n";
         let s = splice(decided, "📍 P", "**Verdicts:** V").unwrap();
         assert!(s.text.contains("none\n📍 P\n**Verdicts:** V\n\n## B"));
-        assert_eq!(s.open, vec!["changed-by"]);
+        assert_eq!(s.open, vec![Open::ChangedBy]);
         assert!(splice("# T\n\n## Body\n", "a", "b").is_none());
     }
 
@@ -697,10 +777,13 @@ mod tests {
     #[test]
     fn the_next_action_is_read_back_from_the_line() {
         assert_eq!(
-            existing_next("📍 r · 1 phase · next: Phase 1. Panel: backend."),
+            existing_next("## Review panel\n📍 r · 1 phase · next: Phase 1. Panel: backend.\n"),
             Some("Phase 1".into())
         );
-        assert_eq!(existing_next("📍 r · 1 phase. Panel: backend."), None);
+        assert_eq!(
+            existing_next("## Review panel\n📍 r · 1 phase. Panel: backend.\n"),
+            None
+        );
         assert_eq!(existing_next("no line"), None);
     }
 
@@ -708,7 +791,7 @@ mod tests {
     fn the_write_is_atomic_keeps_the_mode_and_stops_on_a_concurrent_change() {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("gb-section-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir); // a leftover of an earlier run
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("p.md");
         std::fs::write(&p, "old\n").unwrap();
@@ -728,6 +811,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "someone else\n");
         let left: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
         assert_eq!(left.len(), 1, "no temp file is left behind");
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir); // best-effort test cleanup
     }
 }
