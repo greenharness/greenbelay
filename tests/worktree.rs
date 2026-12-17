@@ -447,3 +447,146 @@ fn finish_stops_on_a_detached_head() {
     assert_eq!(code(&out), 1, "{}", String::from_utf8_lossy(&out.stderr));
     assert!(tree.is_dir());
 }
+
+#[test]
+fn dry_run_flag_edges() {
+    let world = World::new("dry-edges");
+    let before = snapshot(&world);
+    let skip = world.start(
+        "t1",
+        "feat/n",
+        &["--dry-run", "--no-bootstrap", "--dry-run"],
+    );
+    assert_eq!(code(&skip), 0, "{}", String::from_utf8_lossy(&skip.stderr));
+    assert_eq!(json(&skip)["bootstrap"], "skipped");
+    let base = world.start("t1", "feat/n", &["--dry-run", "--base", "origin/nope"]);
+    assert_eq!(code(&base), 2);
+    assert_eq!(json(&base)["reason"], "worktree add refused");
+    let valued = world.start("t1", "feat/n", &["--dry-run=x"]);
+    assert_eq!(code(&valued), 2);
+    assert_eq!(snapshot(&world), before);
+    git(
+        &world.repo,
+        &["remote", "set-url", "origin", "/nonexistent/origin.git"],
+    );
+    let offline = world.start("t1", "feat/n", &["--dry-run"]);
+    assert_eq!(code(&offline), 3);
+}
+
+/// What a dry run must leave alone: the worktree list, the local branches,
+/// the parent directory's entries.
+fn snapshot(world: &World) -> (String, String, Vec<String>) {
+    let mut names: Vec<String> = std::fs::read_dir(&world.root)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    (
+        git(&world.repo, &["worktree", "list", "--porcelain"]),
+        git(&world.repo, &["for-each-ref", "refs/heads"]),
+        names,
+    )
+}
+
+#[test]
+fn start_dry_run_reports_the_verdict_and_creates_nothing() {
+    let world = World::new("dry-start");
+    let before = snapshot(&world);
+    let out = world.start("t1", "feat/dry", &["--dry-run"]);
+    assert_eq!(code(&out), 0, "{}", String::from_utf8_lossy(&out.stderr));
+    let doc = json(&out);
+    assert_eq!(doc["status"], "dry-run");
+    assert_eq!(doc["reason"], "would start");
+    assert_eq!(doc["path"], world.tree("t1").to_str().unwrap());
+    assert_eq!(doc["bootstrap"], "would run");
+    assert_eq!(snapshot(&world), before);
+    let bare = world.run(
+        &world.root,
+        &["start", "app", "t1", "--branch", "feat/dry", "--dry-run"],
+    );
+    assert_eq!(code(&bare), 0);
+    assert_eq!(
+        String::from_utf8_lossy(&bare.stdout).trim(),
+        format!("would start {}", world.tree("t1").display()),
+        "a would-line, never a bare path to cd into"
+    );
+    assert_eq!(snapshot(&world), before);
+    // The same call without the flag now creates it.
+    let real = world.start("t1", "feat/dry", &[]);
+    assert_eq!(code(&real), 0, "{}", String::from_utf8_lossy(&real.stderr));
+    assert!(world.tree("t1").is_dir());
+}
+
+#[test]
+fn start_dry_run_stops_where_the_real_verb_stops() {
+    let world = World::new("dry-start-stops");
+    git(&world.repo, &["branch", "feat/old"]);
+    let exists = world.start("t1", "feat/old", &["--dry-run"]);
+    assert_eq!(code(&exists), 2);
+    assert_eq!(json(&exists)["reason"], "branch exists");
+    std::fs::create_dir(world.tree("t2")).unwrap();
+    let taken = world.start("t2", "feat/new", &["--dry-run"]);
+    assert_eq!(code(&taken), 2);
+    assert_eq!(json(&taken)["reason"], "path exists");
+    git(&world.repo, &["checkout", "-q", "-b", "feat/busy"]);
+    commit_file(&world.repo, "busy.txt", "wip\n");
+    git(&world.repo, &["push", "-q", "origin", "feat/busy"]);
+    git(&world.repo, &["checkout", "-q", "main"]);
+    let before = snapshot(&world);
+    let busy = world.start("t3", "feat/busy", &["--dry-run"]);
+    assert_eq!(code(&busy), 1);
+    assert_eq!(json(&busy)["open_decision"], "overlap");
+    assert_eq!(snapshot(&world), before);
+    assert!(!world.tree("t3").exists());
+}
+
+#[test]
+fn finish_dry_run_reports_the_verdict_and_removes_nothing() {
+    let world = World::new("dry-finish");
+    let tree = started_with_work(&world, "t1", "feat/e");
+    let path = tree.to_str().unwrap();
+    let kept = world.run(&world.root, &["finish", path, "--dry-run", "--json"]);
+    assert_eq!(code(&kept), 1, "unmerged work is kept, as without the flag");
+    assert_eq!(json(&kept)["reason"], "kept");
+    merge_into_main(&world, "feat/e");
+    let before = snapshot(&world);
+    let out = world.run(&world.root, &["finish", path, "--dry-run", "--json"]);
+    assert_eq!(code(&out), 0, "{}", String::from_utf8_lossy(&out.stderr));
+    let doc = json(&out);
+    assert_eq!(doc["status"], "dry-run");
+    assert_eq!(doc["reason"], "would remove");
+    assert_eq!(doc["would_delete_branch"], true);
+    assert!(tree.is_dir());
+    assert_eq!(snapshot(&world), before);
+    let bare = world.run(&world.root, &["finish", path, "--dry-run"]);
+    assert_eq!(code(&bare), 0);
+    assert_eq!(
+        String::from_utf8_lossy(&bare.stdout).trim(),
+        format!("would remove {path}")
+    );
+    let real = world.run(&world.root, &["finish", path]);
+    assert_eq!(code(&real), 0, "{}", String::from_utf8_lossy(&real.stderr));
+    assert!(!tree.exists());
+}
+
+#[test]
+fn finish_dry_run_with_abandon_refuses_unpushed_commits() {
+    let world = World::new("dry-abandon");
+    let tree = started_with_work(&world, "t1", "feat/f");
+    commit_file(&tree, "local.txt", "only here\n");
+    let before = snapshot(&world);
+    let out = world.run(
+        &world.root,
+        &[
+            "finish",
+            tree.to_str().unwrap(),
+            "--abandon",
+            "--dry-run",
+            "--json",
+        ],
+    );
+    assert_eq!(code(&out), 2, "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(json(&out)["reason"], "unpushed commits");
+    assert!(tree.is_dir());
+    assert_eq!(snapshot(&world), before);
+}

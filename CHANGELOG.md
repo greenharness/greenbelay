@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+minor: `greenbelay worktree start` and `finish` take `--dry-run` (follow-ups t64): every check before the mutating git call runs and nothing is created or removed. A pass exits 0 with status `dry-run` and reason `would start` or `would remove` (`finish` adds `would_delete_branch`); path mode prints one `would …` line, never a bare path; a stop keeps its exit code and reason. `start` also checks the base commit (exit 2). Git's own refusal at `worktree add|remove` and `start`'s bootstrap, tree and pack stops are not predicted; the fetch still runs and moves remote-tracking refs only.
+
 minor: `plan-review record` takes the dispositions as flags (mechanical-verbs t05): `--accept`, `--reject` and `--decision` list `role#n` (repeatable), `--note role#n=text` keeps a reason; severity and number come from the reviewers' own output in the transcript, stdin is not read. A finding no flag names is printed as `{"open":"role#n","severity":…}` on stdout, nothing is written and the exit is 3; a `role#n` that names no finding or sits under two flags is exit 2; exit 1 means every row was already recorded. The stdin form reads `rejected: why` as `rejected` plus a `note` on the row. `plan-apply --accept role#n,...` names the accepted findings by flag, and `plan-panel --code-review --repos a,b` reads the repositories before the plan has a machine comment (a comment that differs wins, exit 2).
 
 ## v6.33.0
