@@ -3303,8 +3303,8 @@ const PLAN_PANEL_USAGE: &str = concat!(
     "\
 usage: ",
     greenbelay_guard::bin!(),
-    " plan-panel [--code-review [--repos <a,b>] [-C <dir>] [--base <ref>]]
-                              <plan.md>
+    " plan-panel [--code-review [--repos <a,b>] [-C <dir>]
+                              [--base <ref>]] <plan.md>
 
 The review agents a plan still needs, computed as the plan-review-panel
 hook will judge it at ExitPlanMode, and whether this is the whole panel or
@@ -3376,6 +3376,14 @@ fn plan_panel_branch(lines: &str, dir: Option<&str>, base: Option<&str>) -> Resu
         }
     }
     Ok(out)
+}
+
+/// Whether the plan's last non-blank line starts a machine comment.
+fn has_panel_comment(text: &str) -> bool {
+    text.lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .is_some_and(|l| l.trim_start().starts_with("<!-- panel:"))
 }
 
 fn run_plan_panel(args: &[OsString]) -> ExitCode {
@@ -3466,6 +3474,12 @@ fn run_plan_panel(args: &[OsString]) -> ExitCode {
             Ok(_) => {}
             Err(_) if given.is_empty() => {
                 eprintln!("{BIN}: plan-panel: --repos names no repository");
+                return ExitCode::from(2);
+            }
+            // A comment that is there but wrong is the plan's to fix, not
+            // the flag's to hide behind a second one.
+            Err(why) if has_panel_comment(&text) => {
+                eprintln!("{BIN}: plan-panel: {why}");
                 return ExitCode::from(2);
             }
             Err(_) => {

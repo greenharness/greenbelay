@@ -50,8 +50,9 @@ role#n=text keeps a reason (the text may hold `=` and commas; the first `=`
 splits). A finding no flag names and no earlier disposition settles is open:
 it is printed on stdout as {\"open\":\"role#n\",\"severity\":\"high\"}, nothing
 is written, and the exit is 3. Exit 1 on a flag run means every row was already
-recorded; 2 is a usage error (a `role#n` that names no finding, or one under
-two flags). Example: record plan.md --accept backend#1,unix#3 --reject tui#2
+recorded (a failure to read the ledger or transcript is exit 1 too, with its
+reason on stderr); 2 is a usage error (a `role#n` that names no finding, or one
+under two flags). Example: record plan.md --accept backend#1,unix#3 --reject tui#2
 --note tui#2=\"no screen\".
 
 stdin: a JSON array of findings (empty stdin is `[]`):
@@ -189,6 +190,9 @@ pub fn run(args: &[OsString]) -> (String, ExitCode) {
     let Some(plan) = plan else {
         return usage("record needs a plan file");
     };
+    if flags.seen && flags.given.is_empty() {
+        return usage("a disposition flag needs role#n[,role#n...]");
+    }
     if flags.any() {
         return match record_flagged(Path::new(plan), transcript.map(PathBuf::from), &flags) {
             Ok(Flagged::Done(said, code)) => {
@@ -251,6 +255,9 @@ struct Flags {
     /// `role#n` as written → (role, n, disposition, the flag that named it).
     given: BTreeMap<String, (String, u64, &'static str, &'static str)>,
     notes: BTreeMap<String, String>,
+    /// A disposition flag was seen, even with an empty list: stdin is then
+    /// never read.
+    seen: bool,
 }
 
 /// A `role#n` token split into its role and number.
@@ -262,7 +269,7 @@ fn split_token(tok: &str) -> Option<(String, u64)> {
 
 impl Flags {
     fn any(&self) -> bool {
-        !self.given.is_empty()
+        self.seen || !self.given.is_empty()
     }
 
     fn add(&mut self, flag: &'static str, value: &str) -> Result<(), String> {
@@ -272,19 +279,31 @@ impl Flags {
                 .split_once('=')
                 .ok_or_else(|| format!("--note takes role#n=text, not `{value}`"))?;
             split_token(tok).ok_or_else(|| format!("--note: `{tok}` is not role#n"))?;
-            self.notes.insert(tok.to_string(), text.to_string());
+            if self
+                .notes
+                .insert(tok.to_string(), text.to_string())
+                .is_some()
+            {
+                return Err(format!("--note {tok} is given twice"));
+            }
             return Ok(());
         }
         let disposition = match flag {
             "accept" => "accepted",
             "reject" => "rejected",
-            _ => "decision",
+            "decision" => "decision",
+            other => return Err(format!("--{other} is not a disposition flag")),
         };
+        self.seen = true;
         for tok in value.split(',').map(str::trim).filter(|t| !t.is_empty()) {
             let (role, n) =
                 split_token(tok).ok_or_else(|| format!("--{flag}: `{tok}` is not role#n"))?;
             if let Some((_, _, _, other)) = self.given.get(tok) {
-                return Err(format!("{tok} is named under --{other} and under --{flag}"));
+                return Err(if *other == flag {
+                    format!("{tok} is named twice under --{flag}")
+                } else {
+                    format!("{tok} is named under --{other} and under --{flag}")
+                });
             }
             self.given
                 .insert(tok.to_string(), (role, n, disposition, flag));
@@ -351,46 +370,41 @@ fn record_flagged(
     // A finding settled when its review row was written carries its
     // disposition there; a later disposition row wins.
     let mut prior_of: BTreeMap<(String, String, u64), String> = BTreeMap::new();
-    for r in &rows {
-        let text = |k: &str| r.get(k).and_then(|v| v.as_str());
-        if !text("schema").is_some_and(is_outcome_schema) {
+    for row in &rows {
+        let field = |k: &str| row.get(k).and_then(|v| v.as_str());
+        if !field("schema").is_some_and(is_outcome_schema) {
             continue;
         }
-        let (Some(id), Some(sha)) = (text("agent_id"), text("body_sha")) else {
+        let (Some(id), Some(sha)) = (field("agent_id"), field("body_sha")) else {
             continue;
         };
-        for f in r
-            .get("findings")
-            .and_then(|f| f.as_array())
-            .into_iter()
-            .flatten()
-        {
-            if let (Some(n), Some(d)) = (
-                f.get("n").and_then(|n| n.as_u64()),
-                f.get("disposition").and_then(|d| d.as_str()),
+        let listed = row.get("findings").and_then(|f| f.as_array());
+        for finding in listed.into_iter().flatten() {
+            if let (Some(n), Some(disposition)) = (
+                finding.get("n").and_then(|n| n.as_u64()),
+                finding.get("disposition").and_then(|d| d.as_str()),
             ) {
-                prior_of.insert((id.to_string(), sha.to_string(), n), d.to_string());
+                prior_of.insert(
+                    (id.to_string(), sha.to_string(), n),
+                    disposition.to_string(),
+                );
             }
         }
     }
-    for ((id, sha, n), d) in &settled.dispositions {
-        prior_of.insert((id.to_string(), sha.to_string(), *n), d.to_string());
+    for ((id, sha, n), disposition) in &settled.dispositions {
+        prior_of.insert(
+            (id.to_string(), sha.to_string(), *n),
+            disposition.to_string(),
+        );
     }
     // (role, n) → (severity, agent id)
     let mut available: BTreeMap<(String, u32), Avail> = BTreeMap::new();
     for (role, l) in &latest {
-        let (parsed, unparsed) = findings_of(&l.done.result);
-        if unparsed > 0 {
-            eprintln!("{BIN}: {role}: {unparsed} numbered lines have no readable severity");
-        }
-        for (n, sev) in parsed {
-            available.insert(
-                ((*role).to_string(), n),
-                (Some(sev), l.done.agent_id.as_deref()),
-            );
+        for (n, sev) in findings_listed(&l.done.result) {
+            available.insert(((*role).to_string(), n), (sev, l.done.agent_id.as_deref()));
         }
     }
-    let mut chosen: BTreeMap<(String, u32), (&str, Option<&String>)> = BTreeMap::new();
+    let mut chosen: BTreeMap<(String, u32), (&str, Option<&String>, &String)> = BTreeMap::new();
     for (tok, (role, n, disposition, _)) in &flags.given {
         let role = plan_review::resolve_role(role, &known).map_err(|e| format!("{tok}: {e}"))?;
         let key = (role, u32::try_from(*n).unwrap_or(u32::MAX));
@@ -401,7 +415,17 @@ fn record_flagged(
                 valid.join(", ")
             )));
         }
-        chosen.insert(key, (disposition, flags.notes.get(tok)));
+        if available[&key].0.is_none() {
+            return Ok(Flagged::Usage(format!(
+                "{tok} has no readable severity in the reviewer's output; fix it by hand"
+            )));
+        }
+        let key_text = format!("{}#{}", key.0, key.1);
+        if let Some((_, _, first)) = chosen.insert(key, (disposition, flags.notes.get(tok), tok)) {
+            return Ok(Flagged::Usage(format!(
+                "{first} and {tok} name the same finding ({key_text})"
+            )));
+        }
     }
     for tok in flags.notes.keys() {
         if !flags.given.contains_key(tok) {
@@ -418,7 +442,7 @@ fn record_flagged(
         let prior =
             id.and_then(|id| prior_of.get(&(id.to_string(), sha.to_string(), u64::from(*n))));
         match (chosen.get(&(role.clone(), *n)), prior) {
-            (Some((d, _)), Some(p)) if p == d => {}
+            (Some((disposition, _, _)), Some(prior)) if prior == disposition => {}
             (Some(_), _) => all_same = false,
             (None, Some(_)) => {}
             (None, None) => {
@@ -445,7 +469,7 @@ fn record_flagged(
     }
     let findings: Vec<serde_json::Value> = chosen
         .iter()
-        .map(|((role, n), (disposition, note))| {
+        .map(|((role, n), (disposition, note, _))| {
             let sev = available
                 .get(&(role.clone(), *n))
                 .and_then(|(s, _)| s.map(Severity::as_str));
@@ -458,10 +482,6 @@ fn record_flagged(
             f
         })
         .collect();
-    // Findings of unreadable severity cannot be stored: say so, never guess.
-    if findings.iter().any(|f| f["severity"].is_null()) {
-        return Err("a flagged finding has no readable severity".into());
-    }
     let (said, code) = record_locked(&store, plan, Some(transcript.clone()), &findings)?;
     Ok(Flagged::Done(
         format!("{said}transcript: {}\n", transcript.display()),
@@ -491,7 +511,9 @@ fn parse_findings(text: &str) -> Result<Vec<serde_json::Value>, String> {
             continue;
         }
         let word = d.split([' ', ':']).next().unwrap_or("");
-        if DISPOSITIONS.contains(&word) && d.len() > word.len() {
+        // `accepted with changes` is a different verdict, not a reason.
+        let reason = d[word.len()..].trim_start_matches([':', ' ']);
+        if DISPOSITIONS.contains(&word) && !reason.is_empty() && !reason.starts_with("with ") {
             let note = d[word.len()..].trim_start_matches([':', ' ']).to_string();
             eprintln!("{BIN}: read disposition \"{d}\" as {word}; the rest is kept as its note");
             f["disposition"] = word.into();
@@ -843,9 +865,21 @@ impl Severity {
 /// a leading `**` or spaces tolerated, with the count of numbered lines that
 /// did not match. A line is skipped, never guessed.
 pub(crate) fn findings_of(result: &str) -> (Vec<(u32, Severity)>, usize) {
+    let listed = findings_listed(result);
+    let unparsed = listed.iter().filter(|(_, sev)| sev.is_none()).count();
+    let found = listed
+        .into_iter()
+        .filter_map(|(n, sev)| Some((n, sev?)))
+        .collect();
+    (found, unparsed)
+}
+
+/// Every numbered finding line of a reviewer's result with its number and,
+/// when it reads, its severity: a line whose severity does not read is kept
+/// with `None`, so a flag run can list it as open instead of losing it.
+pub(crate) fn findings_listed(result: &str) -> Vec<(u32, Option<Severity>)> {
     let heading = |l: &str| l.trim().trim_matches('*').trim().to_string();
     let mut found = Vec::new();
-    let mut unparsed = 0;
     let mut inside = false;
     for line in result.lines() {
         let h = heading(line);
@@ -861,27 +895,25 @@ pub(crate) fn findings_of(result: &str) -> (Vec<(u32, Severity)>, usize) {
         if digits == 0 || !body[digits..].starts_with('.') {
             continue;
         }
-        let parsed = body[..digits].parse::<u32>().ok().zip(
-            body[digits + 1..]
-                .trim_start()
-                // `1. **[high]** …`: bold after the number, as reviewers write it.
-                .trim_start_matches('*')
-                .strip_prefix('[')
-                .and_then(|r| r.split_once(']'))
-                .and_then(|(w, _)| match w.trim().to_lowercase().as_str() {
-                    "blocking" => Some(Severity::Blocking),
-                    "high" => Some(Severity::High),
-                    "medium" => Some(Severity::Medium),
-                    "low" => Some(Severity::Low),
-                    _ => None,
-                }),
-        );
-        match parsed {
-            Some(f) => found.push(f),
-            None => unparsed += 1,
-        }
+        let Ok(number) = body[..digits].parse::<u32>() else {
+            continue;
+        };
+        let severity = body[digits + 1..]
+            .trim_start()
+            // `1. **[high]** …`: bold after the number, as reviewers write it.
+            .trim_start_matches('*')
+            .strip_prefix('[')
+            .and_then(|r| r.split_once(']'))
+            .and_then(|(word, _)| match word.trim().to_lowercase().as_str() {
+                "blocking" => Some(Severity::Blocking),
+                "high" => Some(Severity::High),
+                "medium" => Some(Severity::Medium),
+                "low" => Some(Severity::Low),
+                _ => None,
+            });
+        found.push((number, severity));
     }
-    (found, unparsed)
+    found
 }
 
 fn json_list<'a>(items: impl IntoIterator<Item = &'a String>) -> serde_json::Value {

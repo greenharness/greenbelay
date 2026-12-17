@@ -3033,3 +3033,162 @@ fn code_review_takes_the_repositories_from_a_flag_until_the_plan_has_a_comment()
     );
     assert_eq!(run(&plan, "tool").status.code(), Some(0));
 }
+
+#[test]
+fn flags_write_the_findings_the_hand_typed_json_wrote() {
+    use std::io::Write;
+    let findings_of_round = |name: &str, flags: Option<&[&str]>| {
+        let world = World::new(name);
+        rust_cli(&world);
+        let plan = world.plan("x.md", BODY, "repos=tool");
+        let transcript = reviewed_with_findings(&world, &plan);
+        let file = world.root.join("t.jsonl");
+        std::fs::write(&file, transcript.lines.join("\n") + "\n").unwrap();
+        let mut cmd = world.bin();
+        cmd.args(["plan-review", "record", "--transcript"])
+            .arg(&file)
+            .arg(&plan);
+        let by_stdin = flags.is_none();
+        if let Some(flags) = flags {
+            cmd.args(flags);
+        }
+        let mut child = cmd
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        if by_stdin {
+            stdin
+                .write_all(br#"[{"role":"backend","severity":"high","disposition":"accepted","n":1},{"role":"backend","severity":"low","disposition":"rejected","n":2},{"role":"unix","severity":"medium","disposition":"decision","n":1}]"#)
+                .unwrap();
+        }
+        drop(stdin);
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        review_rows(&world)
+            .iter()
+            .map(|r| {
+                (
+                    r["role"].to_string(),
+                    r["round"].clone(),
+                    r["findings"].clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let by_flags = findings_of_round(
+        "replay-flags",
+        Some(&[
+            "--accept",
+            "backend#1",
+            "--reject",
+            "backend#2",
+            "--decision",
+            "unix#1",
+        ]),
+    );
+    let by_json = findings_of_round("replay-json", None);
+    assert_eq!(by_flags.len(), 2);
+    assert_eq!(by_flags, by_json);
+}
+
+#[test]
+fn an_unreadable_severity_stays_open_and_cannot_be_flagged() {
+    let world = World::new("record-unreadable");
+    rust_cli(&world);
+    let plan = world.plan("x.md", BODY, "repos=tool");
+    let mut transcript = Transcript::default();
+    transcript.review_reporting(
+        &world,
+        "plan-review-backend",
+        &world.block(&plan, None),
+        "Verdict: approve\n\nFindings:\n1. [high] a\n2. [bogus] b\n",
+    );
+    let (out, err, code) = record_with(&world, &transcript, &plan, &["--accept", "backend#1"]);
+    assert_eq!(code, Some(3), "{err}");
+    let open: serde_json::Value = serde_json::from_str(out.lines().next().unwrap()).unwrap();
+    assert_eq!(open["open"], "backend#2");
+    assert!(open["severity"].is_null(), "{out}");
+    let (_, err, code) = record_with(
+        &world,
+        &transcript,
+        &plan,
+        &["--accept", "backend#1,backend#2"],
+    );
+    assert_eq!(code, Some(2), "{err}");
+    assert!(err.contains("no readable severity"), "{err}");
+    assert!(ledger_bytes(&world).is_empty());
+}
+
+#[test]
+fn a_role_outside_the_top_round_an_alias_and_an_empty_list_are_usage_errors() {
+    let world = World::new("record-rounds");
+    rust_cli(&world);
+    let plan = world.plan("x.md", BODY, "repos=tool");
+    let mut transcript = Transcript::default();
+    transcript.review_reporting(
+        &world,
+        "plan-review-backend",
+        &world.block(&plan, None),
+        "Verdict: approve\n\nFindings:\n1. [low] old\n",
+    );
+    let text = std::fs::read_to_string(&plan)
+        .unwrap()
+        .replace("The work.", "The new work.");
+    std::fs::write(&plan, text).unwrap();
+    transcript.review_reporting(
+        &world,
+        "plan-review-unix",
+        &world.block(&plan, None),
+        "Verdict: approve\n\nFindings:\n1. [low] new\n",
+    );
+    let (_, err, code) = record_with(
+        &world,
+        &transcript,
+        &plan,
+        &["--accept", "backend#1,unix#1"],
+    );
+    assert_eq!(code, Some(2), "{err}");
+    assert!(
+        err.contains("backend#1 names no finding") && err.contains("unix#1"),
+        "{err}"
+    );
+    let (_, err, code) = record_with(
+        &world,
+        &transcript,
+        &plan,
+        &["--accept", "unix#1", "--reject", "plan-review-unix#1"],
+    );
+    assert_eq!(code, Some(2), "{err}");
+    assert!(err.contains("name the same finding"), "{err}");
+    let (_, err, code) = record_with(&world, &transcript, &plan, &["--accept", ""]);
+    assert_eq!(code, Some(2), "{err}");
+    assert!(ledger_bytes(&world).is_empty());
+}
+
+#[test]
+fn code_review_repos_refuses_a_malformed_comment_instead_of_adding_one() {
+    let w = World::new("code-review-repos-bad");
+    rust_cli(&w);
+    let plan = w.plan("bad.md", BODY, "repos=tool adds=nonsense");
+    let before = std::fs::read_to_string(&plan).unwrap();
+    let o = w
+        .bin()
+        .args(["plan-panel", "--code-review", "--repos", "tool"])
+        .arg(&plan)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("adds="),
+        "{o:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&plan).unwrap(), before);
+}

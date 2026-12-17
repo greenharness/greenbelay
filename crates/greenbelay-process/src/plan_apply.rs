@@ -195,7 +195,7 @@ fn parse_args(args: &[String]) -> Result<Opts, Fail> {
                 let v = it
                     .next()
                     .ok_or_else(|| usage(format!("{a} needs role#n[,role#n...]")))?;
-                accept(&mut accepted, v).map_err(usage)?;
+                accepted = Some(accept(accepted.take().unwrap_or_default(), v).map_err(usage)?);
             }
             "--before" | "--transcript" => {
                 let v = it
@@ -209,7 +209,7 @@ fn parse_args(args: &[String]) -> Result<Opts, Fail> {
             }
             _ => {
                 if let Some(v) = a.strip_prefix("--accept=") {
-                    accept(&mut accepted, v).map_err(usage)?;
+                    accepted = Some(accept(accepted.take().unwrap_or_default(), v).map_err(usage)?);
                 } else if let Some(v) = a.strip_prefix("--before=") {
                     before = Some(v.to_string());
                 } else if let Some(v) = a.strip_prefix("--transcript=") {
@@ -243,8 +243,7 @@ fn parse_args(args: &[String]) -> Result<Opts, Fail> {
 }
 
 /// `--accept role#n,...` merged into `accepted`: a flag, so nothing to quote.
-fn accept(accepted: &mut Option<Vec<Finding>>, value: &str) -> Result<(), String> {
-    let list = accepted.get_or_insert_with(Vec::new);
+fn accept(mut list: Vec<Finding>, value: &str) -> Result<Vec<Finding>, String> {
     for tok in value.split(',').map(str::trim).filter(|t| !t.is_empty()) {
         let parsed = tok
             .rsplit_once('#')
@@ -262,7 +261,7 @@ fn accept(accepted: &mut Option<Vec<Finding>>, value: &str) -> Result<(), String
             patch: None,
         });
     }
-    Ok(())
+    Ok(list)
 }
 
 fn read_findings() -> Result<Vec<Finding>, Fail> {
