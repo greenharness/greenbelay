@@ -30,6 +30,7 @@ pub mod plan_comment;
 pub mod plan_id;
 pub mod plan_phases;
 pub mod plan_review;
+pub mod plan_review_section;
 pub mod plan_seats;
 pub mod plan_text;
 pub mod plan_time;
