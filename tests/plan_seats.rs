@@ -567,3 +567,77 @@ fn more_keys_than_the_cap_print_a_truncated_gap() {
         "{text}"
     );
 }
+
+#[test]
+fn the_parser_reads_dashes_and_unknown_flags_the_same_on_every_path() {
+    let w = World::new("dashes");
+    w.rust_cli();
+    let plan = w.plan("p.md", BODY);
+    let run = |args: &[&str]| w.bin().arg("plan-panel").args(args).output().unwrap();
+    let p = plan.to_str().unwrap();
+    // An unknown option: exit 2, the cause first, the usage after, stdout empty.
+    for args in [
+        vec!["--rond", "x", p],
+        vec!["-x", p],
+        vec!["--seats", "--rond", "x", p],
+        vec!["--seats", "-x", p],
+        vec!["--seats=1", p],
+        vec!["--rond", "--code-review", "--seats", p],
+    ] {
+        let o = run(&args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {o:?}");
+        let e = err(&o);
+        assert!(
+            e.starts_with("greenbelay: plan-panel: unknown option"),
+            "{args:?}: {e}"
+        );
+        assert!(e.contains("\n\nusage:"), "{args:?}: {e}");
+        assert!(
+            e.contains("`-` is not stdin") || e.contains("`-` is a file name, never"),
+            "{e}"
+        );
+        assert_eq!(out(&o), "", "{args:?}");
+    }
+    // Help wins over a problem, and a value of a valued flag is never help.
+    for args in [
+        vec!["--rond", "--help"],
+        vec!["-h", "--rond"],
+        vec!["--seats", "-h", "-x"],
+    ] {
+        let o = run(&args);
+        assert_eq!(o.status.code(), Some(0), "{args:?}: {o:?}");
+        assert!(out(&o).starts_with("usage:"), "{args:?}");
+    }
+    for args in [
+        vec!["--terms", "-h", p],
+        vec!["--terms", "--", p],
+        vec!["-C", "-h", p],
+    ] {
+        let o = run(&args);
+        assert!(!out(&o).starts_with("usage:"), "{args:?}: {o:?}");
+    }
+    // `--` ends the options on both paths; `-` is an operand, never help or stdin.
+    for args in [
+        vec!["--", "--help"],
+        vec!["--seats", "--round", "1", "--", "--help"],
+        vec!["-"],
+        vec!["--seats", "--round", "1", "-"],
+        vec!["--seats", "--round", "1", "--", "-"],
+    ] {
+        let o = run(&args);
+        assert_eq!(o.status.code(), Some(1), "{args:?}: {o:?}");
+        assert_eq!(out(&o), "", "{args:?}");
+        assert!(!err(&o).contains("usage:"), "{args:?}: {}", err(&o));
+    }
+    // Error precedence: the mode conflict still speaks before a bad round.
+    let o = run(&["--seats", "--code-review", "--round", "3", p]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(err(&o).contains("--seats excludes"), "{}", err(&o));
+    let o = run(&["--seats", "--round", "3", p]);
+    assert!(err(&o).contains("no round 3"), "{}", err(&o));
+    let o = run(&["--round", "3", p]);
+    assert!(err(&o).contains("--round needs --seats"), "{}", err(&o));
+    // `-C<dir>` attached still parses (it needs --code-review, so no other error).
+    let o = run(&["--seats", "-Cdir", p]);
+    assert!(err(&o).contains("--seats excludes"), "{}", err(&o));
+}
