@@ -1,6 +1,8 @@
 //! `plan-panel --seats` and `--brief` through the real binary: the seat
 //! prompts of a panel round and the shared brief (t11 of mechanical-verbs).
 
+#![cfg(unix)]
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 

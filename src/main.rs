@@ -3307,7 +3307,8 @@ usage: ",
                               [--base <ref>]] <plan.md>
        ",
     greenbelay_guard::bin!(),
-    " plan-panel --seats --round <1|2> [--brief --terms <words>] <plan.md>
+    " plan-panel --seats --round <1|2> [--brief --terms <words>]
+                         <plan.md>
 
 The review agents a plan still needs, computed as the plan-review-panel
 hook will judge it at ExitPlanMode, and whether this is the whole panel or
