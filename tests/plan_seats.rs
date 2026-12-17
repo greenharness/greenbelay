@@ -418,3 +418,40 @@ fn a_dash_value_for_terms_is_not_a_request_for_help_and_a_closed_pipe_is_quiet()
     );
     assert!(err(&o).is_empty(), "{}", err(&o));
 }
+
+#[test]
+fn more_keys_than_the_cap_print_a_truncated_gap() {
+    let w = World::new("cap");
+    w.rust_cli();
+    let plan = w.plan("p.md", BODY);
+    let stub = w.root.join("many");
+    std::fs::write(
+        &stub,
+        "#!/bin/sh\ncase \"$1\" in\n relevant) i=0; while [ $i -lt 21 ]; do printf '   9.0  k.n%s  active  ADR-1  x\\n' $i; i=$((i+1)); done;;\n resolve) printf 'active   ADR-9   v\\n';;\nesac\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let o = w
+        .bin()
+        .env("GREENBELAY_GREENTOPO", &stub)
+        .args([
+            "plan-panel",
+            "--seats",
+            "--round",
+            "1",
+            "--brief",
+            "--terms",
+            "x",
+        ])
+        .arg(&plan)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    let text = out(&o);
+    assert_eq!(text.matches("- k.n").count(), 20, "{text}");
+    assert!(
+        text.contains("unavailable: greentopo relevant: truncated\n"),
+        "{text}"
+    );
+}

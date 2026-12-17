@@ -172,7 +172,13 @@ fn decisions(dir: &Path, query: &str, gaps: &mut Gaps) -> String {
     let relevant_said = match run(
         &program,
         dir,
-        &["relevant", "--top", &MAX_KEYS.to_string(), "--text", query],
+        &[
+            "relevant",
+            "--top",
+            &(MAX_KEYS + 1).to_string(),
+            "--text",
+            query,
+        ],
     ) {
         Ok(o) => o,
         Err(why) => return gaps.line("greentopo relevant", why),
