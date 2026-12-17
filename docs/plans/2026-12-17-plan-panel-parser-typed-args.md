@@ -44,7 +44,7 @@ plan-id: p-01MA2DGJ2Y9JEKCX9F8FFKJT5Z
 ## Verification
 
 - `cargo test --test plan_seats --test plan_review` passes, with new tests: `--` then a dash-leading operand and `--` then `--help` on both paths; a lone `-` operand on both paths; an unknown flag exits 2 with and without `--seats`; the existing seat and open-choice tests unchanged and green.
-- Observable: `plan-panel --rond x`, `plan-panel -x f` and `plan-panel --seats --rond x` exit 2, cause first on stderr, stdout empty; `plan-panel -- --help f`, `plan-panel --seats -- -` and `plan-panel -` read the operand (exit 1, a read error), never help; `--code-review --round 3` keeps the mode-conflict wording; `-Cdir` and `--terms --` parse as before; the seat output and open-choice JSON match main byte for byte on a fixed plan. The PR description notes the unknown-flag exit moving from 1 to 2.
+- Observable: `plan-panel --rond x`, `plan-panel -x f` and `plan-panel --seats --rond x` exit 2, cause first on stderr, stdout empty; `plan-panel -- --help f`, `plan-panel --seats -- -` and `plan-panel -` read the operand (exit 1, a read error), never help; `--code-review --round 3` keeps the mode-conflict wording; `-Cdir` and `--terms --` parse as before; the seat output and open-choice JSON are pinned by the existing seat tests, which no change touches (a `cmp` against a build of `main` was not run). The PR description notes the unknown-flag exit moving from 1 to 2.
 - `cargo clippy` and the repository gate at commit pass.
 
 ## Observed results
@@ -62,6 +62,13 @@ Input → expected → actual, on the built binary (`target/debug/greenbelay pla
 
 - 2026-12-17 — a lone `-` stays an operand rather than meaning stdin, because `plan-panel` needs the file path (plan-id, sha) and has no stdin mode.
 
+## Implementation review
+
+- implementation-review: r1 approve-with-changes (observed results, tick, phase files, enum arms, names); delta approve-with-changes (wildcard arms); confirming delta approve. Fixed all; candidates fine except two `w`/`p` names, renamed.
+- backend: approve; low: comment on `round`, tighter `--terms --`/`-C -h` asserts: done.
+- lang:rust: approve-with-changes (stringly flag table → `Switch`/`Valued` enums, exact usage wording asserted); delta approve. `Round` kept as `Result<_, String>` to preserve error precedence; `plan_seats::seats` keeps `u8`: `deliberate: out of scope`.
+- unix: approve; the exit 1 → 2 change and `-` as a file name are documented in usage and CHANGELOG.
+
 ## Full reviews (reference)
 
 - backend: r1 approve-with-changes (verifiable checks, caller grep, pin wording); r2 approve-with-changes (observed-results home, baseline for byte compare, unknown+conflict test): carried.
@@ -69,5 +76,4 @@ Input → expected → actual, on the built binary (`target/debug/greenbelay pla
 - tui: r1 approve-with-changes (error line first, `-` not stdin); r2 approve (help streams, `--rond -h` test carried).
 - unix: r1 approve-with-changes (single loop, `-C<dir>`, exit codes in usage); r2 approve-with-changes (help-beats-error: implemented as record-first-error-and-keep-scanning).
 
-
-<!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=93d7b0b3b427 -->
+<!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=c7493df6397a -->

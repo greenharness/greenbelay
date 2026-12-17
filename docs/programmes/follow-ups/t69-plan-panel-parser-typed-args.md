@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -30,3 +30,10 @@ A PR with a typed `Round` and `SeatsArgs` and one flag list shared by the help
 guard and the parser. Tests cover `--` and a lone `-`, and an unknown flag
 exits with the same code with or without `--seats`. The seat output and the
 open-choice JSON do not change.
+
+## Resolution
+
+gist: plan-panel reads its command line in one pass over a typed flag table (`Switch`/`Valued`, `Round`, `SeatsArgs`); `--` and a lone `-` are operands on every path, an unknown option exits 2 with or without `--seats`; seat output and open-choice JSON unchanged.
+
+Answer: yes, to all three. The help guard is gone: help is recognised in the one parse loop, in option position only, and still wins over every other flag and error. A bad `--round` stays a message until the mode checks have spoken, so error precedence is unchanged. Tests cover `--`, `-`, `--terms -h`, `-C -h`, `--seats=1` and the precedence. Left as it was: `plan_seats::seats` still takes a `u8`. A `cmp` of seat output against a build of `main` was not run; the seat tests pin it.
+
