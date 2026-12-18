@@ -911,6 +911,20 @@ mod tests {
     }
 
     #[test]
+    fn a_branch_beside_a_reservation_resolves_to_both_kinds() {
+        let (repo, real, root, _) = reservation_repo("mixed");
+        let dst = "refs/programmes/ids/x/amber-otter";
+        let command = format!("git push origin {real}:refs/heads/feat/x {root}:{dst}");
+        match resolve_in(&repo.0, &command) {
+            Push::Resolved { targets, .. } => {
+                let kinds: Vec<Kind> = targets.iter().map(|t| t.kind).collect();
+                assert_eq!(kinds, vec![Kind::Branch, Kind::Reservation]);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
     fn a_reservation_lookalike_or_another_namespace_stays_unresolvable() {
         let (repo, real, root, child) = reservation_repo("lookalike");
         let shape = "the destination is neither a branch nor a tag";

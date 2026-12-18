@@ -4286,7 +4286,12 @@ mod tests {
         let mixed = judge(&format!(
             "git push origin HEAD:refs/heads/feat/x {root}:{dst}"
         ));
-        assert!(!matches!(mixed, Judged::Decline("no-branch")));
+        // Neither declined nor unreadable: before Kind::Reservation the
+        // reservation refspec made the whole push unreadable.
+        assert!(
+            !matches!(mixed, Judged::Decline(_) | Judged::Unreadable { .. }),
+            "a mixed push is judged on its branch"
+        );
         let _ = std::fs::remove_dir_all(&dir); // a temp dir left behind is harmless
     }
 }
