@@ -52,7 +52,7 @@ None: every change edits an existing function of an existing verb; no new source
 
 ## Phases
 
-- [ ] Phase 1 — `crates/greenbelay-process/src/plan_seats.rs` (defuse, count_lines, decisions, inside), `src/main.rs` (the two open-choice writes, through a helper with a unit test) and `tests/plan_seats.rs` (slot in a verdict, unreadable file, dash key, open choice on a closed pipe, cap stub honouring `--top`); a unit test for the drive prefix.
+- [x] Phase 1 — `crates/greenbelay-process/src/plan_seats.rs` (defuse, count_lines, decisions, inside), `src/main.rs` (the two open-choice writes, through a helper with a unit test) and `tests/plan_seats.rs` (slot in a verdict, unreadable file, dash key, open choice on a closed pipe, cap stub honouring `--top`); a unit test for the drive prefix.
 
 ## Verification
 
@@ -67,5 +67,11 @@ None: every change edits an existing function of an existing verb; no new source
 ## Code review
 
 - greenbelay: backend, lang:rust, unix (tui left out: gap text only, no output format or flag change)
+
+## Observed results
+
+- relais run run-662e5dd306b2f-c4a4 (sonnet, 1 attempt) accepted: `cargo test --workspace --all-features`, clippy and fmt pass in place; the code commit's pre-commit gates pass (27 checks).
+- `tests/plan_seats.rs`: the slot test counts one `{shared brief}` per seat and reads `see [shared brief] here` in the brief; the mode-000 file prints `unavailable: file: tool/src/secret.rs: unreadable:` and `src/main.rs/x.rs` stays `not found`; the `-h` key is a gap and the argv log shows `resolve k.one` only; the open choice on a closed stdout exits 3 or by signal 13 with no `panicked`; the cap stub exits 9 unless its second argument is `--top` and prints `$3` keys, and the test still sees 20 keys and the truncated gap.
+- Carried from round 2 and done: the closed-pipe test checks for no `panicked` (the hint line still prints); `write_failed` is shared by `write_stdout` and `open_choice`; the Picture's first and fourth rows describe the plan before review (the Goal is right).
 
 <!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=ba4930fed78e -->
