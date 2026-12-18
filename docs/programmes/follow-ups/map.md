@@ -160,6 +160,9 @@ unchanged. Filed t71 (the fetch-timeout, add-refused and unreadable-probe
 paths' `detail` is never checked against a failing git). Nothing in Not yet
 specified or Out of scope changed.
 
+2026-12-18: filed t74 (advise `greengate slot run --detach` after a `slot run`
+exit 75 and on a heavy `now` run), from greengate host-slot-admission t41.
+
 ## Not yet specified
 
 - Whether the resume check should also read `implement <plan> in <repo>`
