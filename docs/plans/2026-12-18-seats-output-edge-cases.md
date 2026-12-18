@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t70-seats-output-edge-cases
 repos: [greenbelay]
 adrs: []
@@ -71,7 +71,16 @@ None: every change edits an existing function of an existing verb; no new source
 ## Observed results
 
 - relais run run-662e5dd306b2f-c4a4 (sonnet, 1 attempt) accepted: `cargo test --workspace --all-features`, clippy and fmt pass in place; the code commit's pre-commit gates pass (27 checks).
-- `tests/plan_seats.rs`: the slot test counts one `{shared brief}` per seat and reads `see [shared brief] here` in the brief; the mode-000 file prints `unavailable: file: tool/src/secret.rs: unreadable:` and `src/main.rs/x.rs` stays `not found`; the `-h` key is a gap and the argv log shows `resolve k.one` only; the open choice on a closed stdout exits 3 or by signal 13 with no `panicked`; the cap stub exits 9 unless its second argument is `--top` and prints `$3` keys, and the test still sees 20 keys and the truncated gap.
-- Carried from round 2 and done: the closed-pipe test checks for no `panicked` (the hint line still prints); `write_failed` is shared by `write_stdout` and `open_choice`; the Picture's first and fourth rows describe the plan before review (the Goal is right).
+- `tests/plan_seats.rs`: the slot test counts one `{shared brief}` per seat and reads `see [shared brief] here` in the brief; the mode-000 file prints `unavailable: file: tool/src/secret.rs: unreadable:` and `src/main.rs/x.rs` stays `not found`; the `-h` key is a gap and the argv log shows `resolve k.one` only; the open choice on a closed stdout exits 3 or by signal 13 with no `panicked`, and with no rerun hint on the signal path; by hand, a terminal gives exit 3 and `( sleep; plan-panel --seats ) | true` gives 141 with no panic; the cap stub exits 9 unless its second argument is `--top` and prints `$3` keys, and the test still sees 20 keys and the truncated gap.
+- Carried from round 2 and done: the closed-pipe test checks for no `panicked` (stderr is never empty: a plan-id note and the hint print); `write_failed` is shared by `write_stdout` and the open choice; the Picture's first and fourth rows describe the plan before review (the Goal is right).
+
+
+## Implementation review
+
+- implementation-review (opus): r1 approve-with-changes (repository canonicalize error named: fixed; "empty stderr" wording: deliberate, Observed results record the real check); Delta blocking `errors.typed-values` (a bare `u8` status): fixed, `open_choice` returns `io::Result<()>`; confirming Delta approve. 75k, 92k, 101k tokens.
+- backend (sonnet): r1 approve-with-changes, all deliberate (pipe race, NotADirectory on Windows, first unreadable wins, dash keys count against the cap); Delta approve; confirming approve.
+- lang:rust (sonnet): r1 approve-with-changes (Debug-compared ExitCode, seat-count arithmetic: fixed; closure, first unreadable wins: deliberate); Delta approve; confirming approve.
+- unix (sonnet): r1 approve-with-changes (rerun hint after exit 1: fixed; race note); Delta approve; confirming approve.
+- Final tree fcba84cc: four approve, no finding open; after the rebase over #557 (no shared file), all four approve again on a28078bd.
 
 <!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=ba4930fed78e -->
