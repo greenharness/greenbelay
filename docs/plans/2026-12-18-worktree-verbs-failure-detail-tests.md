@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 branch: prog/follow-ups/t71-worktree-verbs-failure-detail-untested
 repos: [greenbelay]
 adrs: []
@@ -57,6 +57,20 @@ Each of the three failure paths that t66 left untested, `start`'s fetch timeout,
 - `GREENBELAY_WORKTREE_FETCH_SECONDS=1` with the fetch stub → exit 3, `detail` `timed out after 1s`; a unit test shows unset, `0` and `abc` give 60.
 - Each new test fails when its stub case is removed (the path is not reached), checked once by hand.
 
+
+## Observed results
+
+- `cargo test --test worktree`: 33 passed, the four new tests included; each fetch-timeout test ends in about a second.
+- `cargo test -p greenbelay-process --lib worktree`: passed, `a_fetch_bound_that_is_not_a_positive_number_is_the_default` included (unset, `0`, `abc`, `-1` give 60; `1` gives 1).
+- With every stub case disabled (pattern made unmatchable), all four new tests fail; restored, they pass.
+- `cargo clippy --all-targets -D warnings` clean; pre-commit gates passed.
+
+## Implementation review
+
+- implementation-review: round 1 approve-with-changes (tick Phase 1, rename `value`); delta approve.
+- backend: round 1 approve-with-changes (say why the binary reads the test bound); delta approve.
+- lang:rust: round 1 approve-with-changes (same, `join_paths` for PATH, rename); delta approve.
+- unix: approve, delta approve.
 
 ## Full reviews (reference)
 
