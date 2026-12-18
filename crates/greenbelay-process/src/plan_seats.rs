@@ -360,7 +360,7 @@ fn count_lines(
         let base = match dir.canonicalize() {
             Ok(b) => b,
             Err(e) if absent(&e) => continue,
-            Err(e) => return unreadable(gaps, e),
+            Err(e) => return gaps.line("file", format!("{p}: repository {name} unreadable: {e}")),
         };
         if !real.starts_with(&base) {
             return gaps.line("file", format!("{p}: outside repository"));

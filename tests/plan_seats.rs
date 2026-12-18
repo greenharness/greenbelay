@@ -679,7 +679,9 @@ fn a_slot_spelling_in_a_verdict_is_defused_in_the_brief_only() {
     let o = seats_run(&w, &stub, &plan);
     assert_eq!(o.status.code(), Some(0), "{o:?}");
     let text = out(&o);
-    let seats = text.matches("\n=== ").count() + usize::from(text.starts_with("=== ")) - 1;
+    let headers = text.lines().filter(|l| l.starts_with("=== ")).count();
+    assert!(text.starts_with("=== shared brief ===\n"), "{text}");
+    let seats = headers - 1;
     assert!(seats >= 1, "{text}");
     assert_eq!(text.matches("{shared brief}").count(), seats, "{text}");
     assert!(text.contains("see [shared brief] here"), "{text}");
