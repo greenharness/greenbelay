@@ -3454,11 +3454,26 @@ fn write_stdout(text: &str) -> ExitCode {
         .write_all(text.as_bytes())
         .and_then(|()| stdout.flush())
     {
-        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
-            eprintln!("{BIN}: plan-panel: write: {e}");
-            ExitCode::from(1)
-        }
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => write_failed(&e),
         _ => ExitCode::SUCCESS,
+    }
+}
+
+/// The one message and exit status of a stdout write that failed.
+fn write_failed(e: &std::io::Error) -> ExitCode {
+    eprintln!("{BIN}: plan-panel: write: {e}");
+    ExitCode::from(1)
+}
+
+/// The exit status of an open choice `--seats` printed.
+const OPEN_CHOICE: u8 = 3;
+
+/// Prints an open-choice JSON line for `--seats`. A closed pipe is not an
+/// error: the choice stands and the exit is still [`OPEN_CHOICE`].
+fn open_choice(out: &mut impl std::io::Write, json: &str) -> std::io::Result<()> {
+    match writeln!(out, "{json}").and_then(|()| out.flush()) {
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        written => written,
     }
 }
 
@@ -3556,14 +3571,25 @@ fn run_plan_panel_seats(args: SeatsArgs) -> ExitCode {
     }
     let Some(round) = round else {
         let suggest = if panel.mode == "full" { 1 } else { 2 };
-        println!("{{\"open\":\"round\",\"suggest\":{suggest}}}");
-        eprintln!("{BIN}: plan-panel: the round is yours: rerun with `{BIN} plan-panel --seats --round {suggest} {file}`");
-        return ExitCode::from(3);
+        return match open_choice(
+            &mut std::io::stdout(),
+            &format!("{{\"open\":\"round\",\"suggest\":{suggest}}}"),
+        ) {
+            Ok(()) => {
+                eprintln!("{BIN}: plan-panel: the round is yours: rerun with `{BIN} plan-panel --seats --round {suggest} {file}`");
+                ExitCode::from(OPEN_CHOICE)
+            }
+            Err(e) => write_failed(&e),
+        };
     };
     if brief && terms.is_none() {
-        println!("{{\"open\":\"terms\"}}");
-        eprintln!("{BIN}: plan-panel: the plan's key terms are yours: rerun with `{BIN} plan-panel --seats --round {} --brief --terms \"<words>\" {file}`", round.number());
-        return ExitCode::from(3);
+        return match open_choice(&mut std::io::stdout(), "{\"open\":\"terms\"}") {
+            Ok(()) => {
+                eprintln!("{BIN}: plan-panel: the plan's key terms are yours: rerun with `{BIN} plan-panel --seats --round {} --brief --terms \"<words>\" {file}`", round.number());
+                ExitCode::from(OPEN_CHOICE)
+            }
+            Err(e) => write_failed(&e),
+        };
     }
     let mut out = String::new();
     if brief {
@@ -5337,5 +5363,35 @@ mod rollup_tests {
             "seen since 2023-10-16"
         );
         assert_eq!(seen_label(now, None), "seen (journal empty)");
+    }
+}
+
+#[cfg(test)]
+mod open_choice_tests {
+    use super::*;
+
+    struct Failing(std::io::ErrorKind);
+
+    impl std::io::Write for Failing {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(self.0.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(self.0.into())
+        }
+    }
+
+    #[test]
+    fn open_choice_stands_on_success_and_a_closed_pipe_and_fails_otherwise() {
+        let mut written = Vec::new();
+        let ok = open_choice(&mut written, "{\"open\":\"terms\"}");
+        assert_eq!(written, b"{\"open\":\"terms\"}\n");
+        let pipe = open_choice(&mut Failing(std::io::ErrorKind::BrokenPipe), "x");
+        let other = open_choice(&mut Failing(std::io::ErrorKind::PermissionDenied), "x");
+        assert!(ok.is_ok() && pipe.is_ok(), "{ok:?} {pipe:?}");
+        assert_eq!(
+            other.map_err(|e| e.kind()),
+            Err(std::io::ErrorKind::PermissionDenied)
+        );
     }
 }
