@@ -202,6 +202,177 @@ fn an_unreachable_origin_exits_three() {
     assert!(!world.tree("t1").exists());
 }
 
+/// The real git, found on the inherited `PATH` before a stub shadows it.
+fn real_git() -> String {
+    let out = Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .expect("sh runs");
+    let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    assert!(path.starts_with('/'), "git is not on PATH: {path:?}");
+    path
+}
+
+/// A `git` that fails one call (`case` is a `case` pattern over `$*`, then the
+/// shell lines that replace it) and `exec`s the real git for every other.
+/// Written under a temp name and renamed, so no thread forks while it is
+/// open for writing (ETXTBSY). Returns the directory to put first on PATH.
+fn stub_git(world: &World, pattern: &str, body: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = world.top.join("stub-bin");
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in\n{pattern})\n{body}\n;;\nesac\nexec '{}' \"$@\"\n",
+        real_git()
+    );
+    let temp = dir.join("git.tmp");
+    std::fs::write(&temp, script).unwrap();
+    std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::rename(&temp, dir.join("git")).unwrap();
+    dir
+}
+
+impl World {
+    /// `run`, with `stub` first on the inherited PATH and the fetch bounded
+    /// at one second.
+    fn run_with_path(&self, stub: &Path, cwd: &Path, args: &[&str]) -> Output {
+        let path = format!(
+            "{}:{}",
+            stub.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        Command::new(BIN)
+            .current_dir(cwd)
+            .arg("worktree")
+            .args(args)
+            .env("PATH", path)
+            .env("GREENBELAY_WORKTREE_FETCH_SECONDS", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env("CLAUDE_CONFIG_DIR", self.top.join("config"))
+            .env_remove("XDG_STATE_HOME")
+            .env("GREENBELAY_PLAN_ROOT", &self.root)
+            .output()
+            .expect("runs")
+    }
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+#[test]
+fn a_fetch_past_its_bound_names_the_bound_in_detail() {
+    let world = World::new("fetch-timeout");
+    let stub = stub_git(&world, "fetch*", "exec sleep 30");
+    let began = std::time::Instant::now();
+    let out = world.run_with_path(
+        &stub,
+        &world.root,
+        &["start", "app", "t1", "--branch", "feat/f", "--json"],
+    );
+    assert!(
+        began.elapsed() < std::time::Duration::from_secs(10),
+        "the kill, not the sleep, must end the fetch: {:?}",
+        began.elapsed()
+    );
+    assert_eq!(code(&out), 3, "{}", stderr(&out));
+    let doc = json(&out);
+    assert_eq!(doc["reason"], "fetch unavailable");
+    assert_eq!(doc["detail"], "timed out after 1s");
+    assert!(
+        stderr(&out).contains(
+            "fetch failed (timed out after 1s): the board is a gap; retry when origin answers"
+        ),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!world.tree("t1").exists());
+}
+
+#[test]
+fn a_finish_fetch_past_its_bound_names_the_bound_in_detail() {
+    let world = World::new("finish-fetch-timeout");
+    let tree = started_with_work(&world, "t1", "feat/f");
+    let stub = stub_git(&world, "fetch*", "exec sleep 30");
+    let out = world.run_with_path(
+        &stub,
+        &world.root,
+        &["finish", tree.to_str().unwrap(), "--json"],
+    );
+    assert_eq!(code(&out), 3, "{}", stderr(&out));
+    let doc = json(&out);
+    assert_eq!(doc["reason"], "fetch unavailable");
+    assert_eq!(doc["detail"], "timed out after 1s");
+    assert!(
+        stderr(&out).contains(
+            "fetch failed (timed out after 1s): the merged check would read stale refs; retry when origin answers"
+        ),
+        "{}",
+        stderr(&out)
+    );
+    assert!(tree.is_dir());
+}
+
+#[test]
+fn a_refused_worktree_add_carries_git_stderr_in_detail() {
+    let world = World::new("add-refused");
+    let stub = stub_git(
+        &world,
+        "worktree\\ add*",
+        "echo 'fatal: stub refused add' >&2\nexit 128",
+    );
+    let out = world.run_with_path(
+        &stub,
+        &world.root,
+        &["start", "app", "t1", "--branch", "feat/r", "--json"],
+    );
+    assert_eq!(code(&out), 2, "{}", stderr(&out));
+    let doc = json(&out);
+    assert_eq!(doc["reason"], "worktree add refused");
+    assert_eq!(doc["detail"], "fatal: stub refused add");
+    assert!(
+        stderr(&out).contains("git worktree add refused: fatal: stub refused add"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!world.tree("t1").exists());
+    let branch = Command::new("git")
+        .current_dir(&world.repo)
+        .args(["rev-parse", "--verify", "-q", "refs/heads/feat/r"])
+        .output()
+        .unwrap();
+    assert!(!branch.status.success(), "no branch is made");
+}
+
+#[test]
+fn an_unreadable_tree_status_stops_finish_with_its_detail() {
+    let world = World::new("status-unreadable");
+    let tree = started_with_work(&world, "t1", "feat/u");
+    let stub = stub_git(
+        &world,
+        "status\\ --porcelain",
+        "echo 'fatal: stub status' >&2\nexit 128",
+    );
+    let out = world.run_with_path(
+        &stub,
+        &world.root,
+        &["finish", tree.to_str().unwrap(), "--json"],
+    );
+    assert_eq!(code(&out), 1, "{}", stderr(&out));
+    let doc = json(&out);
+    assert_eq!(doc["reason"], "cannot read the tree status");
+    assert_eq!(doc["detail"], "git status --porcelain: fatal: stub status");
+    assert!(
+        stderr(&out).contains(
+            "cannot read the tree status (git status --porcelain: fatal: stub status); nothing was removed"
+        ),
+        "{}",
+        stderr(&out)
+    );
+    assert!(tree.is_dir());
+}
+
 /// Starts a worktree, commits in it and pushes the branch to origin.
 fn started_with_work(world: &World, slug: &str, branch: &str) -> PathBuf {
     let out = world.start(slug, branch, &[]);
