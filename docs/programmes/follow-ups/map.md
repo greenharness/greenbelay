@@ -84,6 +84,8 @@ Reached when no ticket here is open.
 
 ## Handoff
 
+2026-12-18: t68 closed (#554): `plan-panel --seats --brief` has one 30 s total deadline; later sources are `unavailable: <source>: total deadline exceeded`. Filed t73 (the hung-stub test relies on `run_bounded_for` to reap the stub's child `sleep`, not re-checked). The `&mut Gaps` out-parameter on `decisions` predates t68 and stays. Nothing in Not yet specified or Out of scope changed.
+
 2026-12-17: filed t72 (a `SendMessage` to a name whose newest relais state record is `ended` is refused or warned about, and `work-overlap` and `greenbelay board` stop listing it as live), the follow-up of relais PR #1167 (ticket t54 of its fleet-orchestrator programme) that its Resolution left unfiled. Nothing in Not yet specified or Out of scope changed.
 
 2026-12-15: t58 closed (#528): `plan-apply` and `implementation-review record` take the ledger lock through `lock_ledger` within the same 30 s bound, and the lock holder writes its pid to `outcomes.jsonl.lock.holder`. Filed t61 (the held-lock tests hang rather than fail if the bound is reverted, the reviewer note #528 carried) and t62 (the `greensummit/push-gate` status never posted on #528; it merged on its 10 checks). Nothing in Not yet specified or Out of scope changed.
