@@ -200,8 +200,9 @@ fn git_ok(dir: &Path, args: &[&str]) -> Result<String, GitError> {
 
 /// The fetch's bound in seconds: [`FETCH_SECONDS`], or
 /// `GREENBELAY_WORKTREE_FETCH_SECONDS` above 0 for tests, which drive a
-/// fetch that never ends without waiting a minute.
-/// A malformed or zero value falls back on purpose: it is not a setting.
+/// fetch that never ends without waiting a minute. The binary reads it, not
+/// a test build, because the integration tests spawn the built binary. A
+/// malformed or zero value falls back on purpose: it is not a setting.
 fn fetch_seconds() -> u64 {
     parse_fetch_seconds(
         std::env::var(greenbelay_guard::env_var!("WORKTREE_FETCH_SECONDS"))
@@ -210,8 +211,8 @@ fn fetch_seconds() -> u64 {
     )
 }
 
-fn parse_fetch_seconds(value: Option<&str>) -> u64 {
-    value
+fn parse_fetch_seconds(raw_seconds: Option<&str>) -> u64 {
+    raw_seconds
         .and_then(|seconds| seconds.parse::<u64>().ok())
         .filter(|&seconds| seconds > 0)
         .unwrap_or(FETCH_SECONDS)

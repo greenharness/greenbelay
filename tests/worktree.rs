@@ -236,11 +236,11 @@ impl World {
     /// `run`, with `stub` first on the inherited PATH and the fetch bounded
     /// at one second.
     fn run_with_path(&self, stub: &Path, cwd: &Path, args: &[&str]) -> Output {
-        let path = format!(
-            "{}:{}",
-            stub.display(),
-            std::env::var("PATH").unwrap_or_default()
-        );
+        let inherited = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::env::join_paths(
+            std::iter::once(stub.to_path_buf()).chain(std::env::split_paths(&inherited)),
+        )
+        .expect("PATH joins");
         Command::new(BIN)
             .current_dir(cwd)
             .arg("worktree")
