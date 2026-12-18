@@ -775,4 +775,8 @@ fn an_open_choice_on_a_closed_stdout_exits_3_without_a_panic() {
         "{o:?}"
     );
     assert!(!err(&o).contains("panicked"), "{}", err(&o));
+    // Killed while writing the line: the rerun hint after it never printed.
+    if o.status.signal() == Some(13) {
+        assert!(!err(&o).contains("is yours"), "{}", err(&o));
+    }
 }
