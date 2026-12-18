@@ -20,12 +20,33 @@ use crate::shell::{Resolved, Simple, Word};
 pub(crate) const VARIABLE_DIRECTORY: &str = "the -C directory is a shell variable this guard cannot resolve (assign it a literal on the same line, or write the path)";
 pub const VARIABLE_CD: &str = "the cd directory is a shell variable this guard cannot resolve (assign it a literal on the same line, or write the path)";
 
-/// The destination kind decides whether a ref is judged: a tag is excluded,
-/// a branch is judged — including a tag's commit pushed onto a branch.
+/// The destination kind decides whether a ref is judged: a tag or a
+/// reservation is excluded, a branch is judged — including a tag's commit pushed onto a branch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Branch,
     Tag,
+    /// A ticket-id reservation: a parentless empty-tree commit pushed under
+    /// `refs/programmes/ids/`. It publishes no work, so nothing judges it.
+    Reservation,
+}
+
+const RESERVATION_PREFIX: &str = "refs/programmes/ids/";
+const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+/// Whether `commit` has no parents and git's empty tree.
+fn is_empty_root(repo: &Path, commit: &str) -> bool {
+    let tree = git(
+        repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{commit}^{{tree}}"),
+        ],
+    );
+    let line = git(repo, &["rev-list", "--parents", "-n", "1", commit]);
+    tree.as_deref() == Some(EMPTY_TREE) && line.as_deref() == Some(commit)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -301,6 +322,8 @@ pub fn resolve_with(cwd: &Path, cmd: &Simple, value_of: &dyn Fn(&Word) -> Resolv
             Kind::Tag
         } else if dst.starts_with("refs/heads/") {
             Kind::Branch
+        } else if dst.starts_with(RESERVATION_PREFIX) && is_empty_root(&repo, &commit) {
+            Kind::Reservation
         } else {
             return Push::Unresolvable {
                 repo: Some(repo),
@@ -818,6 +841,89 @@ mod tests {
             match want {
                 Ok(dir) => assert_eq!(got, Ok(PathBuf::from(dir)), "{command}"),
                 Err(shape) => assert_eq!(got.map_err(|e| e.shape()), Err(*shape), "{command}"),
+            }
+        }
+    }
+
+    struct Scratch(PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0); // a temp dir left behind is harmless
+        }
+    }
+
+    fn run(dir: &Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    }
+
+    /// A repository with one real commit, an empty-tree root and an
+    /// empty-tree child of the real commit.
+    fn reservation_repo(name: &str) -> (Scratch, String, String, String) {
+        let dir = std::env::temp_dir().join(format!("greenbelay-pt-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir); // absent on a first run
+        std::fs::create_dir_all(&dir).unwrap();
+        run(&dir, &["init", "-q", "-b", "main", "--template="]);
+        std::fs::write(dir.join("a"), "1\n").unwrap();
+        run(&dir, &["add", "a"]);
+        run(&dir, &["commit", "-q", "-m", "one"]);
+        let real = run(&dir, &["rev-parse", "HEAD"]);
+        let root = run(&dir, &["commit-tree", EMPTY_TREE, "-m", "reserve"]);
+        let child = run(
+            &dir,
+            &["commit-tree", EMPTY_TREE, "-p", &real, "-m", "child"],
+        );
+        (Scratch(dir), real, root, child)
+    }
+
+    fn resolve_in(dir: &Path, command: &str) -> Push {
+        let parsed = lex(command);
+        let cmd = find(&parsed).expect("a push clause");
+        resolve(dir, cmd)
+    }
+
+    #[test]
+    fn a_parentless_empty_tree_under_the_ids_namespace_is_a_reservation() {
+        let (repo, _, root, _) = reservation_repo("reserve");
+        let dst = "refs/programmes/ids/x/amber-otter";
+        let command = format!("git push --force-with-lease={dst}: origin {root}:{dst}");
+        match resolve_in(&repo.0, &command) {
+            Push::Resolved { targets, .. } => {
+                assert_eq!(targets.len(), 1);
+                assert_eq!(targets[0].kind, Kind::Reservation);
+                assert_eq!(targets[0].dst, dst);
+                assert_eq!(targets[0].src, root);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_reservation_lookalike_or_another_namespace_stays_unresolvable() {
+        let (repo, real, root, child) = reservation_repo("lookalike");
+        let shape = "the destination is neither a branch nor a tag";
+        for (src, dst) in [
+            (real.as_str(), "refs/programmes/ids/x/a"),
+            (child.as_str(), "refs/programmes/ids/x/a"),
+            (root.as_str(), "refs/notes/x"),
+            (root.as_str(), "refs/relais/ids/x"),
+        ] {
+            let command = format!("git push origin {src}:{dst}");
+            match resolve_in(&repo.0, &command) {
+                Push::Unresolvable { shape: got, .. } => assert_eq!(got, shape, "{command}"),
+                other => panic!("{command}: {other:?}"),
             }
         }
     }
