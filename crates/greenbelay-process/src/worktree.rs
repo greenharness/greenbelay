@@ -198,12 +198,33 @@ fn git_ok(dir: &Path, args: &[&str]) -> Result<String, GitError> {
     }
 }
 
+/// The fetch's bound in seconds: [`FETCH_SECONDS`], or
+/// `GREENBELAY_WORKTREE_FETCH_SECONDS` above 0 for tests, which drive a
+/// fetch that never ends without waiting a minute. The binary reads it, not
+/// a test build, because the integration tests spawn the built binary. A
+/// malformed or zero value falls back on purpose: it is not a setting.
+fn fetch_seconds() -> u64 {
+    parse_fetch_seconds(
+        std::env::var(greenbelay_guard::env_var!("WORKTREE_FETCH_SECONDS"))
+            .ok()
+            .as_deref(),
+    )
+}
+
+fn parse_fetch_seconds(raw_seconds: Option<&str>) -> u64 {
+    raw_seconds
+        .and_then(|seconds| seconds.parse::<u64>().ok())
+        .filter(|&seconds| seconds > 0)
+        .unwrap_or(FETCH_SECONDS)
+}
+
 /// `git fetch --prune origin`, bounded; the reason when it fails.
 fn fetch(dir: &Path) -> Result<(), GitError> {
-    let limit = Some(Duration::from_secs(FETCH_SECONDS));
+    let seconds = fetch_seconds();
+    let limit = Some(Duration::from_secs(seconds));
     match run_bounded(dir, "git", &["fetch", "--prune", "origin", "-q"], limit) {
         Some(o) if o.code == 0 => Ok(()),
-        Some(o) if o.code == 124 => Err(GitError::FetchTimeout(FETCH_SECONDS)),
+        Some(o) if o.code == 124 => Err(GitError::FetchTimeout(seconds)),
         Some(o) => Err(GitError::Stderr(o.stderr)),
         None => Err(GitError::NotRun),
     }
@@ -1181,6 +1202,15 @@ fn finish(options: &Options) -> Outcome {
 #[cfg(test)]
 mod typed_error_tests {
     use super::*;
+
+    #[test]
+    fn a_fetch_bound_that_is_not_a_positive_number_is_the_default() {
+        assert_eq!(parse_fetch_seconds(None), FETCH_SECONDS);
+        assert_eq!(parse_fetch_seconds(Some("0")), FETCH_SECONDS);
+        assert_eq!(parse_fetch_seconds(Some("abc")), FETCH_SECONDS);
+        assert_eq!(parse_fetch_seconds(Some("-1")), FETCH_SECONDS);
+        assert_eq!(parse_fetch_seconds(Some("1")), 1);
+    }
 
     #[test]
     fn git_error_text_is_the_old_string() {

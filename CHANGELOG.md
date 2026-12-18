@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+patch: `GREENBELAY_WORKTREE_FETCH_SECONDS` bounds the fetch of `greenbelay worktree start|finish` in tests (follow-ups t71), a test bound, not a supported setting: unset, zero or malformed keeps 60 s. Tests now drive a failing git through the fetch timeout, a refused `git worktree add` and an unreadable `git status --porcelain`, and pin each `detail` in the JSON and on stderr.
+
 minor: `plan-panel` reads its command line in one pass over one flag table (follow-ups t69): `--` ends the options on every mode, a lone `-` is a file name (never stdin), `--round` is a typed value, and an unknown option now exits 2 with `unknown option <flag>` and the usage with or without `--seats` (outside `--seats` it was a read error, exit 1). Help still wins over every other flag and error; the seat output and the open-choice JSON are unchanged.
 
 minor: `plan-review section <plan>` fills the `📍` counts line and the `**Verdicts:**` line of a plan's `## Review panel` from `counts=`, the top recorded round's verdicts and the ledger (mechanical-verbs t13): counts in words, `Panel:` roles with their model, verdict counts, `carried` and `words A → B (×ratio)`. It never writes the Decide or Changed-by lines: a missing one is named in `{"open":[…]}` on stdout (exit still 0). `--next <action>` beats the line's own `next:`. The write is atomic and keeps the mode and line endings; the body sha does not move. The `remove`/`merge` clause is left to the agent (the ledger records no finding kind).
