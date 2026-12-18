@@ -50,7 +50,7 @@ fn total_deadline() -> Duration {
 
 /// A line that would pass for a seat header is indented, so a splitter sees
 /// only the verb's own headers.
-fn defuse(text: &str) -> String {
+fn indent_headers(text: &str) -> String {
     let mut out = String::new();
     for line in text.lines() {
         if line.starts_with("=== ") && line.ends_with(" ===") {
@@ -61,6 +61,13 @@ fn defuse(text: &str) -> String {
     }
     out
 }
+
+/// The brief's text made safe to paste: seat-header lines indented, and the
+/// slot's literal spelled so it cannot be taken for the slot.
+fn defuse(text: &str) -> String {
+    indent_headers(text).replace(BRIEF_SLOT, "[shared brief]")
+}
+
 /// The line where the shared brief goes in a seat prompt.
 pub const BRIEF_SLOT: &str = "{shared brief}";
 
@@ -118,7 +125,7 @@ pub fn seats(
         }
         out.push_str(&format!("=== {head} ===\n"));
         for line in seat_block(&path, text, &panel.sha, role, sliced)? {
-            out.push_str(defuse(&line).trim_end_matches('\n'));
+            out.push_str(indent_headers(&line).trim_end_matches('\n'));
             out.push('\n');
         }
         out.push_str(&format!("Round {round}.\n"));
@@ -217,6 +224,13 @@ fn decisions(dir: &Path, query: &str, gaps: &mut Gaps, end: Instant) -> String {
     let mut out = String::new();
     let more_keys = keys.len() > MAX_KEYS;
     for key in keys.into_iter().take(MAX_KEYS) {
+        if key.starts_with('-') {
+            out.push_str(&gaps.line(
+                &format!("greentopo resolve {key:?}"),
+                "starts with \"-\", not passed",
+            ));
+            continue;
+        }
         match run(&program, dir, &["resolve", &key], end) {
             Ok(o) => {
                 let line = o.lines().next().unwrap_or("").trim();
@@ -239,9 +253,12 @@ fn inside(p: &str) -> bool {
     // A leading separator is rooted on every platform, `/etc/x` on Windows too.
     !p.starts_with(['/', '\\'])
         && path.is_relative()
-        && !path
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
+        && !path.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir | std::path::Component::Prefix(_)
+            )
+        })
 }
 
 /// The shared brief, a function of the plan, the repositories' `origin/HEAD`
@@ -312,6 +329,14 @@ fn design_lookup_installed() -> bool {
     dir.is_some_and(|d| d.join("agents/design-system-lookup.md").is_file())
 }
 
+/// A file that is not there: the next repository may have it.
+fn absent(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
+}
+
 /// The line count of one named file, read only inside the repositories.
 fn count_lines(
     p: &str,
@@ -324,14 +349,26 @@ fn count_lines(
     }
     for (name, dir) in dirs {
         let f = dir.join(p);
-        let (Ok(real), Ok(base)) = (f.canonicalize(), dir.canonicalize()) else {
-            continue;
+        let unreadable = |gaps: &mut Gaps, e: std::io::Error| {
+            gaps.line("file", format!("{name}/{p}: unreadable: {e}"))
+        };
+        let real = match f.canonicalize() {
+            Ok(r) => r,
+            Err(e) if absent(&e) => continue,
+            Err(e) => return unreadable(gaps, e),
+        };
+        let base = match dir.canonicalize() {
+            Ok(b) => b,
+            Err(e) if absent(&e) => continue,
+            Err(e) => return unreadable(gaps, e),
         };
         if !real.starts_with(&base) {
             return gaps.line("file", format!("{p}: outside repository"));
         }
-        let Ok(meta) = std::fs::metadata(&real) else {
-            continue;
+        let meta = match std::fs::metadata(&real) {
+            Ok(m) => m,
+            Err(e) if absent(&e) => continue,
+            Err(e) => return unreadable(gaps, e),
         };
         if !meta.is_file() {
             continue;
@@ -343,10 +380,14 @@ fn count_lines(
         let read = std::fs::File::open(&real).and_then(|f| {
             std::io::Read::read_to_end(&mut std::io::Read::take(f, MAX_COUNTED_BYTES), &mut b)
         });
-        if read.is_ok() {
-            let n = b.iter().filter(|c| **c == b'\n').count()
-                + usize::from(b.last().is_some_and(|c| *c != b'\n'));
-            return format!("{name}/{p}: {n} lines\n");
+        match read {
+            Ok(_) => {
+                let n = b.iter().filter(|c| **c == b'\n').count()
+                    + usize::from(b.last().is_some_and(|c| *c != b'\n'));
+                return format!("{name}/{p}: {n} lines\n");
+            }
+            Err(e) if absent(&e) => continue,
+            Err(e) => return unreadable(gaps, e),
         }
     }
     gaps.line("file", format!("{p}: not found in {}", repos.join(", ")))
@@ -379,5 +420,13 @@ mod tests {
         assert!(super::inside("src/main.rs"));
         assert!(!super::inside("../outside.rs"));
         assert!(!super::inside("/etc/passwd"));
+    }
+
+    #[test]
+    fn a_drive_or_unc_prefix_is_not_inside() {
+        assert_eq!(super::inside("C:foo"), !cfg!(windows));
+        assert_eq!(super::inside("C:\\x"), !cfg!(windows));
+        assert!(!super::inside("\\foo"));
+        assert!(!super::inside("\\\\?\\x"));
     }
 }

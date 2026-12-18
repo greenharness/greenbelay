@@ -539,7 +539,7 @@ fn more_keys_than_the_cap_print_a_truncated_gap() {
     let stub = w.root.join("many");
     std::fs::write(
         &stub,
-        "#!/bin/sh\ncase \"$1\" in\n relevant) i=0; while [ $i -lt 21 ]; do printf '   9.0  k.n%s  active  ADR-1  x\\n' $i; i=$((i+1)); done;;\n resolve) printf 'active   ADR-9   v\\n';;\nesac\n",
+        "#!/bin/sh\ncase \"$1\" in\n relevant) [ \"$2\" = --top ] || exit 9; i=0; while [ $i -lt \"$3\" ]; do printf '   9.0  k.n%s  active  ADR-1  x\\n' $i; i=$((i+1)); done;;\n resolve) printf 'active   ADR-9   v\\n';;\nesac\n",
     )
     .unwrap();
     use std::os::unix::fs::PermissionsExt;
@@ -646,4 +646,131 @@ fn the_parser_reads_dashes_and_unknown_flags_the_same_on_every_path() {
     // `-C<dir>` attached still parses (it needs --code-review, so no other error).
     let o = run(&["--seats", "-Cdir", plan_path]);
     assert!(err(&o).contains("--seats excludes"), "{}", err(&o));
+}
+
+fn seats_run(w: &World, stub: &Path, plan: &Path) -> Output {
+    w.bin()
+        .env("GREENBELAY_GREENTOPO", stub)
+        .args([
+            "plan-panel",
+            "--seats",
+            "--round",
+            "1",
+            "--brief",
+            "--terms",
+            "x",
+        ])
+        .arg(plan)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn a_slot_spelling_in_a_verdict_is_defused_in_the_brief_only() {
+    let w = World::new("slot");
+    w.rust_cli();
+    let plan = w.plan("p.md", BODY);
+    let stub = w.stub_greentopo("");
+    std::fs::write(
+        &stub,
+        "#!/bin/sh\ncase \"$1\" in\n relevant) printf '   9.0  k.one  active  ADR-1  one\\n';;\n resolve) printf 'active   ADR-9   see {shared brief} here\\n';;\nesac\n",
+    )
+    .unwrap();
+    let o = seats_run(&w, &stub, &plan);
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    let text = out(&o);
+    let seats = text.matches("\n=== ").count() + usize::from(text.starts_with("=== ")) - 1;
+    assert!(seats >= 1, "{text}");
+    assert_eq!(text.matches("{shared brief}").count(), seats, "{text}");
+    assert!(text.contains("see [shared brief] here"), "{text}");
+}
+
+#[test]
+fn an_unreadable_file_is_unreadable_and_a_path_through_a_file_is_not_found() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = World::new("unreadable");
+    let repo = w.repo(
+        "tool",
+        &[
+            ("Cargo.toml", "[package]\nname = \"tool\"\n"),
+            ("src/main.rs", "fn main() {}\n"),
+            ("src/secret.rs", "x\n"),
+        ],
+    );
+    let secret = repo.join("src/secret.rs");
+    std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::File::open(&secret).is_ok() {
+        std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o644)).unwrap();
+        return;
+    }
+    let body = "# Seat plan\n\n## Phases\n\n- [ ] Phase 1 — `src/main.rs`, `src/secret.rs`, `src/main.rs/x.rs`\n";
+    let plan = w.plan("p.md", body);
+    let o = seats_run(&w, &w.root.join("no-such-greentopo"), &plan);
+    std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let text = out(&o);
+    assert!(
+        text.contains("unavailable: file: tool/src/secret.rs: unreadable: "),
+        "{text}"
+    );
+    assert!(!text.contains("src/secret.rs: not found"), "{text}");
+    assert!(
+        text.contains("unavailable: file: src/main.rs/x.rs: not found"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_dash_key_is_a_gap_and_never_reaches_resolve() {
+    let w = World::new("dashkey");
+    w.rust_cli();
+    let plan = w.plan("p.md", BODY);
+    let log = w.root.join("argv.log");
+    let stub = w.root.join("dash");
+    std::fs::write(
+        &stub,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> {}\ncase \"$1\" in\n relevant) printf '   9.0  -h  active  ADR-1  one\\n   8.0  k.one  active  ADR-2  two\\n';;\n resolve) printf 'active   ADR-9   verdict of %s\\n' \"$2\";;\nesac\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let o = seats_run(&w, &stub, &plan);
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    let text = out(&o);
+    assert!(
+        text.contains("unavailable: greentopo resolve \"-h\": starts with \"-\", not passed\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("- k.one: active   ADR-9   verdict of k.one"),
+        "{text}"
+    );
+    let logged = std::fs::read_to_string(&log).unwrap();
+    assert!(!logged.contains("resolve -h"), "{logged}");
+    assert!(logged.contains("resolve k.one"), "{logged}");
+}
+
+#[test]
+fn an_open_choice_on_a_closed_stdout_exits_3_without_a_panic() {
+    let w = World::new("openpipe");
+    w.rust_cli();
+    let plan = w.plan("p.md", BODY);
+    let mut child = w
+        .bin()
+        .args(["plan-panel", "--seats"])
+        .arg(&plan)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let o = child.wait_with_output().unwrap();
+    use std::os::unix::process::ExitStatusExt;
+    assert!(
+        o.status.code() == Some(3) || o.status.signal() == Some(13),
+        "{o:?}"
+    );
+    assert!(!err(&o).contains("panicked"), "{}", err(&o));
 }
