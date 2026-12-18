@@ -10,8 +10,8 @@ plan-id: p-01MA5FA7D4DEVTFT40DTVYYEN7
 ## Review panel
 
 👉 **Decide:** none — approve if judging a refusal that names a push closes the unreviewed-push path without blocking honest lands.
-📍 greenbelay · 1 phase · next: Phase 1, released and installed before greengate's Phase 2. Panel: backend, lang:rust, architect, po, tui, unix (sonnet).
-**Changed by review:** `Landing.refused` carries the reason and the denial leads with it; one `-f`/`--force` predicate and a force-aware memo key; `record_land` skips refused landings.
+📍 greenbelay · 1 phase · next: Phase 1, released and installed before greengate's Phase 2. Panel: backend, lang:rust, architect, po, tui, unix (sonnet), codex.
+**Changed by review:** `Landing.refused` carries the reason and the denial leads with it; one `-f`/`--force` predicate and a force-aware memo key; `record_land` keeps judgement records for allowed conditional landings; hook-denied commands write none.
 **Verdicts:** 6 approve-with-changes, round 2 backend approve-with-changes; 4 carried (unix and tui code-review seats, Picture, Measure baseline, Phase 1 wording); words 841 → 1169 (×1.39, mostly fixes of wrong statements); remove 0, merge 0.
 
 ## Picture
@@ -102,7 +102,11 @@ command uses, and reads greengate's refusal reason.
 ## Measure after release
 
 - For 7 days: verdicts on refused-with-push dry runs, and guard dry-run
-  timeouts. Roll back if timeouts exceed 1% of dry runs.
+  timeouts, grouped by installed guard and gate version. If timeouts exceed
+  1% of dry runs, fix forward keeping conditional-refusal judgement, or
+  downgrade greengate to a version without conditional refusals before
+  reverting this guard: a conditional-refusal gate is never left installed
+  with a guard that declines those refusals.
 
 ## Code review
 
@@ -110,7 +114,7 @@ command uses, and reads greengate's refusal reason.
 
 ## Phases
 
-- [ ] Phase 1 — `crates/greenbelay-guard/src/land.rs` (`read_answer` maps a refusal naming a push to `Would`, the `greengate: land: ` prefix, `dry_run` and `ask` take the force mode, memo key), `crates/greenbelay-guard/src/push_target.rs` (passes the command's `--force` to `dry_run`), `crates/greenbelay-process/src/preview.rs` (its direct `dry_run` call at line 2110 passes the force mode, and `record_land` skips a landing whose `refused` is set), the `dry_run` test call at `crates/greenbelay-guard/src/land.rs:401`, and the guards' denial text (`implementation_review.rs`, `preview.rs`, `push_browser_check.rs`) leading with `refused`.
+- [ ] Phase 1 — `crates/greenbelay-guard/src/land.rs` (`read_answer` maps a refusal naming a push to `Would`, the `greengate: land: ` prefix, `dry_run` and `ask` take the force mode, memo key), `crates/greenbelay-guard/src/push_target.rs` (passes the command's `--force` to `dry_run`), `crates/greenbelay-process/src/preview.rs` (its direct `dry_run` call at line 2110 passes the force mode, and `record_land` records allowed landings even when `refused` is set, keeping the judged sha, branch and receipt directory for `land-retry`), the `dry_run` test call at `crates/greenbelay-guard/src/land.rs:401`, and the guards' denial text (`implementation_review.rs`, `preview.rs`, `push_browser_check.rs`) leading with `refused`.
 
 ## Verification
 
@@ -134,7 +138,11 @@ command uses, and reads greengate's refusal reason.
   tag's memo entry → _observed at F2_.
 - Integration: the denial for an unreviewed `behind-base` landing names the
   refusal and the rebase before the review, in lines of at most 80 columns,
-  and `record_land` wrote no receipt → _observed at F2_.
+  and no judgement record was written because the hook denied the command →
+  _observed at F2_.
+- Integration: an allowed conditional landing keeps its judgement record; a
+  later real refusal gives `land-retry` Held, and a landed receipt with a
+  different sha gives Broken, not Unknown → _observed at F2_.
 - Contract: a refused dry-run JSON copied from greengate's plan fixture
   parses to `Would` with `refused` set → _observed at F2_.
 - The installed greengate accepts `land --dry-run --json --force` →
@@ -153,6 +161,6 @@ command uses, and reads greengate's refusal reason.
 
 - Round 1, all approve-with-changes: backend (23k, 21 s), lang:rust (25k, 23 s), po (18k, 19 s), tui (18k, 16 s), architect (24k, 22 s), unix (19k, 17 s). Findings and dispositions are in the greenbelay plan-review ledger; rejected: backend#5 (verification format, repository convention), architect#5 (ordering: this plan lands first, an older gate is unaffected).
 - Round 2, backend approve-with-changes (23k, 20 s), carried into implementation: seat unix and tui as code-review profiles (the denial text is hook output); draw the exit-1/`remote` condition and the Unknown branch in the Picture; name the journal baseline in the Measure section.
-- Codex: not run on this plan (it ran on greengate's plan, whose blocking finding created this one).
+- Codex final review (high effort), approve-with-changes: two highs applied (`record_land` keeps judgement records for allowed conditional landings, which `land-retry` reads; no guard revert while a conditional-refusal gate is installed); backend re-ran on them, both resolved. Medium carried into implementation: `land::shape` rejects `-f`, so Phase 1 must accept it there before the force predicate can see it.
 
-<!-- panel: repos=greenbelay adds=contract reviewers=backend,lang:rust,architect,po,tui,unix body-sha=e9769db8aeb7 -->
+<!-- panel: repos=greenbelay adds=contract reviewers=backend,lang:rust,architect,po,tui,unix,codex body-sha=2659988bf4a9 -->
