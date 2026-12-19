@@ -227,7 +227,10 @@ fn git(dir: &Path, args: &[&str]) -> Option<Out> {
 /// is added.
 fn install_fetch_interrupt() {
     crate::bounded_run::install_interrupt_handler(
-        "greenbelay worktree: interrupted; stopped the running git or board\n",
+        concat!(
+            greenbelay_guard::bin!(),
+            " worktree: interrupted; stopped the running git or board\n"
+        ),
         "",
     );
 }
@@ -1282,6 +1285,7 @@ mod tests {
         let out = run_grouped(&dir, "sh", &["-c", script], Duration::from_secs(3)).unwrap();
         assert_eq!(out.code, 124);
         assert!(gone_within_five_seconds(written_pid(&dir)));
+        let _ = std::fs::remove_dir_all(&dir); // best-effort scratch cleanup
     }
 
     #[test]
@@ -1294,6 +1298,7 @@ mod tests {
         assert_eq!(out.code, 124);
         assert!(started.elapsed() < Duration::from_secs(8));
         assert!(gone_within_five_seconds(written_pid(&dir)));
+        let _ = std::fs::remove_dir_all(&dir); // best-effort scratch cleanup
     }
 
     #[test]
@@ -1308,5 +1313,6 @@ mod tests {
         .unwrap();
         assert_eq!((out.code, out.stdout.as_str()), (3, "said"));
         assert_eq!(out.stderr, "oops");
+        let _ = std::fs::remove_dir_all(&dir); // best-effort scratch cleanup
     }
 }

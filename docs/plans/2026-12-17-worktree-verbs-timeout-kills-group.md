@@ -1,5 +1,5 @@
 ---
-status: approved
+status: done
 branch: prog/follow-ups/t65-worktree-verbs-timeout-kills-direct-child-only
 repos: [greenbelay]
 adrs: []
@@ -85,30 +85,28 @@ All in `crates/greenbelay-process/src/worktree.rs`:
 
 ## Phases
 
-- [ ] Phase 1 — the change and its tests: `crates/greenbelay-process/src/worktree.rs`, `CHANGELOG.md`.
+- [x] Phase 1 — the change and its tests: `crates/greenbelay-process/src/worktree.rs`, `CHANGELOG.md`.
 
 ## Verification
 
-Unit tests in `worktree.rs`, each run red on `origin/main` first:
+Observed results (rebased on origin/main 5f5a1697):
 
-- the fetch/board runner with `sh -c 'sleep 60 & echo $! > <tmp>/pid; wait'`
-  and a 1 s limit: exit 124, then `kill(pid, 0)` polled until ESRCH within
-  5 s (a zombie answers 0 briefly);
-- the same through `cleanup_git_for`, and `sh -c 'sleep 60 & echo $! >
-  <tmp>/pid; exit 0'` (the leader exits, the grandchild holds the pipes):
-  code 124 within 5 s of a 1 s limit, and the grandchild gone;
-- `run_grouped` on a timeout: code 124, so `fetch`'s message is unchanged.
-
-Integration tests in `tests/worktree.rs`, red without the handler install: a
-fake `git` first on PATH sleeps on `fetch` (spawning a grandchild, writing
-its pid) and execs the real git otherwise; SIGINT goes to `start`, then to
-`finish`, during fetch. Each dies by SIGINT with the one stderr line, and the
-grandchild is gone. The pid file is polled for before `kill(pid, 0)`, which
-is declared `extern "C"` as `bounded_run.rs` does (no new dependency).
-
-`cargo test -p greenbelay-process`, `cargo clippy --workspace --all-targets`,
-and the existing `tests/worktree.rs` integration tests (t63's interrupt tests
-included) pass.
+- Unit tests in `worktree.rs` drive `run_grouped` (new, so they could not run
+  on `origin/main`; the old runner's grandchild survival was the t65 report):
+  `sh -c 'sleep 60 & echo $! > pid; wait'` with a 3 s limit gives exit 124 and
+  the grandchild gone within 5 s; the leader-exits variant (`exit 0`, the
+  grandchild holds the pipes) gives 124 in under 8 s and the grandchild gone;
+  a finished command keeps its code and output. Pass.
+- `cleanup_git_for` is not driven directly: the unit tests stand `sh` in
+  through the same `run_grouped` helper.
+- Integration tests in `tests/worktree.rs` (fake `git` on PATH sleeping on
+  `fetch`, SIGINT to `start` then `finish`): each dies by SIGINT with the one
+  stderr line and the grandchild gone. `cargo test --test worktree` passes.
+- `cargo test -p greenbelay-process` passes.
+- Real input: the built binary, `worktree start greenbelay zz-probe --branch
+  zz/probe --dry-run` with `GREENBELAY_WORKTREE_FETCH_SECONDS=2` and a `git`
+  that hangs on `fetch` with a grandchild: exit 3 after 2 s, `fetch failed
+  (timed out after 2s)`, the grandchild gone, no worktree added.
 
 ## Code review
 
