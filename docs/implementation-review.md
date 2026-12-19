@@ -58,6 +58,19 @@ other file, plus the changelog's changed non-blank lines inside its hunks,
 in order. A rebase that only moved the changelog's context or blank lines
 keeps the review, journalled `reviewed-by-patch-notes-moved`. An entry whose
 text or order changed, any other file, a mode change or a rename does not.
+Records get the same treatment (ADR-0118): a pass is also filed, under
+`by-records-patch/`, by a key that is the `git patch-id --verbatim` of
+`git diff --binary <merge-base> <pushed> -- . ':!docs/plans'
+':(exclude,glob)docs/programmes/**/*.md'`, so a push that changes only
+markdown under `docs/programmes/` keeps the review, journalled
+`reviewed-by-patch-records-moved`. The key is absent, and nothing is filed
+or looked up, when that diff is empty or when `git diff --raw` over
+`docs/programmes/` shows on either side a mode other than 100644 or a type
+change (a symlink named `*.md` is never carried unread), or when it lists
+a file an agent loads as instructions: a nested `CLAUDE.md`, `AGENTS.md` or
+`GEMINI.md`, or anything under a `.claude/` directory. Implementation
+review and every code-review profile carry this way. A carry is silent on
+stdout and stderr and shows only in the journal.
 A person's overrule carries over on the same terms, once
 the overruled tree itself has been pushed (the push files it under its
 patch); journalled `overruled-by-patch`. When the patch cannot be computed,
@@ -107,7 +120,9 @@ on stderr); 2 on a usage error.
    `by-tree/` for this tree (`"how": "patch <old tree>"`), and the push
    passes as `reviewed-by-patch`. The exact patch is tried first, then the
    changelog key under `by-notes-patch/` (`"how": "patch-notes-moved <old
-   tree>"`, `reviewed-by-patch-notes-moved`). A patch or fingerprint that
+   tree>"`, `reviewed-by-patch-notes-moved`), then the records key under
+   `by-records-patch/` (`"how": "patch-records-moved <old tree>"`,
+   `reviewed-by-patch-records-moved`). A patch or fingerprint that
    cannot be computed is a miss.
 
 | situation | `advise` (ships) | `deny` |
@@ -253,8 +268,9 @@ declared profile writes no such line. `greenbelay doctor` (and `doctor
 that no agents directory carries, and says nothing when all eight are there.
 
 It is written on `reviewed`, `reviewed-by-patch`,
-`reviewed-by-patch-notes-moved`, `overruled`, `overruled-by-patch`,
-`overruled-by-patch-notes-moved` and on a transcript pass; never for a held
+`reviewed-by-patch-notes-moved`, `reviewed-by-patch-records-moved`,
+`overruled`, `overruled-by-patch`, `overruled-by-patch-notes-moved`,
+`overruled-by-patch-records-moved` and on a transcript pass; never for a held
 push or a push declined as no-plan, no-branch, dry-run or nothing-new. A write that fails is
 journalled `provenance-write-failed` and never changes the judgment; a write
 that lands is journalled `provenance-written`. The record is written once
@@ -272,7 +288,8 @@ directory is hook-only: Write, Edit and Bash writes are refused.
 Every push writes its decision line, under the rule's id, in the buckets
 `greenbelay status` counts: a declined push as `unconfirmed` with the reason
 (`reviewed`, `reviewed-by-patch`, `reviewed-by-patch-notes-moved`,
-`overruled`, `overruled-by-patch`, `overruled-by-patch-notes-moved`,
+`reviewed-by-patch-records-moved`, `overruled`, `overruled-by-patch`,
+`overruled-by-patch-notes-moved`, `overruled-by-patch-records-moved`,
 `no-plan`, `dry-run`, `no-branch`, `unresolvable`), a spoken one as
 `advised`, `denied` or `watched`. The excerpt of a spoken line is
 structured:
@@ -290,6 +307,23 @@ excerpt is `tree=<12 hex> review=<rules-current|rules-missing|rules-stale|rules-
 rollout reads before the check may deny), `rules-missing` when its prompt had
 no rules line, `rules-stale` when the rules changed since, `rules-unknown`
 when the pass predates the stored sha or `greentopo` could not answer.
+
+Every outcome a review's carry writes, old and new, in one table. A carry
+is silent on stdout and stderr: the journal is the only place to see it.
+
+| outcome | for | the pass held because |
+|---|---|---|
+| `reviewed` | implementation review | the pushed tree was reviewed, or remembered by tree |
+| `reviewed-by-patch` | implementation review | the same branch patch and rules (ADR-0034) |
+| `reviewed-by-patch-notes-moved` | implementation review | only the root `CHANGELOG.md`'s context moved (ADR-0059) |
+| `reviewed-by-patch-records-moved` | implementation review | only markdown under `docs/programmes/` moved (ADR-0118) |
+| `reviewed-by-patch-rules-moved` | a code-review profile | the rules moved, but not those the seat judges nor any rule file outside `.adr/packs/` (ADR-0118) |
+| `overruled`, `overruled-by-patch`, `overruled-by-patch-notes-moved`, `overruled-by-patch-records-moved`, `overruled-by-patch-rules-moved` | the same | the same, for a person's overrule |
+| `profile-carried` | a code-review profile | an earlier commit of the branch was approved (ADR-0052) |
+
+`reviewed-by-patch-rules-moved` is a note beside the push's decision line,
+one per carried profile, with the excerpt `tree=<12 hex> profile=<role>
+standing=carried-judged-rules-unchanged <how> <12 hex of the reviewed tree>`.
 
 A third line, `candidates-checked`, records what the review did with the
 candidates greenspotter listed. Its excerpt is `tree=<12 hex> review=<...>`:
@@ -436,6 +470,28 @@ read through its canonical file under the plan root (3.14.0). A canonical file o
 journalled (`profiles-unreadable`) otherwise. A plan with no section, or a
 repository line `none — …`, requires the implementation review alone; a
 plan with no section journals `undeclared-profiles`.
+
+### A profile pass over changed rules
+
+A profile pass is filed under the patch keys like the implementation
+review's. It also records `judged`, the sha256 of the brief's `## Judge
+rules for <role>` section (the rules that seat reads in full), and
+`rules_other`, the fingerprint of the rule files outside `.adr/packs/`
+(ADR-0118). Both are written only when a fresh review is filed, in the same
+single write as `rules`, and only when the seat's prompt carried the
+`<<<RULES sha=…>>>` of the rules as they are at that push: a seat briefed on
+other rules records neither and needs the exact fingerprint later.
+
+At a push, an exact `rules` match under any key is tried first. Only then
+does a record whose `rules` differ carry, when its `rules_other` equals the
+push's and its `judged` equals the seat's judged rules now, computed from
+one `greentopo rules` run for every profile of the push. A pack refresh that
+adds or changes a rule the seat sees only as an index line therefore keeps
+its pass, journalled `reviewed-by-patch-rules-moved`; the pass file's `how`
+ends in ` rules-moved`. A changed judged rule, any change to AGENTS.md,
+CLAUDE.md, `.adr.yaml`, `.claude/` or `.adr/` outside `packs/`, a record
+without `judged`, and a greentopo that fails are each a miss. The
+implementation review reads every rule in full and never carries this way.
 
 ### A copy of a reviewed block
 

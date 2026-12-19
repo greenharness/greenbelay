@@ -96,17 +96,30 @@ pub struct PatchKey {
     /// changes the root `CHANGELOG.md`: the same pass also holds when only
     /// that file's context or blank lines moved (ADR-0059).
     pub notes: Option<String>,
+    /// The records-tolerant patch ([`records_patch`]): the same pass also
+    /// holds when only markdown under `docs/programmes/` changed.
+    pub records: Option<String>,
     pub rules: String,
+    /// [`rules_other_fingerprint`]: a profile pass carries over a changed
+    /// `rules` only when this is unchanged and the rules the seat judges in
+    /// full are too (ADR-0118). `None` when git cannot answer: no such carry.
+    pub rules_other: Option<String>,
 }
 
 impl PatchKey {
     /// The ids a pass is filed and looked up under, exact first.
     fn ids(&self) -> impl Iterator<Item = (&str, PatchMatch)> {
-        std::iter::once((self.patch.as_str(), PatchMatch::Exact)).chain(
-            self.notes
-                .as_deref()
-                .map(|notes| (notes, PatchMatch::NotesMoved)),
-        )
+        std::iter::once((self.patch.as_str(), PatchMatch::Exact))
+            .chain(
+                self.notes
+                    .as_deref()
+                    .map(|notes| (notes, PatchMatch::NotesMoved)),
+            )
+            .chain(
+                self.records
+                    .as_deref()
+                    .map(|records| (records, PatchMatch::RecordsMoved)),
+            )
     }
 }
 
@@ -117,6 +130,8 @@ pub(crate) enum PatchMatch {
     Exact,
     /// Only the root `CHANGELOG.md`'s context or blank lines moved.
     NotesMoved,
+    /// Only markdown under `docs/programmes/` moved.
+    RecordsMoved,
 }
 
 impl PatchMatch {
@@ -125,6 +140,7 @@ impl PatchMatch {
         match self {
             PatchMatch::Exact => "by-patch",
             PatchMatch::NotesMoved => "by-notes-patch",
+            PatchMatch::RecordsMoved => "by-records-patch",
         }
     }
 
@@ -133,6 +149,7 @@ impl PatchMatch {
         match self {
             PatchMatch::Exact => "patch",
             PatchMatch::NotesMoved => "patch-notes-moved",
+            PatchMatch::RecordsMoved => "patch-records-moved",
         }
     }
 }
@@ -270,6 +287,93 @@ pub fn notes_patch(repo: &Path, merge_base: &str, pushed: &str) -> Result<Option
     Ok(Some(hex(&sha256(&bytes))))
 }
 
+const RECORDS_DIR: &str = "docs/programmes";
+
+/// A path an agent loads as instructions wherever it sits (a nested
+/// `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, or anything under a `.claude/`
+/// directory): never a record, though its name ends in `.md`.
+fn instructions(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    matches!(name, "CLAUDE.md" | "AGENTS.md" | "GEMINI.md")
+        || path.split('/').any(|part| part == ".claude")
+}
+
+/// The `git patch-id --verbatim` of the branch's diff without `docs/plans/`
+/// and without markdown under `docs/programmes/` (top level or nested).
+///
+/// `Ok(None)` when that diff is empty (nothing is filed or looked up), or when
+/// `docs/programmes/` shows, on either side, a mode other than 100644 or a
+/// type change: a symlink named `*.md` is never carried unread. `Err` when git
+/// cannot answer. Either way only the other keys hold.
+pub fn records_patch(
+    repo: &Path,
+    merge_base: &str,
+    pushed: &str,
+) -> Result<Option<String>, String> {
+    let run = |args: &[&str], stdin: Option<&[u8]>| -> Result<Vec<u8>, String> {
+        git::bytes_in(repo, args, stdin)
+            .map_err(|e| format!("git could not be run: {e}"))?
+            .ok_or_else(|| format!("`git {}` failed", args[0]))
+    };
+    let raw = run(
+        &[
+            "diff",
+            "--raw",
+            "-z",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            merge_base,
+            pushed,
+            "--",
+            &format!("{RECORDS_DIR}/"),
+        ],
+        None,
+    )?;
+    // `-z`: `:<mode> <mode> <sha> <sha> <status>` NUL `<path>` NUL, per entry.
+    let raw = String::from_utf8_lossy(&raw);
+    let mut parts = raw.split('\0').filter(|part| !part.is_empty());
+    while let Some(meta) = parts.next() {
+        let mut fields = meta.trim_start_matches(':').split_whitespace();
+        let (Some(before), Some(after), Some(status), Some(path)) =
+            (fields.next(), fields.next(), fields.nth(2), parts.next())
+        else {
+            return Ok(None);
+        };
+        let plain = |mode: &str| matches!(mode, "100644" | "000000");
+        if !plain(before) || !plain(after) || status.starts_with('T') || instructions(path) {
+            return Ok(None);
+        }
+    }
+    let diff = run(
+        &[
+            "diff",
+            "--binary",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            merge_base,
+            pushed,
+            "--",
+            ".",
+            &format!(":!{PLANS_PATH}"),
+            &format!(":(exclude,glob){RECORDS_DIR}/**/*.md"),
+        ],
+        None,
+    )?;
+    if diff.is_empty() {
+        return Ok(None);
+    }
+    let out = run(&["patch-id", "--verbatim"], Some(&diff))?;
+    String::from_utf8_lossy(&out)
+        .split_whitespace()
+        .next()
+        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(|id| Some(id.to_string()))
+        .ok_or_else(|| "`git patch-id` printed no id".into())
+}
+
 /// The `git patch-id --verbatim` of the branch's diff since `merge_base`,
 /// `docs/plans/` left out. `Err` on an empty diff or any failure: a key
 /// that cannot be computed carries nothing over.
@@ -308,6 +412,37 @@ pub fn branch_patch(repo: &Path, merge_base: &str, pushed: &str) -> Result<Strin
 
 /// The sha256 of the rule files' entries in `rev`'s tree.
 pub fn rules_fingerprint(repo: &Path, rev: &str) -> Result<String, String> {
+    rule_files_fingerprint(repo, rev, RuleFiles::All)
+}
+
+/// The fleet packs a repository vendors: a pack refresh moves only these.
+const RULE_PACKS: &[u8] = b".adr/packs/";
+
+/// [`rules_fingerprint`] without the vendored packs (ADR-0118): what a
+/// profile's judged carry needs unchanged, since a seat reads AGENTS.md,
+/// CLAUDE.md, `.claude/` and the repository's own records whole.
+pub fn rules_other_fingerprint(repo: &Path, rev: &str) -> Result<String, String> {
+    rule_files_fingerprint(repo, rev, RuleFiles::OutsidePacks)
+}
+
+/// Which rule files a fingerprint covers.
+#[derive(Clone, Copy)]
+enum RuleFiles {
+    All,
+    OutsidePacks,
+}
+
+impl RuleFiles {
+    fn covers(self, path: &[u8]) -> bool {
+        let rule = RULE_FILES.contains(&path) || RULE_DIRS.iter().any(|d| path.starts_with(d));
+        match self {
+            RuleFiles::All => rule,
+            RuleFiles::OutsidePacks => rule && !path.starts_with(RULE_PACKS),
+        }
+    }
+}
+
+fn rule_files_fingerprint(repo: &Path, rev: &str, files: RuleFiles) -> Result<String, String> {
     let spec = format!("{rev}^{{tree}}");
     let entries = git::ls_tree_entries(repo, &spec)
         .map_err(|e| format!("git could not be run in {}: {e}", repo.display()))?
@@ -319,7 +454,7 @@ pub fn rules_fingerprint(repo: &Path, rev: &str) -> Result<String, String> {
             .position(|c| *c == b'\t')
             .map(|i| &entry[i + 1..])
             .unwrap_or(&entry[..]);
-        if RULE_FILES.contains(&path) || RULE_DIRS.iter().any(|d| path.starts_with(d)) {
+        if files.covers(path) {
             bytes.extend_from_slice(&entry);
             bytes.push(0);
         }
@@ -333,7 +468,9 @@ pub fn patch_key(repo: &Path, merge_base: &str, pushed: &str) -> Result<PatchKey
     Ok(PatchKey {
         patch: branch_patch(repo, merge_base, pushed)?,
         notes: notes_patch(repo, merge_base, pushed).ok().flatten(), // a notes key git cannot compute is a clean miss, never a carry
+        records: records_patch(repo, merge_base, pushed).ok().flatten(), // likewise for the records key
         rules: rules_fingerprint(repo, pushed)?,
+        rules_other: rules_other_fingerprint(repo, pushed).ok(), // none: no judged carry, a clean miss
     })
 }
 
@@ -970,6 +1107,9 @@ pub struct ProfileReview {
     pub profile: String,
     pub agent: String,
     pub verdict: Option<Verdict>,
+    /// The `<<<RULES sha=…>>>` the prompt carried: the pass records the
+    /// seat's `judged` only when it equals the rules now (ADR-0118).
+    pub rules_sha: Option<String>,
 }
 
 /// The code-review profile reviews this session completed, in launch order.
@@ -1030,6 +1170,7 @@ fn profile_reviews_in(bytes: &[u8]) -> Vec<ProfileReview> {
             }
         }
         let verdict = verdict_of(&c.result);
+        let rules_sha = crate::review_brief::parse_rules_sha(&c.prompt);
         out.extend(
             parse_blocks(crate::code_review::header(&c.prompt))
                 .into_iter()
@@ -1039,6 +1180,7 @@ fn profile_reviews_in(bytes: &[u8]) -> Vec<ProfileReview> {
                     profile: profile.clone(),
                     agent: c.agent.clone(),
                     verdict,
+                    rules_sha: rules_sha.clone(),
                 }),
         );
     }
@@ -1165,26 +1307,80 @@ fn remember_profile(
     write_profile_pass(&profile_pass_file(profile, repo, sha)?, &body)
 }
 
-/// A profile's pass remembered for this patch: verdict, tree, and the key
-/// it was found under, exact first.
+/// A profile pass found under a patch key.
+struct PatchHit {
+    verdict: String,
+    tree: String,
+    kind: PatchMatch,
+    /// The rule files moved since the review, and the rules this seat
+    /// judges in full did not (ADR-0118).
+    rules_moved: bool,
+}
+
+/// A profile's pass remembered for this patch, exact first. An exact
+/// `rules` match under any key wins; only then may a record whose rules
+/// moved carry, when nothing outside the vendored packs moved and the
+/// seat's judged rules, `judged_now()`, equal what it recorded. A record
+/// without `judged` or `rules_other` needs the exact match.
 fn remembered_profile_patch(
     profile: &str,
     repo: &str,
     key: &PatchKey,
-) -> Option<(String, String, PatchMatch)> {
-    key.ids().find_map(|(id, kind)| {
+    judged_now: &dyn Fn() -> Option<SeatRules>,
+) -> Option<PatchHit> {
+    let filed_pass = |id: &str, kind: PatchMatch| -> Option<serde_json::Value> {
         let file = profile_patch_file(profile, repo, id, kind)?;
-        let record: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
-        if record.get("rules")?.as_str()? != key.rules {
+        serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()
+    };
+    let hit = |filed: &serde_json::Value, kind, rules_moved| {
+        Some(PatchHit {
+            verdict: filed.get("verdict")?.as_str()?.to_string(),
+            tree: filed.get("tree")?.as_str()?.to_string(),
+            kind,
+            rules_moved,
+        })
+    };
+    let exact = key.ids().find_map(|(id, kind)| {
+        let filed = filed_pass(id, kind)?;
+        (filed.get("rules")?.as_str()? == key.rules)
+            .then(|| hit(&filed, kind, false))
+            .flatten()
+    });
+    if exact.is_some() {
+        return exact;
+    }
+    let other = key.rules_other.as_deref()?;
+    let mut now: Option<Option<SeatRules>> = None; // greentopo runs at most once
+    key.ids().find_map(|(id, kind)| {
+        let filed = filed_pass(id, kind)?;
+        if filed.get("rules_other")?.as_str()? != other {
             return None;
         }
-        Some((
-            record.get("verdict")?.as_str()?.to_string(),
-            record.get("tree")?.as_str()?.to_string(),
-            kind,
-        ))
+        let judged = filed.get("judged")?.as_str()?;
+        let now = now.get_or_insert_with(judged_now).as_ref()?;
+        (judged == now.judged)
+            .then(|| hit(&filed, kind, true))
+            .flatten()
     })
+}
+
+/// What one seat is judged on now: the hash of all the code rules, as a
+/// reviewer's `<<<RULES sha=…>>>` line names them, and `judged`, the sha256
+/// of the rules that seat reads in full. The index lines the seat also sees
+/// are deliberately outside `judged` (ADR-0118).
+struct SeatRules {
+    rules_sha: String,
+    judged: String,
+}
+
+impl SeatRules {
+    fn of(rules: &crate::review_brief::Rules, role: &str) -> Option<SeatRules> {
+        let section = crate::code_review::judge_section(&rules.json, role).ok()?;
+        Some(SeatRules {
+            rules_sha: rules.sha.clone(),
+            judged: crate::review_brief::sha_of(section.as_bytes()),
+        })
+    }
 }
 
 fn remember_profile_patch(
@@ -1194,25 +1390,29 @@ fn remember_profile_patch(
     tree: &str,
     verdict: &str,
     filing: Filing,
+    judged: Option<&str>,
 ) -> Option<()> {
     for (id, kind) in key.ids() {
         let file = profile_patch_file(profile, repo, id, kind)?;
         if filing.refile == Refile::Missing && file.exists() {
             continue;
         }
-        write_profile_pass(
-            &file,
-            &serde_json::json!({
-                "repo": repo,
-                "patch": id,
-                "rules": key.rules,
-                "tree": tree,
-                "profile": profile,
-                "verdict": verdict,
-                "agent": crate::code_review::agent_for(profile)?.0,
-                "how": filing.how,
-            }),
-        )?;
+        let mut body = serde_json::json!({
+            "repo": repo,
+            "patch": id,
+            "rules": key.rules,
+            "tree": tree,
+            "profile": profile,
+            "verdict": verdict,
+            "agent": crate::code_review::agent_for(profile)?.0,
+            "how": filing.how,
+        });
+        // Both or neither, in the same single write as `rules`.
+        if let (Some(judged), Some(other)) = (judged, key.rules_other.as_deref()) {
+            body["judged"] = judged.into();
+            body["rules_other"] = other.into();
+        }
+        write_profile_pass(&file, &body)?;
     }
     Some(())
 }
@@ -1565,6 +1765,7 @@ impl ProfileGate<'_> {
         basis: Option<&Basis>,
         branch: &[(String, String)],
         reviews: &dyn Fn() -> &'r [ProfileReview],
+        judged: &dyn Fn() -> Option<SeatRules>,
     ) -> Standing {
         let (name, tree) = (self.name, self.tree);
         if let Some(verdict) = remembered_profile(profile, name, tree) {
@@ -1579,6 +1780,9 @@ impl ProfileGate<'_> {
                         how: "tree",
                         refile: Refile::Missing,
                     },
+                    // Not a fresh review here: `judged` is recorded only when
+                    // the review that read those rules is filed.
+                    None,
                 );
             }
             return Standing::Passed(
@@ -1586,16 +1790,43 @@ impl ProfileGate<'_> {
                 remembered_read(profile, name, tree),
             );
         }
-        if let Some((verdict, old_tree, kind)) = self
+        if let Some(PatchHit {
+            verdict,
+            tree: old_tree,
+            kind,
+            rules_moved,
+        }) = self
             .key
-            .and_then(|key| remembered_profile_patch(profile, name, key))
+            .and_then(|key| remembered_profile_patch(profile, name, key, judged))
         {
+            if rules_moved {
+                note(
+                    if verdict == "overruled" {
+                        "overruled-by-patch-rules-moved"
+                    } else {
+                        "reviewed-by-patch-rules-moved"
+                    },
+                    "-",
+                    name,
+                    &format!(
+                        "tree={} profile={profile} standing=carried-judged-rules-unchanged {} {}",
+                        short(tree),
+                        kind.how(),
+                        short(&old_tree)
+                    ),
+                );
+            }
             remember_profile(
                 profile,
                 name,
                 tree,
                 &verdict,
-                &format!("{} {}", kind.how(), short(&old_tree)),
+                &format!(
+                    "{} {}{}",
+                    kind.how(),
+                    short(&old_tree),
+                    if rules_moved { " rules-moved" } else { "" }
+                ),
                 // The review read `old_tree`, not this one: no commit here
                 // is what it read, so this pass cannot carry.
                 &old_tree,
@@ -1669,6 +1900,15 @@ impl ProfileGate<'_> {
                             how: "transcript",
                             refile: Refile::All,
                         },
+                        // Only the rules this seat read: a prompt naming other
+                        // rules, or none, records no `judged` and needs the
+                        // exact fingerprint later.
+                        judged()
+                            .filter(|now| {
+                                latest.rules_sha.as_deref() == Some(now.rules_sha.as_str())
+                            })
+                            .map(|now| now.judged)
+                            .as_deref(),
                     );
                 }
                 remember_branch(
@@ -1778,8 +2018,26 @@ impl ProfileGate<'_> {
         let mut missing_roles: Vec<&str> = Vec::new();
         let mut reworked: Vec<String> = Vec::new();
         let mut passed: Vec<ProfileVerdict> = Vec::new();
+        // The code rules, read once for every profile and only when a fresh
+        // review is filed or a judged carry is tried (ADR-0118). A greentopo
+        // that fails gives no `judged`: no carry, a clean miss.
+        let code_rules: std::cell::OnceCell<Option<crate::review_brief::Rules>> =
+            std::cell::OnceCell::new();
         for profile in &declared.profiles {
-            match self.standing(profile, &declared, basis.as_ref(), &branch, &reviews) {
+            let judged = || -> Option<SeatRules> {
+                let rules = code_rules
+                    .get_or_init(|| crate::review_brief::rules(self.repo).ok())
+                    .as_ref()?;
+                SeatRules::of(rules, profile)
+            };
+            match self.standing(
+                profile,
+                &declared,
+                basis.as_ref(),
+                &branch,
+                &reviews,
+                &judged,
+            ) {
                 Standing::Passed(how, content) => passed.push(ProfileVerdict {
                     role: profile.clone(),
                     how,
@@ -2628,8 +2886,10 @@ pub fn judge_push(ctx: &Context, cmd: &Simple, stance: Stance) -> Judged {
         return Judged::Decline(match (overruled, kind) {
             (true, PatchMatch::Exact) => "overruled-by-patch",
             (true, PatchMatch::NotesMoved) => "overruled-by-patch-notes-moved",
+            (true, PatchMatch::RecordsMoved) => "overruled-by-patch-records-moved",
             (false, PatchMatch::Exact) => "reviewed-by-patch",
             (false, PatchMatch::NotesMoved) => "reviewed-by-patch-notes-moved",
+            (false, PatchMatch::RecordsMoved) => "reviewed-by-patch-records-moved",
         });
     }
     let Some(transcript) = ctx.transcript else {
@@ -4170,6 +4430,159 @@ mod tests {
     fn an_untouched_changelog_has_no_notes_key() {
         assert_eq!(
             notes_key("none", &[("a.rs", "1\n")], &[("a.rs", "2\n")]),
+            None
+        );
+    }
+
+    /// The records key of a throwaway repository whose base commit holds
+    /// `base` and whose branch commit holds `head`. A body starting
+    /// `@link:` writes a symlink to the rest; `@exec:` an executable file.
+    fn records_key(tag: &str, base: &[(&str, &str)], head: &[(&str, &str)]) -> Option<String> {
+        let dir = {
+            static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            std::env::temp_dir().join(format!(
+                "greenbelay-records-{tag}-{}-{call}",
+                std::process::id()
+            ))
+        };
+        let _ = std::fs::remove_dir_all(&dir); // absent on a first run, which is fine
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&dir)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.email", "t@example.com"]);
+        git(&["config", "user.name", "t"]);
+        let commit = |files: &[(&str, &str)]| {
+            for (path, body) in files {
+                let file = dir.join(path);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                let _ = std::fs::remove_file(&file); // a symlink replaced by a file, or the reverse
+                #[cfg(unix)]
+                if let Some(target) = body.strip_prefix("@link:") {
+                    std::os::unix::fs::symlink(target, &file).unwrap();
+                    continue;
+                }
+                #[cfg(unix)]
+                if let Some(text) = body.strip_prefix("@exec:") {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::write(&file, text).unwrap();
+                    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755))
+                        .unwrap();
+                    continue;
+                }
+                std::fs::write(&file, body).unwrap();
+            }
+            git(&["add", "-A"]);
+            git(&["commit", "-qm", "c", "--allow-empty"]);
+            git(&["rev-parse", "HEAD"])
+        };
+        let (from, to) = (commit(base), commit(head));
+        let key = records_patch(&dir, &from, &to).unwrap();
+        let _ = std::fs::remove_dir_all(&dir); // best effort: a temp dir
+        key
+    }
+
+    fn code_only() -> String {
+        records_key("code", &[("a.rs", "1\n")], &[("a.rs", "2\n")])
+            .expect("a code change has a records key")
+    }
+
+    #[test]
+    fn records_under_docs_programmes_leave_the_records_key_unchanged() {
+        let with_records = records_key(
+            "records",
+            &[("a.rs", "1\n"), ("docs/programmes/map.md", "old\n")],
+            &[
+                ("a.rs", "2\n"),
+                ("docs/programmes/map.md", "new\n"),
+                ("docs/programmes/follow-ups/t1.md", "# t1\n"),
+                ("docs/plans/p.md", "plan\n"),
+            ],
+        );
+        assert_eq!(with_records.as_deref(), Some(code_only().as_str()));
+        let code = records_key("code-3", &[("a.rs", "1\n")], &[("a.rs", "3\n")]);
+        assert_ne!(code.as_deref(), Some(code_only().as_str()));
+    }
+
+    #[test]
+    fn a_branch_of_records_and_plans_only_has_no_records_key() {
+        assert_eq!(
+            records_key(
+                "only-records",
+                &[("a.rs", "1\n")],
+                &[
+                    ("docs/programmes/t1.md", "# t1\n"),
+                    ("docs/plans/p.md", "plan\n"),
+                ],
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn near_names_and_other_files_stay_in_the_records_key() {
+        let code = code_only();
+        for (tag, path) in [
+            ("toml", "docs/programmes/map.toml"),
+            ("near", "docs/programmes-old/t1.md"),
+            ("nested", "x/docs/programmes/t1.md"),
+        ] {
+            let key = records_key(tag, &[("a.rs", "1\n")], &[("a.rs", "2\n"), (path, "x\n")]);
+            assert!(key.is_some(), "{path}");
+            assert_ne!(key.as_deref(), Some(code.as_str()), "{path}");
+        }
+    }
+
+    #[test]
+    fn an_instruction_file_under_docs_programmes_gives_no_records_key() {
+        for (tag, path) in [
+            ("claude", "docs/programmes/CLAUDE.md"),
+            ("agents", "docs/programmes/follow-ups/AGENTS.md"),
+            ("gemini", "docs/programmes/GEMINI.md"),
+            ("dot-claude", "docs/programmes/.claude/rules.md"),
+        ] {
+            assert_eq!(
+                records_key(tag, &[("a.rs", "1\n")], &[("a.rs", "2\n"), (path, "x\n")]),
+                None,
+                "{path}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_or_an_executable_under_docs_programmes_gives_no_records_key() {
+        for (tag, body) in [("link", "@link:../../a.rs"), ("exec", "@exec:#!/bin/sh\n")] {
+            assert_eq!(
+                records_key(
+                    tag,
+                    &[("a.rs", "1\n")],
+                    &[("a.rs", "2\n"), ("docs/programmes/t1.md", body)],
+                ),
+                None,
+                "{tag}"
+            );
+        }
+        // A record turned into a symlink: a type change, no key either.
+        assert_eq!(
+            records_key(
+                "typechange",
+                &[("a.rs", "1\n"), ("docs/programmes/t1.md", "# t1\n")],
+                &[
+                    ("a.rs", "2\n"),
+                    ("docs/programmes/t1.md", "@link:../../a.rs")
+                ],
+            ),
             None
         );
     }

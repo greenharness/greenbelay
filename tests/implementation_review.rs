@@ -2441,6 +2441,67 @@ fn an_edited_changelog_entry_or_a_pass_without_a_notes_key_needs_a_new_review() 
     assert!(advised(&said).contains("(stale)"), "{said:?}");
 }
 
+// The records key (ADR-0118).
+
+#[test]
+fn an_edit_to_a_programme_record_keeps_the_review_and_a_code_edit_does_not() {
+    let world = World::new("records-moved");
+    let repo = world.repo("app");
+    let transcript = reviewed(&world, &repo);
+    world.commit(
+        &repo,
+        &[(
+            "docs/programmes/follow-ups/t1.md",
+            "# t1\nResolution: done\n",
+        )],
+    );
+    assert_eq!(world.push(&repo, "s1", Some(&transcript)), Said::Silent);
+    let line = world.last_line();
+    assert!(
+        line.contains(" unconfirmed reviewed-by-patch-records-moved "),
+        "{line}"
+    );
+    let pass = world.pass_file("app", &world.tree(&repo));
+    let record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&pass).unwrap()).unwrap();
+    assert!(
+        record["how"]
+            .as_str()
+            .unwrap()
+            .starts_with("patch-records-moved "),
+        "{record}"
+    );
+    // A top-level record moves too, then a code line: a new review is owed.
+    world.commit(&repo, &[("docs/programmes/map.md", "# map\n")]);
+    assert_eq!(world.push(&repo, "s2", Some(&transcript)), Said::Silent);
+    world.commit(&repo, &[("src/lib.rs", "fn changed() {}\n")]);
+    let said = world.push(&repo, "s3", Some(&transcript));
+    assert!(advised(&said).contains("(stale)"), "{said:?}");
+}
+
+#[test]
+fn a_rule_file_or_a_non_markdown_record_beside_a_record_edit_needs_a_new_review() {
+    let world = World::new("records-rules");
+    let repo = world.repo("app");
+    let transcript = reviewed(&world, &repo);
+    world.commit(
+        &repo,
+        &[
+            ("docs/programmes/t1.md", "# t1\n"),
+            ("AGENTS.md", "new rules\n"),
+        ],
+    );
+    let said = world.push(&repo, "s1", Some(&transcript));
+    assert!(advised(&said).contains("(stale)"), "{said:?}");
+
+    let world = World::new("records-toml");
+    let repo = world.repo("app");
+    let transcript = reviewed(&world, &repo);
+    world.commit(&repo, &[("docs/programmes/map.toml", "x = 1\n")]);
+    let said = world.push(&repo, "s1", Some(&transcript));
+    assert!(advised(&said).contains("(stale)"), "{said:?}");
+}
+
 #[test]
 fn a_code_change_beside_moved_changelog_context_needs_a_new_review() {
     let world = World::new("notes-code");
@@ -4404,6 +4465,311 @@ fn a_profile_pass_survives_a_rebase_that_only_moves_changelog_context() {
             .starts_with("patch-notes-moved "),
         "{record}"
     );
+}
+
+// The judged-rules carry (ADR-0118).
+
+/// Code rules as `greentopo rules --json` prints them: one judge rule per
+/// `(statement, role)`, which that role reads in full and every other seat
+/// sees only as an index line.
+#[cfg(unix)]
+fn rules_json(rules: &[(&str, &str)]) -> String {
+    let rules: Vec<String> = rules
+        .iter()
+        .enumerate()
+        .map(|(n, (statement, role))| {
+            format!(
+                r#"{{"id":"x.rule-{n}","statement":"{statement}","body":"**Checked by:** judge\n\n**Reviewed by:** {role}\n"}}"#
+            )
+        })
+        .collect();
+    format!(r#"{{"rules":[{}]}}"#, rules.join(","))
+}
+
+/// The rules hash the binary computes now, as a brief's RULES line names it.
+#[cfg(unix)]
+fn rules_sha_now(w: &World, repo: &Path) -> String {
+    let out = w
+        .bin()
+        .arg("rules-sha")
+        .arg("-C")
+        .arg(repo)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+/// A pack refresh on `main`: the rules fingerprint moves, nothing else.
+#[cfg(unix)]
+const PACK: &[(&str, &str)] = &[(".adr/packs/decisions.pack", "refreshed\n")];
+
+/// The rules a seat's prompt names when it is filed.
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+enum PromptRules {
+    /// The rules greentopo prints at that push.
+    Current,
+    /// Another hash: the seat read other rules.
+    Other,
+}
+
+/// What a push after the rules moved said.
+#[cfg(unix)]
+struct AfterRulesMoved {
+    world: World,
+    repo: PathBuf,
+    /// The push with no new implementation review.
+    unreviewed: Said,
+    /// The push with the new tree's implementation review.
+    reviewed: Said,
+}
+
+/// `feat/x` declares `roles`, each reviewed (prompt naming `prompt_rules`)
+/// while greentopo printed `before`; then `main` gains `moved`, the branch is
+/// rebased onto it, `extra` is committed on top (when not empty), greentopo
+/// prints `now`, and the new tree is pushed twice: without, then with its
+/// own implementation review.
+#[cfg(unix)]
+fn after_rules_moved(
+    name: &str,
+    roles: &[&str],
+    before: &str,
+    prompt_rules: PromptRules,
+    moved: &[(&str, &str)],
+    extra: &[(&str, &str)],
+    now: &str,
+) -> AfterRulesMoved {
+    let w = World::new(name);
+    let repo = w.repo("app");
+    w.fake_greentopo(before);
+    declare(&w, &repo, &format!("- app: {}", roles.join(", ")));
+    let sha = match prompt_rules {
+        PromptRules::Current => rules_sha_now(&w, &repo),
+        PromptRules::Other => "0".repeat(64),
+    };
+    let block = format!("{}\n<<<RULES sha={sha}>>>", w.block_only(&repo));
+    let mut t = Transcript::default();
+    t.review(&w, AGENT, &block, "Verdict: approve", Done::Foreground);
+    for role in roles {
+        t.profile_review(
+            &w,
+            &format!("code-review-{role}"),
+            &format!("{block}\nProfile: {role}\nRound 1.\nbrief\n"),
+            "Verdict: approve",
+        );
+    }
+    let transcript = w.transcript("a", &t);
+    assert_eq!(w.push(&repo, "s1", Some(&transcript)), Said::Silent);
+    advance_main_and_rebase(&w, &repo, moved);
+    if !extra.is_empty() {
+        w.commit(&repo, extra);
+    }
+    w.fake_greentopo(now);
+    let unreviewed = w.push(&repo, "s2", None);
+    let mut t = Transcript::default();
+    t.review(
+        &w,
+        AGENT,
+        &w.block(&repo),
+        "Verdict: approve",
+        Done::Foreground,
+    );
+    let transcript = w.transcript("b", &t);
+    let reviewed = w.push(&repo, "s3", Some(&transcript));
+    AfterRulesMoved {
+        world: w,
+        repo,
+        unreviewed,
+        reviewed,
+    }
+}
+
+#[cfg(unix)]
+fn rules_moved_lines(w: &World) -> Vec<String> {
+    w.journal()
+        .into_iter()
+        .filter(|l| l.contains("by-patch-rules-moved"))
+        .collect()
+}
+
+#[cfg(unix)]
+const JUDGED: &[(&str, &str)] = &[("judged", "backend")];
+
+#[cfg(unix)]
+const JUDGED_AND_UNIX: &[(&str, &str)] = &[("judged", "backend"), ("other", "unix")];
+
+#[cfg(unix)]
+#[test]
+fn a_profile_pass_survives_a_rule_change_outside_what_it_judges() {
+    let after = after_rules_moved(
+        "judged-carry",
+        &["backend"],
+        &rules_json(JUDGED),
+        PromptRules::Current,
+        PACK,
+        &[],
+        &rules_json(JUDGED_AND_UNIX),
+    );
+    // implementation-review reads every rule in full: it never carries.
+    assert_ne!(after.unreviewed, Said::Silent);
+    assert_eq!(after.reviewed, Said::Silent);
+    let lines = rules_moved_lines(&after.world);
+    assert!(
+        lines.len() == 1
+            && lines[0].contains(" reviewed-by-patch-rules-moved ")
+            && lines[0].contains("profile=backend")
+            && lines[0].contains("standing=carried-judged-rules-unchanged patch "),
+        "{lines:?}"
+    );
+    let pass = profile_pass_file(
+        &after.world,
+        "backend",
+        "app",
+        &after.world.tree(&after.repo),
+    );
+    let record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&pass).unwrap()).unwrap();
+    let how = record["how"].as_str().unwrap();
+    assert!(
+        how.starts_with("patch ") && how.ends_with(" rules-moved"),
+        "{record}"
+    );
+
+    // Under the records key too: a ticket edit after the review.
+    let after = after_rules_moved(
+        "judged-records",
+        &["backend"],
+        &rules_json(JUDGED),
+        PromptRules::Current,
+        PACK,
+        &[("docs/programmes/t1.md", "# t1\n")],
+        &rules_json(JUDGED_AND_UNIX),
+    );
+    assert_ne!(after.unreviewed, Said::Silent);
+    assert_eq!(after.reviewed, Said::Silent);
+    let lines = rules_moved_lines(&after.world);
+    assert!(
+        lines.len() == 1
+            && lines[0].contains("standing=carried-judged-rules-unchanged patch-records-moved "),
+        "{lines:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_exact_rules_match_under_the_records_key_is_no_rules_carry() {
+    let after = after_rules_moved(
+        "judged-exact-first",
+        &["backend"],
+        &rules_json(JUDGED),
+        PromptRules::Current,
+        &[("src/other.rs", "fn o() {}\n")],
+        &[("docs/programmes/t1.md", "# t1\n")],
+        &rules_json(JUDGED),
+    );
+    assert_eq!(after.unreviewed, Said::Silent);
+    assert!(rules_moved_lines(&after.world).is_empty());
+    let pass = profile_pass_file(
+        &after.world,
+        "backend",
+        "app",
+        &after.world.tree(&after.repo),
+    );
+    let record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&pass).unwrap()).unwrap();
+    let how = record["how"].as_str().unwrap();
+    assert!(
+        how.starts_with("patch-records-moved ") && !how.ends_with(" rules-moved"),
+        "{record}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn each_seat_carries_on_its_own_judged_rules() {
+    let after = after_rules_moved(
+        "judged-roles",
+        &["backend", "unix"],
+        &rules_json(JUDGED_AND_UNIX),
+        PromptRules::Current,
+        PACK,
+        &[],
+        &rules_json(&[("judged", "backend"), ("other, now stricter", "unix")]),
+    );
+    let text = advised(&after.reviewed);
+    assert!(
+        text.contains("code-review-unix") && !text.contains("code-review-backend"),
+        "{text}"
+    );
+    let lines = rules_moved_lines(&after.world);
+    assert!(
+        lines.len() == 1 && lines[0].contains("profile=backend"),
+        "{lines:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_changed_judged_rule_a_rule_file_or_an_old_pass_needs_a_new_profile_review() {
+    let missing = |after: &AfterRulesMoved| {
+        advised(&after.reviewed).contains("code-review-backend")
+            && rules_moved_lines(&after.world).is_empty()
+    };
+    let moved = |name, before: &str, prompt_rules, files: &[(&str, &str)], now: &str| {
+        after_rules_moved(name, &["backend"], before, prompt_rules, files, &[], now)
+    };
+    let judged = rules_json(JUDGED);
+    let mut agents = PACK.to_vec();
+    agents.push(("AGENTS.md", "new rules\n"));
+    for (case, after) in [
+        (
+            "the rule backend judges changed",
+            moved(
+                "judged-changed",
+                &judged,
+                PromptRules::Current,
+                PACK,
+                &rules_json(&[("judged, now stricter", "backend")]),
+            ),
+        ),
+        (
+            "AGENTS.md moved beside the pack",
+            moved(
+                "judged-agents",
+                &judged,
+                PromptRules::Current,
+                &agents,
+                &judged,
+            ),
+        ),
+        (
+            "a pass filed with no `judged`: greentopo printed no rules then",
+            moved("judged-absent", "abc", PromptRules::Current, PACK, &judged),
+        ),
+        (
+            "the seat's prompt named other rules than the push's",
+            moved(
+                "judged-other-prompt",
+                &judged,
+                PromptRules::Other,
+                PACK,
+                &judged,
+            ),
+        ),
+        (
+            "greentopo fails at the push",
+            moved(
+                "judged-unreadable",
+                &judged,
+                PromptRules::Current,
+                PACK,
+                "abc",
+            ),
+        ),
+    ] {
+        assert!(missing(&after), "{case}: {:?}", after.reviewed);
+    }
 }
 
 #[test]
