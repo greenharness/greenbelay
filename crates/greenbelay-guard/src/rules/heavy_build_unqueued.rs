@@ -24,8 +24,9 @@
 //! no `GREENHARNESS_HOST_SLOT` (the command already holds a slot otherwise), and
 //! the gate on `PATH` (`greengate`, else `amont`) says `--version` 1.62.0 or
 //! newer (the first with `slot run`). A host with only `greengate` confirms.
-//! The advice names that gate, and the `--now` sentence only when it is 5.0 or
-//! newer (4.13 lacks the flag). A version that was read is remembered for the
+//! The advice names that gate, the `--now` sentence only when it is 5.0 or
+//! newer (4.13 lacks the flag), and the `--detach` sentence only when it is
+//! 6.16 or newer. A version that was read is remembered for the
 //! session; the probe has a short deadline. The slot files are never read:
 //! `<gate> slots` is the query.
 
@@ -60,16 +61,21 @@ const HELD_SLOT_VARIABLE: &str = "GREENHARNESS_HOST_SLOT";
 /// The first gate with `slot run --now`.
 const FIRST_VERSION_WITH_NOW: crate::gate_version::Version = (5, 0, 0);
 
+/// The first gate with `slot run --detach` (greengate 6.16.0).
+const FIRST_VERSION_WITH_DETACH: crate::gate_version::Version = (6, 16, 0);
+
 /// The gate the advice names, and what it can do.
 struct Gate {
     name: &'static str,
     has_now: bool,
+    has_detach: bool,
 }
 
 /// What a replay (no host to ask) assumes.
 const ASSUMED_GATE: Gate = Gate {
     name: "amont",
     has_now: true,
+    has_detach: true,
 };
 
 /// The most words of the command the advice repeats.
@@ -196,23 +202,43 @@ fn finding(parsed: &Parsed, found: &Gate) -> Option<Finding> {
         let remedy = match heavy.launch {
             Launch::Bare => {
                 let gate = found.name;
+                let detach = if found.has_detach {
+                    format!(
+                        " After exit 75, join the queue in the background with \
+                         `{gate} slot run --detach -- {shown}` (it prints a log path and exits 0)."
+                    )
+                } else {
+                    String::new()
+                };
                 let now = if found.has_now {
-                    " Retry later, or pass `--now` to run it at once, unqueued, past a \
-                     stalled line when you accept the load."
+                    " Or pass `--now` to run it at once, unqueued, past a stalled line when \
+                     you accept the load."
+                } else if found.has_detach {
+                    ""
                 } else {
                     " Retry later."
                 };
                 format!(
                     "Run it as `{gate} slot run -- {shown}`: it waits at most 90 s \
                      (`--max-wait`) for a slot; exit 75 means no slot freed, or the line \
-                     stalled, and the command was not launched.{now} `{gate} slots` shows \
+                     stalled, and the command was not launched.{detach}{now} `{gate} slots` shows \
                      who holds them."
                 )
             }
-            Launch::Now { gate } => format!(
-                "`--now` runs it at once, unqueued. Drop it to queue: {}",
-                queued(gate)
-            ),
+            Launch::Now { gate } => {
+                let detach = if found.has_detach {
+                    format!(
+                        " To wait without blocking, use `{gate} slot run --detach -- {shown}`: \
+                         it queues as a background worker, prints its log path and exits 0."
+                    )
+                } else {
+                    String::new()
+                };
+                format!(
+                    "`--now` runs it at once, unqueued. Drop it to queue: {}{detach}",
+                    queued(gate)
+                )
+            }
             Launch::OnTimeoutRun { gate } => format!(
                 "`--on-timeout=run` runs it unqueued when no slot frees in time \
                  (greengate 5.0 refuses it). Drop it to queue: {}",
@@ -261,6 +287,7 @@ fn slot_gate(session: &str) -> Option<Gate> {
     const CAPABLE: &str = "heavy-build-unqueued amont-has-slots";
     const INCAPABLE: &str = "heavy-build-unqueued amont-lacks-slots";
     const NOW: &str = "heavy-build-unqueued gate-has-now";
+    const DETACH: &str = "heavy-build-unqueued gate-has-detach";
     let program = crate::gate::gate_binary();
     let name = if program == "greengate" {
         "greengate"
@@ -269,7 +296,12 @@ fn slot_gate(session: &str) -> Option<Gate> {
     };
     if crate::lsp::was_told(session, CAPABLE) {
         let has_now = crate::lsp::was_told(session, NOW);
-        return Some(Gate { name, has_now });
+        let has_detach = crate::lsp::was_told(session, DETACH);
+        return Some(Gate {
+            name,
+            has_now,
+            has_detach,
+        });
     }
     if crate::lsp::was_told(session, INCAPABLE) {
         return None;
@@ -281,7 +313,15 @@ fn slot_gate(session: &str) -> Option<Gate> {
     if capable && has_now {
         let _ = crate::lsp::told(session, NOW);
     }
-    capable.then_some(Gate { name, has_now })
+    let has_detach = crate::gate_version::at_least(version, FIRST_VERSION_WITH_DETACH);
+    if capable && has_detach {
+        let _ = crate::lsp::told(session, DETACH); // unrecorded: the next hook process asks again
+    }
+    capable.then_some(Gate {
+        name,
+        has_now,
+        has_detach,
+    })
 }
 
 #[cfg(test)]
@@ -387,6 +427,7 @@ mod tests {
         let greengate = Gate {
             name: "greengate",
             has_now: true,
+            has_detach: true,
         };
         let remedy = finding(&parsed, &greengate).unwrap().remedy;
         assert!(
@@ -404,10 +445,46 @@ mod tests {
         let old = Gate {
             name: "greengate",
             has_now: false,
+            has_detach: false,
         };
         let remedy = finding(&parsed, &old).unwrap().remedy;
         assert!(!remedy.contains("--now"), "{remedy}");
         assert!(remedy.contains("Retry later."), "{remedy}");
+    }
+
+    #[test]
+    fn the_advice_offers_detach_after_a_ceiling_and_beside_now() {
+        let bare = examine(&lex("cargo test -p foo")).unwrap().remedy;
+        assert!(
+            bare.contains("`amont slot run --detach -- cargo test -p foo`"),
+            "{bare}"
+        );
+        assert!(
+            bare.contains("After exit 75, join the queue in the background"),
+            "{bare}"
+        );
+        let now = examine(&lex("greengate slot run --now -- cargo test -p foo"))
+            .unwrap()
+            .remedy;
+        assert!(
+            now.contains("`greengate slot run --detach -- cargo test -p foo`"),
+            "{now}"
+        );
+        let old = Gate {
+            name: "greengate",
+            has_now: false,
+            has_detach: false,
+        };
+        let remedy = finding(&lex("cargo test"), &old).unwrap().remedy;
+        assert!(!remedy.contains("--detach"), "{remedy}");
+        let five = Gate {
+            name: "greengate",
+            has_now: true,
+            has_detach: false,
+        };
+        let remedy = finding(&lex("cargo test"), &five).unwrap().remedy;
+        assert!(!remedy.contains("--detach"), "{remedy}");
+        assert!(remedy.contains("`--now`"), "{remedy}");
     }
 
     #[test]
@@ -421,6 +498,11 @@ mod tests {
         assert!(!nine.remedy.contains("g h"), "{}", nine.remedy);
         let eight = examine(&lex("cargo test a b c d e f g")).unwrap();
         assert!(!eight.remedy.contains('…'), "{}", eight.remedy);
+    }
+
+    #[test]
+    fn the_first_detach_version_is_after_the_first_now_version() {
+        assert!(FIRST_VERSION_WITH_DETACH > FIRST_VERSION_WITH_NOW);
     }
 
     #[test]
