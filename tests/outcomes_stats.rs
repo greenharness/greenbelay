@@ -5,6 +5,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+#[cfg(unix)] // the held-ledger tests flock, unix only
+mod held_run;
+
 fn root(name: &str) -> PathBuf {
     let r = std::env::temp_dir().join(format!("greenbelay-stats-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&r);
@@ -509,6 +512,9 @@ fn stats_counts_old_rows_and_lists_verdicts_without_findings() {
 #[test]
 fn record_on_a_held_ledger_exits_within_the_budget_then_succeeds() {
     use std::os::unix::io::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    // A hang guard far above the 5 s asserted below.
+    const HELD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
     extern "C" {
         fn flock(fd: i32, op: i32) -> i32;
     }
@@ -524,15 +530,16 @@ fn record_on_a_held_ledger_exits_within_the_budget_then_succeeds() {
     let plan = plan.to_str().unwrap();
     let dir = r.join("claude/greenbelay/implementation-review-outcomes");
     let ledger = dir.join("outcomes.jsonl");
+    let lock = dir.join("outcomes.jsonl.lock");
     let held = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir.join("outcomes.jsonl.lock"))
+        .open(&lock)
         .unwrap();
     assert_eq!(unsafe { flock(held.as_raw_fd(), 2) }, 0);
 
     let start = std::time::Instant::now();
-    let mut c = bin(&r)
+    let c = bin(&r)
         .env("GREENBELAY_RECORD_LOCK_BUDGET_MS", "200")
         .current_dir(&repo)
         .args([
@@ -542,13 +549,13 @@ fn record_on_a_held_ledger_exits_within_the_budget_then_succeeds() {
             "--verdict",
             "approve",
         ])
+        .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    drop(c.stdin.take());
-    let o = c.wait_with_output().unwrap();
+    let o = held_run::wait_within(c, HELD_DEADLINE, &lock);
     let said = String::from_utf8_lossy(&o.stderr).into_owned();
     assert!(start.elapsed() < std::time::Duration::from_secs(5));
     assert_eq!(o.status.code(), Some(1), "{said}");
@@ -559,7 +566,7 @@ fn record_on_a_held_ledger_exits_within_the_budget_then_succeeds() {
     // A recorded holder is named, as stale.
     let holder = dir.join("outcomes.jsonl.lock.holder");
     std::fs::write(&holder, "424242\n").unwrap();
-    let mut c = bin(&r)
+    let c = bin(&r)
         .env("GREENBELAY_RECORD_LOCK_BUDGET_MS", "100")
         .current_dir(&repo)
         .args([
@@ -569,13 +576,13 @@ fn record_on_a_held_ledger_exits_within_the_budget_then_succeeds() {
             "--verdict",
             "approve",
         ])
+        .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    drop(c.stdin.take());
-    let o = c.wait_with_output().unwrap();
+    let o = held_run::wait_within(c, HELD_DEADLINE, &lock);
     let said = String::from_utf8_lossy(&o.stderr).into_owned();
     assert_eq!(o.status.code(), Some(1), "{said}");
     assert!(
