@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit bcacb2e08a7fdc2ffb39597059d46e25f126a0ee
+tree 5f854468600faf2932ba8a50f4deed3484fc39a1
+canon fa702d7f74055beb7738bec8bdc2022ecdc1d9d5
+patch 876318891a2dca4aae343c00a79ef52f2cfaf76d
+plan docs/plans/2026-12-19-seats-brief-hung-stub-reaps-child.md 8ece39cdef788cffcf23da54768f4d74f915c65eff3b9022c6c40159f51266d8
+review by-patch d7679ac2e135ded54cf18b8ce7536122f7d6ed74c5a3c55ac2a81275be4c71b8
+preview not-required
+producer greenbelay 6.33.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAjWE3rYzNQh7AflYWpEdFXYu1wXG/Pqh85yWZ+NQxOe
+R68zZUbPd+YPf7Xo0HwbUU7I6tM2Rv3f8GTXvjm6yUDA==
+-----END SSH SIGNATURE-----
