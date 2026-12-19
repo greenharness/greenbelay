@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v6.34.0
+
 patch: a `git push` whose every destination is under `refs/programmes/ids/` and whose source is a parentless empty-tree commit is a ticket-id reservation that needs no implementation review, preview or browser check; any other non-branch, non-tag destination stays unresolvable.
 
 patch: `GREENBELAY_WORKTREE_FETCH_SECONDS` bounds the fetch of `greenbelay worktree start|finish` in tests (follow-ups t71), a test bound, not a supported setting: unset, zero or malformed keeps 60 s. Tests now drive a failing git through the fetch timeout, a refused `git worktree add` and an unreadable `git status --porcelain`, and pin each `detail` in the JSON and on stderr.
