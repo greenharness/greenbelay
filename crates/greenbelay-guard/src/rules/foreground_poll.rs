@@ -115,11 +115,8 @@ fn examine(parsed: &Parsed) -> Option<Finding> {
     let mut found = target(&raw);
     // t01: a task's output path is often a variable set before the loop
     // (`F=…/tasks/x.output; for …`), so that one target reads the whole command.
-    if found == Target::Other && raw.contains('$') {
-        let whole = parsed_raw(clauses);
-        if whole.contains("/tasks/") && whole.contains(".output") {
-            found = Target::TaskOutput;
-        }
+    if found == Target::Other && assigns_task_output(clauses, &raw) {
+        found = Target::TaskOutput;
     }
     Some(finding(clauses[head].at, end, found))
 }
@@ -149,6 +146,23 @@ fn number_after(raw: &str, after: &[&str]) -> Option<String> {
         }
     }
     None
+}
+
+/// True when the loop uses `$NAME` / `${NAME}` and the command assigns `NAME=`
+/// a value holding `/tasks/…​.output` (`F=…/tasks/x.output; for … "$F"`).
+fn assigns_task_output(clauses: &[Simple], loop_raw: &str) -> bool {
+    let whole = parsed_raw(clauses);
+    whole.split_whitespace().any(|w| {
+        let Some((name, value)) = w.split_once('=') else {
+            return false;
+        };
+        !name.is_empty()
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && value.contains("/tasks/")
+            && value.contains(".output")
+            && (loop_raw.contains(&format!("${name}"))
+                || loop_raw.contains(&format!("${{{name}}}")))
+    })
 }
 
 fn parsed_raw(clauses: &[Simple]) -> String {
@@ -589,6 +603,12 @@ mod tests {
             "until curl -s https://git.example/api/v1/repos/o/r/actions/runs/77/jobs | grep -q done; do sleep 30; done",
         );
         assert!(r.contains("ci wait --run 77"), "{r}");
+    }
+
+    #[test]
+    fn a_task_path_elsewhere_in_the_command_is_not_the_loops_target() {
+        let r = remedy_of("tail /tmp/claude/tasks/a.output; until curl -sf $URL; do sleep 5; done");
+        assert!(r.starts_with("Run the same wait"), "{r}");
     }
 
     #[test]
