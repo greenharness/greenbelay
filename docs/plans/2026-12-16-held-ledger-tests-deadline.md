@@ -12,7 +12,7 @@ plan-id: p-01M9ZMDD8JXQ7J9XF0SCFDR7YA
 
 👉 **Decide:** none — approve if a 10 s per-run deadline turns a reverted lock bound into a failure.
 📍 greenbelay · 1 phase · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet-5-5), codex.
-**Changed by review:** self-test in its own `tests/wait_within.rs`; bounded drains on every path; item-level dead_code allows.
+**Changed by review:** self-test in its own file (shipped as `tests/held_run_deadline.rs`); bounded drains on every path; item-level dead_code allows (superseded by the Decision log: the helper has its own module, no allows).
 **Verdicts:** 4 approve-with-changes, 1 approve (round 2); 9 carried; words 433 → 574 (×1.33); remove 0, merge 0.
 📄 Full reviews: [2026-12-16-held-ledger-tests-deadline.reviews.md](2026-12-16-held-ledger-tests-deadline.reviews.md)
 
@@ -59,12 +59,12 @@ past it, the child is killed and the test fails naming the lock path.
   least 500 ms), and a drain still open then (a descendant holding the pipe)
   fails the test the same way, never an unbounded join.
 - No lint suppression: the helper has its own module, so only the binaries that use it include it. `common` is unchanged.
-- Self-tests in `tests/held_run_deadline.rs` cover three paths: the deadline (`sleep 60.0417`, 1 s), a pipe held after exit and the normal path. Each
-  catches the panic and checks its text and that the pid is gone.
+- Self-tests in `tests/held_run_deadline.rs` cover three paths: the deadline (`sleep 60.0417`, 1 s), a pipe held after exit and the normal path. The two
+  failing paths catch the panic and check its text and that the pid is gone; the normal path checks the run returns.
 - The five held runs (two in the apply test, two in the impl-review test,
   one in the fallback test) call it with a 10 s deadline, a hang guard above
   the 5 s elapsed asserts, which stay.
-- `tests/plan_apply.rs` and `tests/outcomes_stats.rs` add `mod common;`.
+- `tests/plan_apply.rs` and `tests/outcomes_stats.rs` add `#[cfg(unix)] mod held_run;`.
 
 ## Phases
 
@@ -98,7 +98,7 @@ past it, the child is killed and the test fails naming the lock path.
   name `pgrep`. The drains wait until `max(deadline_end, now + 500 ms)`.
 - The fleet decisions pack was behind at Start (`greentopo add --check`).
   worktree-task refreshes it on the task branch in a commit of its own,
-  `chore(adr): refresh the fleet pack`.
+  `chore(adr): refresh the fleet pack`. It dropped out of this branch on the last rebase, because main already carried the refreshed pack.
 
 ## Outcome
 
