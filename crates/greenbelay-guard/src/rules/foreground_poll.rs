@@ -17,9 +17,9 @@
 //!
 //! The failure is quiet in the sense that matters: nothing in the kill says
 //! "this should have run in the background", so no correcting loop forms.
-//! The remedy costs nothing — the same loop with `run_in_background: true`
-//! delivers one notification when it exits, and the tool's clock stops
-//! applying.
+//! For a wait no verb owns, the remedy costs nothing — the same loop with
+//! `run_in_background: true` delivers one notification when it exits, and the
+//! tool's clock stops applying.
 //!
 //! ## `confirm` reads the flag, not the world
 //!
@@ -115,10 +115,10 @@ fn examine(parsed: &Parsed) -> Option<Finding> {
     let mut found = target(&raw);
     // t01: a task's output path is often a variable set before the loop
     // (`F=…/tasks/x.output; for …`), so that one target reads the whole command.
-    if found == Target::Other && raw.contains('$') && parsed_raw(clauses).contains(".output") {
-        found = target(&parsed_raw(clauses));
-        if found != Target::TaskOutput {
-            found = Target::Other;
+    if found == Target::Other && raw.contains('$') {
+        let whole = parsed_raw(clauses);
+        if whole.contains("/tasks/") && whole.contains(".output") {
+            found = Target::TaskOutput;
         }
     }
     Some(finding(clauses[head].at, end, found))
@@ -199,7 +199,7 @@ const BACKGROUND: &str = "Run the same wait with `run_in_background: true` (one 
 
 fn remedy(target: &Target) -> String {
     let arg = |o: &Option<String>, d: &str| o.clone().unwrap_or_else(|| d.to_string());
-    // `exits` is each verb's own contract, not a shared one.
+    // `exits` is the wait contract (ADR-0119), or the exception it states for land and slot.
     let verb = |v: String, what: &str, exits: &str| {
         format!(
             "Wait on {what} with its bounded verb, not a loop: `{v}` ({exits}). Set the Bash \
@@ -561,6 +561,22 @@ mod tests {
             let r = remedy_of(cmd);
             assert!(r.contains(want), "{cmd}: {r}");
         }
+        // The shared contract, and the two exceptions the ADR states.
+        let r = remedy_of("until relais status run-1 | grep -q accepted; do sleep 60; done");
+        assert!(
+            r.contains("75 still pending") && r.contains("11 blocked"),
+            "{r}"
+        );
+        let r = remedy_of("until greengate land --status r1 | grep -q landed; do sleep 5; done");
+        assert!(
+            r.contains("exit 75 at its cap") && !r.contains("10 red"),
+            "{r}"
+        );
+        let r = remedy_of("until greengate slot status | grep -q free; do sleep 5; done");
+        assert!(
+            r.contains("the command's own exit") && !r.contains("10 red"),
+            "{r}"
+        );
     }
 
     #[test]

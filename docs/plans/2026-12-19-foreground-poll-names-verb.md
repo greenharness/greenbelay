@@ -46,14 +46,14 @@ release a verb needs); no change to `confirm` or the budget logic.
 
 ## Verification
 
-`cargo test -p greenbelay-guard`.
+`cargo test -p greenbelay-guard`: all tests pass, 1114 in the lib. Inputs and
+expected remedies, pinned by tests: t01's task-output loop → "completion
+notice arrives on its own", no `run_in_background`; t01's `gh pr checks 1129`
+loop → `greengate ci wait --pr 1129`; `gh run watch 33107191361` →
+`ci wait --run 33107191361`; a loop with a curl health check → the background
+advice; `gh pr checks 229; until curl …; do sleep 5; done` → background (the
+target is read from the loop alone).
 
 ## Code review
 
 greenbelay: none — one rule's advice text and its tests.
-
-Run: `cargo test -p greenbelay-guard` passes, including
-`a_task_output_loop_is_answered_by_the_completion_notice`,
-`a_pr_checks_loop_names_ci_wait_with_the_number` (t01's two literal examples),
-`each_target_names_its_verb`, `the_target_is_read_from_the_loop_alone` and
-`an_ownerless_wait_keeps_the_background_advice`.
