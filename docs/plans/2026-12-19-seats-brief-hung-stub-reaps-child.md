@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 branch: prog/follow-ups/t73-seats-brief-hung-stub-reaps-child
 repos: [greenbelay]
 adrs: []
@@ -30,7 +30,8 @@ the test ended).
 
 ## Verification
 
-`cargo test --test plan_seats`, then no `sleep 20` remains (`pgrep -lf 'sleep 20'`).
+`cargo test --test plan_seats`, then `pgrep -lf 'sleep 20'` should print nothing.
+Seen before the change: one `sleep 20` with parent 1. Seen after: nothing.
 
 ## Code review
 

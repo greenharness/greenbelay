@@ -122,6 +122,8 @@ impl World {
     }
 
     /// A stub `greentopo`: `relevant` ranks two keys, `resolve` answers.
+    // A stub that hangs must `exec` its sleeper: the deadline kills the direct
+    // child only, so a forked `sleep` would outlive the test.
     fn stub_greentopo(&self, extra: &str) -> PathBuf {
         let p = self.root.join("greentopo-stub");
         std::fs::write(
