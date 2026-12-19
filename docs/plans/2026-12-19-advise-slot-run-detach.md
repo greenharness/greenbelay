@@ -18,8 +18,8 @@ Agents skip the queue with `now` instead of joining it in the background
 1. In `heavy_build_unqueued.rs`, the bare remedy says that after exit 75 the
    command is rerun as `<gate> slot run --detach -- <cmd>` (queued as a
    worker, prints its log path, exits 0), before `--now`; the `--now` remedy
-   offers the same `--detach` form beside the plain queued form. A gate
-   without `--now` (older than 5.0) is told neither.
+   offers the same `--detach` form beside the plain queued form. `--detach` is advised only to a gate at 6.16.0 or newer (its own version
+   check); `--now` keeps its 5.0 check.
 2. Unit tests and corpus cases pin the text.
 
 ## Non-goals
@@ -29,7 +29,7 @@ command; the recount after install measures the effect.
 
 ## Verification
 
-`cargo test -p greenbelay-guard heavy_build` passes; the corpus check passes.
+`cargo test -p greenbelay-guard` passes, corpus replay included.
 
 ## Code review
 
@@ -37,5 +37,7 @@ greenbelay: none — one advice string and its tests.
 
 ## Outcome
 
-`cargo test -p greenbelay-guard heavy_build`: 13 passed, including the new
-detach test; corpus cases for `--detach` added as nomatch.
+Ticket scope: `GREENGATE_ON_BUSY=now` is not seen by the rule (an
+environment variable, not a command word); the skills that teach `slot run`
+live outside this repository.
+

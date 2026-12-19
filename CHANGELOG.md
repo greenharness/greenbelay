@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-minor: `heavy-build-unqueued` advises `<gate> slot run --detach -- <cmd>` (queue as a background worker, log path printed, exit 0) after a ceiling (exit 75) and on a heavy `slot run --now` (follow-ups t74); a gate without `--now` is told neither.
+minor: `heavy-build-unqueued` advises `<gate> slot run --detach -- <cmd>` (queue as a background worker, log path printed, exit 0) after a ceiling (exit 75) and on a heavy `slot run --now` (follow-ups t74); `--detach` only to a gate at greengate 6.16 or newer.
 
 ## v6.34.0
 
