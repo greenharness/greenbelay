@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v6.35.0
+
+minor: the guard judges a `greengate land` / `amont land` whose dry run is refused but names a push (branch, remote, pushed sha, `refs/heads/` destination), since a refusal such as `behind-base` depends on remote state the real land re-reads: the push gates (implementation review, preview, browser check) run on it as on a land that would push, `land --force` and `-f` are asked and memoised apart, and a denial leads with the gate's refusal and its fix (`git rebase <base>`, then land again). A refusal that names no push still reads as refused.
+
 minor: `foreground-poll` names the verb for what the loop waits on, read from the loop's text: `greengate ci wait --pr N | --run ID | --sha S`, `relais wait run <id>`, `relais programme wait`, `greengate land --wait`, `greengate slot run --wait`; a loop over a Claude task's `.output` file is told the completion notice arrives on its own; any other wait keeps the background advice. It names, it does not rewrite (bounded-waits t07).
 
 minor: `heavy-build-unqueued` advises `<gate> slot run --detach -- <cmd>` (queue as a background worker, log path printed, exit 0) after a ceiling (exit 75) and on a heavy `slot run --now` (follow-ups t74); `--detach` only to a gate at greengate 6.16 or newer.
