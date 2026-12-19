@@ -15,7 +15,11 @@ const HELP: &str = concat!(
 );
 
 pub fn run(args: &[OsString]) -> ExitCode {
-    if args.iter().any(|a| a == "--help" || a == "-h") {
+    if args
+        .iter()
+        .take_while(|a| *a != "--")
+        .any(|a| a == "--help" || a == "-h")
+    {
         return match std::io::stdout().write_all(HELP.as_bytes()) {
             Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
                 eprintln!(concat!(greenbelay_guard::bin!(), ": rulings: {}"), e);

@@ -208,18 +208,18 @@ fn a_bare_double_dash_ends_the_options() {
     assert_eq!(code, 0);
     assert!(json_files(&out).is_empty());
     assert_eq!(h.run(&["--", "x"]).0, 2);
+    assert_eq!(h.run(&["--", "--help"]).0, 2); // help is an option too
 }
 
-#[cfg(unix)]
+// Linux only: APFS refuses a name that is not UTF-8, so the file cannot be made there.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_non_utf8_name_is_raw_in_text_and_refused_in_json() {
     use std::os::unix::ffi::OsStrExt;
     let h = Home::new("nonutf8");
     std::fs::create_dir_all(h.rulings()).expect("dir");
     let name = std::ffi::OsStr::from_bytes(b"bad\xff.jsonl");
-    if std::fs::write(h.rulings().join(name), "").is_err() {
-        return; // a file system that refuses non-UTF-8 names (APFS) has nothing to test
-    }
+    std::fs::write(h.rulings().join(name), "").expect("file");
     let out = Command::new(env!("CARGO_BIN_EXE_greenbelay"))
         .arg("rulings")
         .env("CLAUDE_CONFIG_DIR", &h.0)
