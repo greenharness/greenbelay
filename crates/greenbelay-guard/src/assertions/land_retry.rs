@@ -370,4 +370,47 @@ mod tests {
             Verdict::Broken { .. }
         ));
     }
+
+    fn refused_landing(receipt_dir: &std::path::Path) -> crate::land::Landing {
+        crate::land::Landing {
+            branch: "feat".into(),
+            remote: "origin".into(),
+            pushed: "aaa".into(),
+            dst: "refs/heads/feat".into(),
+            receipt_dir: receipt_dir.to_path_buf(),
+            refused: Some(crate::land::Refusal {
+                reason: "behind-base".into(),
+                base: Some("origin/main".into()),
+            }),
+        }
+    }
+
+    #[test]
+    fn an_allowed_conditional_landing_keeps_its_judgement_record() {
+        let _turn = crate::assertions::test_support::CONFIG_DIR_TURN
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let root =
+            std::env::temp_dir().join(format!("greenbelay-retry-rec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root); // a leftover of an earlier run, or none
+        std::fs::create_dir_all(&root).unwrap();
+        let _restore = crate::assertions::test_support::RestoreConfigDir::set(&root);
+        let receipts = root.join("receipts");
+        crate::push_record::record_land("call-1", "aaa", &refused_landing(&receipts));
+        let rec = crate::push_record::land_judged("call-1").expect("a record was kept");
+        assert_eq!(rec.judged, "aaa");
+        assert_eq!(rec.branch, "feat");
+        assert_eq!(rec.receipt_dir, receipts);
+        // Later, the real land's receipt decides. That a denied land writes
+        // no record is shown through the hook, in tests/implementation_review.rs.
+        assert!(matches!(
+            judge(&rec.judged, "refused", "aaa"),
+            Verdict::Held
+        ));
+        assert!(matches!(
+            judge(&rec.judged, "landed", "bbb"),
+            Verdict::Broken { .. }
+        ));
+        let _ = std::fs::remove_dir_all(&root); // scratch; a failure above leaves it for the next run
+    }
 }

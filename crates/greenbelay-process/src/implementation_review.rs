@@ -2394,10 +2394,10 @@ fn detached_note(program: &str) -> String {
 pub fn judge_push(ctx: &Context, cmd: &Simple, stance: Stance) -> Judged {
     use greenbelay_guard::push_target::{self, Kind, Push};
     let (repo, targets) = match push_target::resolve_for(ctx, cmd) {
-        Push::Resolved { repo, targets } => (repo, targets),
+        Push::Resolved { repo, targets, .. } => (repo, targets),
         Push::DryRun => return Judged::Decline("dry-run"),
         Push::DeleteOnly => return Judged::Decline("delete-only"),
-        // amont refuses this land itself: nothing is published.
+        // The gate refuses this land and names no push: nothing is published.
         Push::Refused(_) => return Judged::Decline("land-refused"),
         Push::Unresolvable { shape, repo } => {
             // Under `deny` an unreadable shape is held, so `--all` is not the
@@ -3004,7 +3004,16 @@ pub fn empty_remote_base(repo: &Path, remote: &str) -> Option<String> {
 
 /// The rule's `confirm`, for a push: what to say, or why not.
 pub fn confirm_push(ctx: &Context, cmd: &Simple, stance: Stance) -> Confirmed {
-    match judge_push(ctx, cmd, stance) {
+    let refused = greenbelay_guard::push_target::refusal_of(ctx, cmd);
+    greenbelay_guard::push_target::lead_with_refusal(
+        confirm_judged(judge_push(ctx, cmd, stance)),
+        refused.as_ref(),
+        "",
+    )
+}
+
+fn confirm_judged(judged: Judged) -> Confirmed {
+    match judged {
         Judged::Decline(why) => Confirmed::No(why),
         Judged::Say { reason, excerpt } => Confirmed::YesSaying {
             remedy: None,

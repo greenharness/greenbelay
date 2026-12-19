@@ -121,7 +121,16 @@ fn confirm(context: &Context, _finding: &Finding) -> Confirmed {
         return Confirmed::No("the push could not be read a second time");
     };
     let stance = greenbelay_guard::stance::resolve(&RULE);
-    match judge_push(context, cmd, stance) {
+    let refused = push_target::refusal_of(context, cmd);
+    push_target::lead_with_refusal(
+        confirm_judged(judge_push(context, cmd, stance)),
+        refused.as_ref(),
+        "",
+    )
+}
+
+fn confirm_judged(judged: Judged) -> Confirmed {
+    match judged {
         Judged::Decline(why) => Confirmed::No(why),
         // Every case carries its own text: the finding's remedy is replaced.
         Judged::Say { reason, excerpt }
@@ -162,7 +171,7 @@ enum Standing {
 /// Judge the push in `cmd`.
 pub fn judge_push(context: &Context, cmd: &Simple, stance: Stance) -> Judged {
     let (repo, targets) = match push_target::resolve_for(context, cmd) {
-        Push::Resolved { repo, targets } => (repo, targets),
+        Push::Resolved { repo, targets, .. } => (repo, targets),
         Push::DryRun => return Judged::Decline("dry-run"),
         Push::DeleteOnly => return Judged::Decline("delete-only"),
         Push::Refused(_) => return Judged::Decline("land-refused"),
