@@ -9,11 +9,17 @@
 //! commands killed at the ten-minute cap — sixteen hours of waiting for a
 //! kill.
 //!
+//! The remedy reads the loop's target from its text and names the verb that
+//! owns that wait (`greengate ci wait`, `relais wait run`, …); a loop over a
+//! Claude task's output file is told the completion notice arrives on its own,
+//! and an ownerless wait keeps the background advice. It names; it does not
+//! rewrite the command.
+//!
 //! The failure is quiet in the sense that matters: nothing in the kill says
 //! "this should have run in the background", so no correcting loop forms.
-//! The remedy costs nothing — the same loop with `run_in_background: true`
-//! delivers one notification when it exits, and the tool's clock stops
-//! applying.
+//! For a wait no verb owns, the remedy costs nothing — the same loop with
+//! `run_in_background: true` delivers one notification when it exits, and the
+//! tool's clock stops applying.
 //!
 //! ## `confirm` reads the flag, not the world
 //!
@@ -74,7 +80,13 @@ fn examine(parsed: &Parsed) -> Option<Finding> {
             && cmd.subcommand() == Some("run")
             && cmd.operands().get(1).is_some_and(|w| w.text == "watch")
         {
-            return Some(finding(cmd.at, cmd.end));
+            let raw = cmd
+                .words
+                .iter()
+                .map(|w| w.raw.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            return Some(finding(cmd.at, cmd.end, target(&raw)));
         }
     }
     let head = clauses
@@ -93,20 +105,188 @@ fn examine(parsed: &Parsed) -> Option<Finding> {
         })
         .map(|c| c.end)
         .unwrap_or(sleep.end);
-    Some(finding(clauses[head].at, end))
+    // The target is read from the loop alone, not from commands around it.
+    let raw = clauses[head..]
+        .iter()
+        .take_while(|c| c.at < end)
+        .flat_map(|c| c.words.iter().map(|w| w.raw.as_str()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut found = target(&raw);
+    // t01: a task's output path is often a variable set before the loop
+    // (`F=…/tasks/x.output; for …`), so that one target reads the whole command.
+    if found == Target::Other && assigns_task_output(clauses, &raw) {
+        found = Target::TaskOutput;
+    }
+    Some(finding(clauses[head].at, end, found))
 }
 
-fn finding(at: usize, end: usize) -> Finding {
+/// What a wait loop waits on, read from its text (t01's order: the first
+/// match wins). `Other` keeps the background advice.
+#[derive(Debug, PartialEq)]
+enum Target {
+    Programme,
+    Slot,
+    Land,
+    Pr(Option<String>),
+    CiRun(Option<String>),
+    CiSha,
+    RelaisRun(Option<String>),
+    TaskOutput,
+    Other,
+}
+
+/// The word after `after` in `raw`, when it is a plain number.
+fn number_after(raw: &str, after: &[&str]) -> Option<String> {
+    let mut it = raw.split_whitespace();
+    while let Some(w) = it.next() {
+        if after.contains(&w) {
+            let n = it.next()?.trim_matches(['"', '\'']);
+            return n.chars().all(|c| c.is_ascii_digit()).then(|| n.to_string());
+        }
+    }
+    None
+}
+
+/// `$NAME` or `${NAME}` in `text`, not the prefix of a longer name.
+fn uses_variable(text: &str, name: &str) -> bool {
+    if text.contains(&format!("${{{name}}}")) {
+        return true;
+    }
+    let needle = format!("${name}");
+    text.match_indices(&needle).any(|(i, _)| {
+        !text[i + needle.len()..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// True when the loop uses `$NAME` / `${NAME}` and the command assigns `NAME=`
+/// a value holding `/tasks/…​.output` (`F=…/tasks/x.output; for … "$F"`).
+fn assigns_task_output(clauses: &[Simple], loop_raw: &str) -> bool {
+    let whole = parsed_raw(clauses);
+    whole.split_whitespace().any(|w| {
+        let Some((name, value)) = w.split_once('=') else {
+            return false;
+        };
+        !name.is_empty()
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && value.contains("/tasks/")
+            && value.contains(".output")
+            && uses_variable(loop_raw, name)
+    })
+}
+
+fn parsed_raw(clauses: &[Simple]) -> String {
+    clauses
+        .iter()
+        .flat_map(|c| c.words.iter().map(|w| w.raw.as_str()))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn target(raw: &str) -> Target {
+    let has = |s: &str| raw.contains(s);
+    if has("relais programme") {
+        Target::Programme
+    } else if has("greengate slot") || has("amont slot") {
+        Target::Slot
+    } else if has("greengate land") || has("amont land") {
+        Target::Land
+    } else if has("gh pr checks") || has("gh pr view") {
+        Target::Pr(number_after(raw, &["checks", "view"]))
+    } else if has("gh run") {
+        Target::CiRun(number_after(raw, &["view", "watch"]))
+    } else if let Some(i) = raw.find("/actions/runs/") {
+        let id: String = raw[i + 14..]
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        Target::CiRun((!id.is_empty()).then_some(id))
+    } else if has("/commits/") && (has("/status") || has("/statuses")) {
+        Target::CiSha
+    } else if has("relais status") || has("relais events") {
+        Target::RelaisRun(
+            raw.split_whitespace()
+                .map(|w| w.trim_matches(['"', '\'', ';']))
+                .find(|w| w.starts_with("run-"))
+                .map(str::to_string),
+        )
+    } else if has("/tasks/") && has(".output") {
+        Target::TaskOutput
+    } else {
+        Target::Other
+    }
+}
+
+const BACKGROUND: &str = "Run the same wait with `run_in_background: true` (one notification when \
+     it exits, no clock), or use the harness's own completion notice for work \
+     it started. Keep a foreground command well inside the timeout.";
+
+fn remedy(target: &Target) -> String {
+    let arg = |o: &Option<String>, d: &str| o.clone().unwrap_or_else(|| d.to_string());
+    // `exits` is the wait contract (ADR-0119), or the exception it states for land and slot.
+    let verb = |v: String, what: &str, exits: &str| {
+        format!(
+            "Wait on {what} with its bounded verb, not a loop: `{v}` ({exits}). Set the Bash \
+             `timeout` to 600000. For a wait this verb does not cover: {BACKGROUND}"
+        )
+    };
+    const CONTRACT: &str =
+        "cap 540 s; exit 0 ok, 10 red, 11 blocked, 75 still pending: run the `rerun:` line it prints";
+    match target {
+        Target::TaskOutput => "A Claude background task's completion notice arrives on its own: \
+             end the turn or do other work, and read the output file after the notice. \
+             Do not loop on its `.output` file."
+            .to_string(),
+        Target::Pr(n) => verb(
+            format!("greengate ci wait --pr {}", arg(n, "<pr>")),
+            "a pull request's checks",
+            CONTRACT,
+        ),
+        Target::CiRun(n) => verb(
+            format!("greengate ci wait --run {}", arg(n, "<run-id>")),
+            "a CI run (greengate 6.22 or newer)",
+            CONTRACT,
+        ),
+        Target::CiSha => verb(
+            "greengate ci wait --sha <sha>".to_string(),
+            "a commit's CI status (greengate 6.22 or newer)",
+            CONTRACT,
+        ),
+        Target::RelaisRun(id) => verb(
+            format!("relais wait run {}", arg(id, "<run-id>")),
+            "a relais run (relais 0.115 or newer)",
+            CONTRACT,
+        ),
+        Target::Programme => verb(
+            "relais programme wait <ticket>".to_string(),
+            "a programme ticket",
+            CONTRACT,
+        ),
+        Target::Land => verb(
+            "greengate land --wait <receipt>".to_string(),
+            "a land receipt",
+            "exit 75 at its cap: run the `rerun:` line it prints",
+        ),
+        Target::Slot => verb(
+            "greengate slot run --wait S -- <cmd>".to_string(),
+            "a host slot",
+            "exit 75 when the queue cap passes: run the `rerun:` line it prints; otherwise the command's own exit",
+        ),
+        Target::Other => BACKGROUND.to_string(),
+    }
+}
+
+fn finding(at: usize, end: usize, target: Target) -> Finding {
     Finding {
         reason: "the Bash tool kills a foreground command at its timeout (ten minutes by \
                  default) and reports only the kill; a polling loop or `gh run watch` \
                  written to outlast a CI run pays the whole wait and is cut off one poll \
                  short of the answer — measured: 96 commands killed at the cap."
             .to_string(),
-        remedy: "Run the same wait with `run_in_background: true` (one notification when \
-                 it exits, no clock), or use the harness's own completion notice for work \
-                 it started. Keep a foreground command well inside the timeout."
-            .to_string(),
+        remedy: remedy(&target),
         span: at..end,
     }
 }
@@ -353,6 +533,117 @@ mod tests {
             None
         );
         assert_eq!(budget(&lex("gh run watch 1 --exit-status")), None);
+    }
+
+    fn remedy_of(command: &str) -> String {
+        examine(&lex(command)).expect("fires").remedy
+    }
+
+    #[test]
+    fn a_task_output_loop_is_answered_by_the_completion_notice() {
+        let r = remedy_of(
+            "F=/tmp/claude/tasks/b349chwg5.output; for i in $(seq 1 16); do grep -q 'rc=' \"$F\" && break; sleep 30; done; tail -c 1500 \"$F\"",
+        );
+        assert!(r.contains("completion notice arrives on its own"), "{r}");
+        assert!(!r.contains("run_in_background"), "{r}");
+    }
+
+    #[test]
+    fn a_pr_checks_loop_names_ci_wait_with_the_number() {
+        let r = remedy_of(
+            "end=$((SECONDS+520)); until ! gh pr checks 1129 --repo fredericrous/relais | grep -qE 'pending|queued|in_progress' || [ $SECONDS -ge $end ]; do sleep 30; done",
+        );
+        assert!(r.contains("greengate ci wait --pr 1129"), "{r}");
+    }
+
+    #[test]
+    fn each_target_names_its_verb() {
+        let cases = [
+            (
+                "gh run watch 33107191361 --exit-status",
+                "ci wait --run 33107191361",
+            ),
+            (
+                "until curl -s https://git.example/api/v1/repos/o/r/commits/abc123/status | grep -q success; do sleep 30; done",
+                "ci wait --sha",
+            ),
+            (
+                "until relais status run-662cf913e8538-f761 | grep -q accepted; do sleep 60; done",
+                "relais wait run run-662cf913e8538-f761",
+            ),
+            (
+                "until relais programme status x | grep -q done; do sleep 30; done",
+                "relais programme wait",
+            ),
+            (
+                "until greengate land --status r1 | grep -q landed; do sleep 5; done",
+                "greengate land --wait",
+            ),
+            (
+                "until greengate slot status | grep -q free; do sleep 5; done",
+                "greengate slot run --wait",
+            ),
+        ];
+        for (cmd, want) in cases {
+            let r = remedy_of(cmd);
+            assert!(r.contains(want), "{cmd}: {r}");
+        }
+        // The shared contract, and the two exceptions the ADR states.
+        let r = remedy_of("until relais status run-1 | grep -q accepted; do sleep 60; done");
+        assert!(
+            r.contains("75 still pending") && r.contains("11 blocked"),
+            "{r}"
+        );
+        let r = remedy_of("until greengate land --status r1 | grep -q landed; do sleep 5; done");
+        assert!(
+            r.contains("exit 75 at its cap") && !r.contains("10 red"),
+            "{r}"
+        );
+        let r = remedy_of("until greengate slot status | grep -q free; do sleep 5; done");
+        assert!(
+            r.contains("the command's own exit") && !r.contains("10 red"),
+            "{r}"
+        );
+    }
+
+    #[test]
+    fn the_target_is_read_from_the_loop_alone() {
+        let r = remedy_of(
+            "gh pr checks 229; until curl -sf http://localhost:3000/health; do sleep 5; done",
+        );
+        assert!(r.starts_with("Run the same wait"), "{r}");
+        let r = remedy_of(
+            "until curl -s https://git.example/api/v1/repos/o/r/actions/runs/77/jobs | grep -q done; do sleep 30; done",
+        );
+        assert!(r.contains("ci wait --run 77"), "{r}");
+    }
+
+    #[test]
+    fn a_task_path_elsewhere_in_the_command_is_not_the_loops_target() {
+        let r = remedy_of("tail /tmp/claude/tasks/a.output; until curl -sf $URL; do sleep 5; done");
+        assert!(r.starts_with("Run the same wait"), "{r}");
+    }
+
+    #[test]
+    fn the_task_variable_must_be_the_one_the_loop_uses() {
+        for loop_uses in ["$URL", "\"$FILE\""] {
+            let r = remedy_of(&format!(
+                "F=/tmp/claude/tasks/a.output; until curl -sf {loop_uses}; do sleep 5; done"
+            ));
+            assert!(r.starts_with("Run the same wait"), "{r}");
+        }
+        let r =
+            remedy_of("F=/tmp/claude/tasks/a.output; until grep -q rc= \"${F}\"; do sleep 5; done");
+        assert!(r.contains("completion notice"), "{r}");
+    }
+
+    #[test]
+    fn an_ownerless_wait_keeps_the_background_advice() {
+        let r = remedy_of("until curl -sf http://localhost:3000/health; do sleep 5; done");
+        assert!(
+            r.starts_with("Run the same wait with `run_in_background: true`"),
+            "{r}"
+        );
     }
 
     #[test]

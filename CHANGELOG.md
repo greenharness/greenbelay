@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+minor: `foreground-poll` names the verb for what the loop waits on, read from the loop's text: `greengate ci wait --pr N | --run ID | --sha S`, `relais wait run <id>`, `relais programme wait`, `greengate land --wait`, `greengate slot run --wait`; a loop over a Claude task's `.output` file is told the completion notice arrives on its own; any other wait keeps the background advice. It names, it does not rewrite (bounded-waits t07).
+
 minor: `heavy-build-unqueued` advises `<gate> slot run --detach -- <cmd>` (queue as a background worker, log path printed, exit 0) after a ceiling (exit 75) and on a heavy `slot run --now` (follow-ups t74); `--detach` only to a gate at greengate 6.16 or newer.
 
 ## v6.34.0
