@@ -100,6 +100,10 @@ pub struct PatchKey {
     /// holds when only markdown under `docs/programmes/` changed.
     pub records: Option<String>,
     pub rules: String,
+    /// [`rules_other_fingerprint`]: a profile pass carries over a changed
+    /// `rules` only when this is unchanged and the rules the seat judges in
+    /// full are too (ADR-0118). `None` when git cannot answer: no such carry.
+    pub rules_other: Option<String>,
 }
 
 impl PatchKey {
@@ -393,6 +397,20 @@ pub fn branch_patch(repo: &Path, merge_base: &str, pushed: &str) -> Result<Strin
 
 /// The sha256 of the rule files' entries in `rev`'s tree.
 pub fn rules_fingerprint(repo: &Path, rev: &str) -> Result<String, String> {
+    rule_files_fingerprint(repo, rev, true)
+}
+
+/// The fleet packs a repository vendors: a pack refresh moves only these.
+const RULE_PACKS: &[u8] = b".adr/packs/";
+
+/// [`rules_fingerprint`] without the vendored packs (ADR-0118): what a
+/// profile's judged carry needs unchanged, since a seat reads AGENTS.md,
+/// CLAUDE.md, `.claude/` and the repository's own records whole.
+pub fn rules_other_fingerprint(repo: &Path, rev: &str) -> Result<String, String> {
+    rule_files_fingerprint(repo, rev, false)
+}
+
+fn rule_files_fingerprint(repo: &Path, rev: &str, packs: bool) -> Result<String, String> {
     let spec = format!("{rev}^{{tree}}");
     let entries = git::ls_tree_entries(repo, &spec)
         .map_err(|e| format!("git could not be run in {}: {e}", repo.display()))?
@@ -404,7 +422,9 @@ pub fn rules_fingerprint(repo: &Path, rev: &str) -> Result<String, String> {
             .position(|c| *c == b'\t')
             .map(|i| &entry[i + 1..])
             .unwrap_or(&entry[..]);
-        if RULE_FILES.contains(&path) || RULE_DIRS.iter().any(|d| path.starts_with(d)) {
+        if (RULE_FILES.contains(&path) || RULE_DIRS.iter().any(|d| path.starts_with(d)))
+            && (packs || !path.starts_with(RULE_PACKS))
+        {
             bytes.extend_from_slice(&entry);
             bytes.push(0);
         }
@@ -420,6 +440,7 @@ pub fn patch_key(repo: &Path, merge_base: &str, pushed: &str) -> Result<PatchKey
         notes: notes_patch(repo, merge_base, pushed).ok().flatten(), // a notes key git cannot compute is a clean miss, never a carry
         records: records_patch(repo, merge_base, pushed).ok().flatten(), // likewise for the records key
         rules: rules_fingerprint(repo, pushed)?,
+        rules_other: rules_other_fingerprint(repo, pushed).ok(), // none: no judged carry, a clean miss
     })
 }
 
@@ -1251,26 +1272,68 @@ fn remember_profile(
     write_profile_pass(&profile_pass_file(profile, repo, sha)?, &body)
 }
 
-/// A profile's pass remembered for this patch: verdict, tree, and the key
-/// it was found under, exact first.
+/// A profile pass found under a patch key.
+struct PatchHit {
+    verdict: String,
+    tree: String,
+    kind: PatchMatch,
+    /// The rule files moved since the review, and the rules this seat
+    /// judges in full did not (ADR-0118).
+    rules_moved: bool,
+}
+
+/// A profile's pass remembered for this patch, exact first. An exact
+/// `rules` match under any key wins; only then may a record whose rules
+/// moved carry, when nothing outside the vendored packs moved and the
+/// seat's judged rules, `judged_now()`, equal what it recorded. A record
+/// without `judged` or `rules_other` needs the exact match.
 fn remembered_profile_patch(
     profile: &str,
     repo: &str,
     key: &PatchKey,
-) -> Option<(String, String, PatchMatch)> {
-    key.ids().find_map(|(id, kind)| {
+    judged_now: &dyn Fn() -> Option<String>,
+) -> Option<PatchHit> {
+    let record = |id: &str, kind: PatchMatch| -> Option<serde_json::Value> {
         let file = profile_patch_file(profile, repo, id, kind)?;
-        let record: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
-        if record.get("rules")?.as_str()? != key.rules {
+        serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()
+    };
+    let hit = |record: &serde_json::Value, kind, rules_moved| {
+        Some(PatchHit {
+            verdict: record.get("verdict")?.as_str()?.to_string(),
+            tree: record.get("tree")?.as_str()?.to_string(),
+            kind,
+            rules_moved,
+        })
+    };
+    let exact = key.ids().find_map(|(id, kind)| {
+        let r = record(id, kind)?;
+        (r.get("rules")?.as_str()? == key.rules)
+            .then(|| hit(&r, kind, false))
+            .flatten()
+    });
+    if exact.is_some() {
+        return exact;
+    }
+    let other = key.rules_other.as_deref()?;
+    let mut now: Option<Option<String>> = None; // greentopo runs at most once
+    key.ids().find_map(|(id, kind)| {
+        let r = record(id, kind)?;
+        if r.get("rules_other")?.as_str()? != other {
             return None;
         }
-        Some((
-            record.get("verdict")?.as_str()?.to_string(),
-            record.get("tree")?.as_str()?.to_string(),
-            kind,
-        ))
+        let filed = r.get("judged")?.as_str()?;
+        let now = now.get_or_insert_with(judged_now).as_deref()?;
+        (filed == now).then(|| hit(&r, kind, true)).flatten()
     })
+}
+
+/// The sha256 of the rules `role` reads in full, from the `greentopo rules`
+/// JSON: what a profile pass records as `judged`. The index lines the seat
+/// also sees are deliberately outside it (ADR-0118).
+fn judged_sha(rules_json: &[u8], role: &str) -> Option<String> {
+    crate::code_review::judge_section(rules_json, role)
+        .ok()
+        .map(|section| crate::review_brief::sha_of(section.as_bytes()))
 }
 
 fn remember_profile_patch(
@@ -1280,25 +1343,29 @@ fn remember_profile_patch(
     tree: &str,
     verdict: &str,
     filing: Filing,
+    judged: Option<&str>,
 ) -> Option<()> {
     for (id, kind) in key.ids() {
         let file = profile_patch_file(profile, repo, id, kind)?;
         if filing.refile == Refile::Missing && file.exists() {
             continue;
         }
-        write_profile_pass(
-            &file,
-            &serde_json::json!({
-                "repo": repo,
-                "patch": id,
-                "rules": key.rules,
-                "tree": tree,
-                "profile": profile,
-                "verdict": verdict,
-                "agent": crate::code_review::agent_for(profile)?.0,
-                "how": filing.how,
-            }),
-        )?;
+        let mut body = serde_json::json!({
+            "repo": repo,
+            "patch": id,
+            "rules": key.rules,
+            "tree": tree,
+            "profile": profile,
+            "verdict": verdict,
+            "agent": crate::code_review::agent_for(profile)?.0,
+            "how": filing.how,
+        });
+        // Both or neither, in the same single write as `rules`.
+        if let (Some(judged), Some(other)) = (judged, key.rules_other.as_deref()) {
+            body["judged"] = judged.into();
+            body["rules_other"] = other.into();
+        }
+        write_profile_pass(&file, &body)?;
     }
     Some(())
 }
@@ -1651,6 +1718,7 @@ impl ProfileGate<'_> {
         basis: Option<&Basis>,
         branch: &[(String, String)],
         reviews: &dyn Fn() -> &'r [ProfileReview],
+        judged: &dyn Fn() -> Option<String>,
     ) -> Standing {
         let (name, tree) = (self.name, self.tree);
         if let Some(verdict) = remembered_profile(profile, name, tree) {
@@ -1665,6 +1733,9 @@ impl ProfileGate<'_> {
                         how: "tree",
                         refile: Refile::Missing,
                     },
+                    // Not a fresh review here: `judged` is recorded only when
+                    // the review that read those rules is filed.
+                    None,
                 );
             }
             return Standing::Passed(
@@ -1672,16 +1743,43 @@ impl ProfileGate<'_> {
                 remembered_read(profile, name, tree),
             );
         }
-        if let Some((verdict, old_tree, kind)) = self
+        if let Some(PatchHit {
+            verdict,
+            tree: old_tree,
+            kind,
+            rules_moved,
+        }) = self
             .key
-            .and_then(|key| remembered_profile_patch(profile, name, key))
+            .and_then(|key| remembered_profile_patch(profile, name, key, judged))
         {
+            if rules_moved {
+                note(
+                    if verdict == "overruled" {
+                        "overruled-by-patch-rules-moved"
+                    } else {
+                        "reviewed-by-patch-rules-moved"
+                    },
+                    "-",
+                    name,
+                    &format!(
+                        "tree={} profile={profile} standing=carried-judged-rules-unchanged {} {}",
+                        short(tree),
+                        kind.how(),
+                        short(&old_tree)
+                    ),
+                );
+            }
             remember_profile(
                 profile,
                 name,
                 tree,
                 &verdict,
-                &format!("{} {}", kind.how(), short(&old_tree)),
+                &format!(
+                    "{} {}{}",
+                    kind.how(),
+                    short(&old_tree),
+                    if rules_moved { " rules-moved" } else { "" }
+                ),
                 // The review read `old_tree`, not this one: no commit here
                 // is what it read, so this pass cannot carry.
                 &old_tree,
@@ -1755,6 +1853,7 @@ impl ProfileGate<'_> {
                             how: "transcript",
                             refile: Refile::All,
                         },
+                        judged().as_deref(),
                     );
                 }
                 remember_branch(
@@ -1864,8 +1963,25 @@ impl ProfileGate<'_> {
         let mut missing_roles: Vec<&str> = Vec::new();
         let mut reworked: Vec<String> = Vec::new();
         let mut passed: Vec<ProfileVerdict> = Vec::new();
+        // The code rules, read once for every profile and only when a fresh
+        // review is filed or a judged carry is tried (ADR-0118). A greentopo
+        // that fails gives no `judged`: no carry, a clean miss.
+        let rules_json: std::cell::OnceCell<Option<Vec<u8>>> = std::cell::OnceCell::new();
         for profile in &declared.profiles {
-            match self.standing(profile, &declared, basis.as_ref(), &branch, &reviews) {
+            let judged = || -> Option<String> {
+                let json = rules_json
+                    .get_or_init(|| crate::review_brief::rules(self.repo).ok().map(|r| r.json))
+                    .as_deref()?;
+                judged_sha(json, profile)
+            };
+            match self.standing(
+                profile,
+                &declared,
+                basis.as_ref(),
+                &branch,
+                &reviews,
+                &judged,
+            ) {
                 Standing::Passed(how, content) => passed.push(ProfileVerdict {
                     role: profile.clone(),
                     how,

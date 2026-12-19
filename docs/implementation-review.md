@@ -306,6 +306,23 @@ rollout reads before the check may deny), `rules-missing` when its prompt had
 no rules line, `rules-stale` when the rules changed since, `rules-unknown`
 when the pass predates the stored sha or `greentopo` could not answer.
 
+Every outcome a review's carry writes, old and new, in one table. A carry
+is silent on stdout and stderr: the journal is the only place to see it.
+
+| outcome | for | the pass held because |
+|---|---|---|
+| `reviewed` | implementation review | the pushed tree was reviewed, or remembered by tree |
+| `reviewed-by-patch` | implementation review | the same branch patch and rules (ADR-0034) |
+| `reviewed-by-patch-notes-moved` | implementation review | only the root `CHANGELOG.md`'s context moved (ADR-0059) |
+| `reviewed-by-patch-records-moved` | implementation review | only markdown under `docs/programmes/` moved (ADR-0118) |
+| `reviewed-by-patch-rules-moved` | a code-review profile | the rules moved, but not those the seat judges nor any rule file outside `.adr/packs/` (ADR-0118) |
+| `overruled`, `overruled-by-patch`, `overruled-by-patch-notes-moved`, `overruled-by-patch-records-moved`, `overruled-by-patch-rules-moved` | the same | the same, for a person's overrule |
+| `profile-carried` | a code-review profile | an earlier commit of the branch was approved (ADR-0052) |
+
+`reviewed-by-patch-rules-moved` is a note beside the push's decision line,
+one per carried profile, with the excerpt `tree=<12 hex> profile=<role>
+standing=carried-judged-rules-unchanged <how> <12 hex of the reviewed tree>`.
+
 A third line, `candidates-checked`, records what the review did with the
 candidates greenspotter listed. Its excerpt is `tree=<12 hex> review=<...>`:
 `candidates-ruled n=<n>` when every listed id has a ruling,
@@ -451,6 +468,26 @@ read through its canonical file under the plan root (3.14.0). A canonical file o
 journalled (`profiles-unreadable`) otherwise. A plan with no section, or a
 repository line `none — …`, requires the implementation review alone; a
 plan with no section journals `undeclared-profiles`.
+
+### A profile pass over changed rules
+
+A profile pass is filed under the patch keys like the implementation
+review's. It also records `judged`, the sha256 of the brief's `## Judge
+rules for <role>` section (the rules that seat reads in full), and
+`rules_other`, the fingerprint of the rule files outside `.adr/packs/`
+(ADR-0118). Both are written only when a fresh review is filed, in the same
+single write as `rules`.
+
+At a push, an exact `rules` match under any key is tried first. Only then
+does a record whose `rules` differ carry, when its `rules_other` equals the
+push's and its `judged` equals the seat's judged rules now, computed from
+one `greentopo rules` run for every profile of the push. A pack refresh that
+adds or changes a rule the seat sees only as an index line therefore keeps
+its pass, journalled `reviewed-by-patch-rules-moved`; the pass file's `how`
+ends in ` rules-moved`. A changed judged rule, any change to AGENTS.md,
+CLAUDE.md, `.adr.yaml`, `.claude/` or `.adr/` outside `packs/`, a record
+without `judged`, and a greentopo that fails are each a miss. The
+implementation review reads every rule in full and never carries this way.
 
 ### A copy of a reviewed block
 

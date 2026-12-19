@@ -4467,6 +4467,169 @@ fn a_profile_pass_survives_a_rebase_that_only_moves_changelog_context() {
     );
 }
 
+// ------------------------------------- judged-rules carry (ADR-0118)
+
+/// Code rules as `greentopo rules --json` prints them: `backend` judges
+/// `x.judged`, whose statement is `judged`; with `index`, `unix` also judges
+/// `y.index`, a rule backend sees only as an index line.
+#[cfg(unix)]
+fn rules_json(judged: &str, index: bool) -> String {
+    let rule = |id: &str, statement: &str, role: &str| {
+        format!(
+            r#"{{"id":"{id}","statement":"{statement}","body":"**Checked by:** judge\n\n**Reviewed by:** {role}\n"}}"#
+        )
+    };
+    let mut rules = vec![rule("x.judged", judged, "backend")];
+    if index {
+        rules.push(rule("y.index", "other", "unix"));
+    }
+    format!(r#"{{"rules":[{}]}}"#, rules.join(","))
+}
+
+/// A pack refresh on `main`: the rules fingerprint moves, nothing else.
+#[cfg(unix)]
+const PACK: &[(&str, &str)] = &[(".adr/packs/decisions.pack", "refreshed\n")];
+
+/// `feat/x`'s backend pass, filed while greentopo printed `before`; then
+/// `main` gains `moved`, the branch is rebased onto it, `extra` is committed
+/// on top (when not empty), greentopo prints `now`, and the new tree is
+/// pushed with its own implementation review.
+#[cfg(unix)]
+fn profile_after_rules_moved(
+    name: &str,
+    before: &str,
+    moved: &[(&str, &str)],
+    extra: &[(&str, &str)],
+    now: &str,
+) -> (World, PathBuf, Said) {
+    let w = World::new(name);
+    let repo = w.repo("app");
+    w.fake_greentopo(before);
+    pushed_at_a(&w, &repo, "Verdict: approve");
+    advance_main_and_rebase(&w, &repo, moved);
+    if !extra.is_empty() {
+        w.commit(&repo, extra);
+    }
+    w.fake_greentopo(now);
+    // implementation-review reads every rule in full: it never carries.
+    assert_ne!(w.push(&repo, "s1", None), Said::Silent);
+    let mut t = Transcript::default();
+    t.review(
+        &w,
+        AGENT,
+        &w.block(&repo),
+        "Verdict: approve",
+        Done::Foreground,
+    );
+    let transcript = w.transcript("b", &t);
+    let said = w.push(&repo, "s2", Some(&transcript));
+    (w, repo, said)
+}
+
+#[cfg(unix)]
+fn rules_moved_lines(w: &World) -> Vec<String> {
+    w.journal()
+        .into_iter()
+        .filter(|l| l.contains("by-patch-rules-moved"))
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_profile_pass_survives_a_rule_change_outside_what_it_judges() {
+    let (w, repo, said) = profile_after_rules_moved(
+        "judged-carry",
+        &rules_json("judged", false),
+        PACK,
+        &[],
+        &rules_json("judged", true),
+    );
+    assert_eq!(said, Said::Silent);
+    let lines = rules_moved_lines(&w);
+    assert!(
+        lines.len() == 1
+            && lines[0].contains(" reviewed-by-patch-rules-moved ")
+            && lines[0].contains("profile=backend")
+            && lines[0].contains("standing=carried-judged-rules-unchanged patch "),
+        "{lines:?}"
+    );
+    let pass = profile_pass_file(&w, "backend", "app", &w.tree(&repo));
+    let record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&pass).unwrap()).unwrap();
+    let how = record["how"].as_str().unwrap();
+    assert!(
+        how.starts_with("patch ") && how.ends_with(" rules-moved"),
+        "{record}"
+    );
+
+    // Under the records key too: a ticket edit after the review.
+    let (w, _, said) = profile_after_rules_moved(
+        "judged-records",
+        &rules_json("judged", false),
+        PACK,
+        &[("docs/programmes/t1.md", "# t1\n")],
+        &rules_json("judged", true),
+    );
+    assert_eq!(said, Said::Silent);
+    let lines = rules_moved_lines(&w);
+    assert!(
+        lines.len() == 1
+            && lines[0].contains("standing=carried-judged-rules-unchanged patch-records-moved "),
+        "{lines:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_changed_judged_rule_a_rule_file_or_an_old_pass_needs_a_new_profile_review() {
+    let missing = |said: &Said| advised(said).contains("code-review-backend");
+    // The rule backend judges changed.
+    let (w, _, said) = profile_after_rules_moved(
+        "judged-changed",
+        &rules_json("judged", false),
+        PACK,
+        &[],
+        &rules_json("judged, now stricter", false),
+    );
+    assert!(missing(&said), "{said:?}");
+    assert!(rules_moved_lines(&w).is_empty());
+
+    // AGENTS.md moved beside the pack, judged rules unchanged.
+    let mut files = PACK.to_vec();
+    files.push(("AGENTS.md", "new rules\n"));
+    let (w, _, said) = profile_after_rules_moved(
+        "judged-agents",
+        &rules_json("judged", false),
+        &files,
+        &[],
+        &rules_json("judged", false),
+    );
+    assert!(missing(&said), "{said:?}");
+    assert!(rules_moved_lines(&w).is_empty());
+
+    // A pass filed with no `judged` (greentopo printed no rules then).
+    let (w, _, said) = profile_after_rules_moved(
+        "judged-absent",
+        "abc",
+        PACK,
+        &[],
+        &rules_json("judged", false),
+    );
+    assert!(missing(&said), "{said:?}");
+    assert!(rules_moved_lines(&w).is_empty());
+
+    // greentopo fails at the push: no judged carry, a clean miss.
+    let (w, _, said) = profile_after_rules_moved(
+        "judged-unreadable",
+        &rules_json("judged", false),
+        PACK,
+        &[],
+        "abc",
+    );
+    assert!(missing(&said), "{said:?}");
+    assert!(rules_moved_lines(&w).is_empty());
+}
+
 #[test]
 fn an_approval_from_a_plan_already_merged_does_not_carry() {
     let w = World::new("carry-merged");
