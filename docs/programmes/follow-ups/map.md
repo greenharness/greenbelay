@@ -84,6 +84,8 @@ Reached when no ticket here is open.
 
 ## Handoff
 
+2026-12-19: t65 closed (#561): `worktree start|finish` kill the whole process group of the fetch, the board and the cleanup git calls on a timeout or an interrupt. Filed nothing: its Resolution names no follow-up. Nothing in Not yet specified or Out of scope changed.
+
 2026-12-18: t68 closed (#554): `plan-panel --seats --brief` has one 30 s total deadline; later sources are `unavailable: <source>: total deadline exceeded`. Filed t73 (the hung-stub test relies on `run_bounded_for` to reap the stub's child `sleep`, not re-checked). The `&mut Gaps` out-parameter on `decisions` predates t68 and stays. Nothing in Not yet specified or Out of scope changed.
 
 2026-12-17: filed t72 (a `SendMessage` to a name whose newest relais state record is `ended` is refused or warned about, and `work-overlap` and `greenbelay board` stop listing it as live), the follow-up of relais PR #1167 (ticket t54 of its fleet-orchestrator programme) that its Resolution left unfiled. Nothing in Not yet specified or Out of scope changed.
