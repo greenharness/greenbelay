@@ -121,8 +121,9 @@ command uses, and reads greengate's refusal reason.
 
 ## Verification
 
-Observed at F2 on 97f9ee4f (tests named; `land.rs` tests are
-`land::tests::*`, the hook tests are in `tests/implementation_review.rs`).
+Observed at F2 on 97f9ee4f, and again on 364bac56 after the rebase onto
+main (tests named; `land.rs` tests are `land::tests::*`, the hook tests are
+in `tests/implementation_review.rs`).
 
 - Unit, `read_answer`: refused with `pushed` and `dst` → `Would`; refused
   without them → `Refused`; the `greengate: land: ` and `amont: land: `
@@ -170,9 +171,9 @@ Observed at F2 on 97f9ee4f (tests named; `land.rs` tests are
 
 ## Implementation review
 
-- implementation-review: approve-with-changes, Delta approve-with-changes; round-1 code findings fixed, the Delta's two plan-only findings fixed here (71k+53k, 66+49 s).
-- backend: approve-with-changes, Delta approve; tautological record test replaced by an end-to-end hook test (41k+33k, 22+9 s).
-- lang:rust: approve-with-changes, Delta approve-with-changes; deliberate: `land-refused=<first word>` for a stderr-only reason, string-keyed fix text and success-only test cleanup (no gate names a push without a JSON `reason`) (55k+33k, 32+8 s).
+- implementation-review: approve-with-changes, Delta approve-with-changes; post-rebase Delta (pack refreshed) approve-with-changes, its ETXTBSY stub finding fixed, confirming Delta approve (71k+53k+71k+30k, 66+49+55+33 s).
+- backend: approve-with-changes, Delta approve, post-rebase approve; tautological record test replaced by an end-to-end hook test (41k+33k+36k, 22+9+15 s).
+- lang:rust: approve-with-changes, Delta and post-rebase approve-with-changes, confirming approve; deliberate: string-keyed refusal kind and `land-refused=<first word>`, `field()` over a typed struct, success-only test cleanup, all in the `RefusalKind` follow-up (55k+33k+35k+18k, 32+8+15+7 s).
 - tui: approve-with-changes, Delta approve; denial names `git rebase <base>`; deliberate: no unit test of the `foreign-tip` line, the reason is untested end to end until greengate's Phase 3 (38k+32k, 21+7 s).
 
 ## Decision log
