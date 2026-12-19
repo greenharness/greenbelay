@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit 35c8cf6cd83109616fa9f8baca7f99d252f81b5a
+tree 72b1c0e9dc779cbad89afca440ef29e0079b9b08
+canon 34916bee9a77184582765f61a3cf9cbabe0b818b
+patch 82270b9d9049845897251c73a3b939f50fd246b9
+plan docs/plans/2026-12-18-guard-judges-conditional-land-refusals.md 92ef59470c8b6537817a276cfd36dab5ddfd84e197e1458c29f567d26ac1a8f2
+review reviewed a62e10696ba84813dd9139bbfba98f3918d910f32d28135e8c2be09127481df8
+code-review backend carried 5f7873fe67efa638e4555ff9aefe3b24510f8fad38b308773938ca554e357492
+code-review lang:rust carried 0d4d772a60521ec09723dd0f94c0dbfdc673335e41a669fa9357f743bce84e76
+preview not-required
+producer greenbelay 6.34.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABA8JFuxA6NmMVTL+e5H4ZpE6kQi6FsBI9VWINyCJA0ff
+3YrfcTNB+gOXDao2ChiHkDaZWi0m7opiB3VUaTnb0hAg==
+-----END SSH SIGNATURE-----
