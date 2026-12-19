@@ -427,7 +427,7 @@ fn ruling_line(line: &str) -> Option<Ruling> {
 
 /// The directory the ruling files live in, whether or not it exists yet.
 pub fn rulings_dir() -> std::io::Result<std::path::PathBuf> {
-    journal::dir()
+    let dir = journal::dir()
         .map(|dir| dir.join(RULINGS_DIR))
         .ok_or_else(|| {
             std::io::Error::other(concat!(
@@ -435,7 +435,9 @@ pub fn rulings_dir() -> std::io::Result<std::path::PathBuf> {
                 greenbelay_guard::bin!(),
                 " config directory"
             ))
-        })
+        })?;
+    // A relative `CLAUDE_CONFIG_DIR` still names absolute files.
+    std::path::absolute(dir)
 }
 
 /// The ruling files that exist (`<repo>.jsonl`, regular files), sorted by

@@ -382,7 +382,7 @@ the config directory itself: one path per line, sorted (JSON:
 greenspotter's; pass the paths to `greenspotter learn --from`), prints nothing
 and exits 0 when there are none, exits 1 when the directory cannot be listed
 and 2 on an unknown argument. The line form does not escape a path that holds
-a newline; `--json` does, though a name that is not UTF-8 is converted lossily.
+a newline; `--json` does. A name that is not UTF-8 is written as its raw bytes in the line form, and `--json`, which cannot hold it, exits 1 naming the file. Paths are absolute even under a relative `CLAUDE_CONFIG_DIR`; a bare `--` ends the options.
 
 A repository with no `.adr.yaml` gets a brief with no RULES line and a
 `# Code rules` section saying that no decided code rules apply (stderr says
