@@ -169,11 +169,22 @@ pub fn shape(parsed: &Parsed, cmd: &Simple, background: bool) -> Result<(), &'st
     Ok(())
 }
 
-/// Is this land clause forced (`--force` or `-f`)? The one predicate the
-/// dry run's force mode is read with: a forced land can push what a plain one
-/// is refused, so the dry run is asked in the mode the land runs in.
-pub fn is_forced(cmd: &Simple) -> bool {
-    cmd.has_flag("--force") || cmd.has_flag("-f")
+/// The force mode a land runs in, and so the mode its dry run is asked in:
+/// a forced land can push what a plain one is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LandMode {
+    Plain,
+    /// `--force` or `-f`.
+    Forced,
+}
+
+/// The mode of this land clause: the one predicate for `--force` and `-f`.
+pub fn mode_of(cmd: &Simple) -> LandMode {
+    if cmd.has_flag("--force") || cmd.has_flag("-f") {
+        LandMode::Forced
+    } else {
+        LandMode::Plain
+    }
 }
 
 /// A tag name the land can be judged by: not empty, not a flag, and nothing
@@ -205,38 +216,48 @@ pub struct Landing {
     /// The gate's refusal of this land, when its dry run refused it yet named
     /// a push: the refusal depends on remote state the real land re-reads, so
     /// the land may still publish `pushed`.
-    pub refused: Option<String>,
+    pub refused: Option<Refusal>,
+}
+
+/// Why the gate's dry run refused a land that still names a push.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    /// The JSON `reason` (`behind-base`, `foreign-tip`), else the gate's
+    /// stderr line.
+    pub reason: String,
+    /// The base the branch is behind (`origin/main`), when the gate names it.
+    pub base: Option<String>,
 }
 
 /// The dry-run for a land that runs in `dir`, of `tag` when it names one.
-/// Asked once per directory and tag per hook process: the implementation
-/// review, the preview and the pre-push record all resolve the same land.
-/// `program` is the gate the clause names (`amont` or `greengate`): the
-/// dry-run asks that binary, the one that will push, never the other name.
-/// `force` is the land's `--force` mode, asked of the gate as such; a tag
-/// land is never forced, so it is cleared and a tag has one memo entry.
-pub fn dry_run(program: &str, dir: &Path, tag: Option<&str>, force: bool) -> Answer {
-    type Key = (String, PathBuf, Option<String>, bool);
+/// Asked once per directory, tag and mode per hook process: the
+/// implementation review, the preview and the pre-push record all resolve the
+/// same land. `program` is the gate the clause names (`amont` or
+/// `greengate`): the dry-run asks that binary, the one that will push, never
+/// the other name. A tag land is never forced, so its mode is read as plain
+/// and a tag has one memo entry.
+pub fn dry_run(program: &str, dir: &Path, tag: Option<&str>, mode: LandMode) -> Answer {
+    type Key = (String, PathBuf, Option<String>, LandMode);
     static MEMO: OnceLock<Mutex<HashMap<Key, Answer>>> = OnceLock::new();
     let memo = MEMO.get_or_init(Default::default);
-    let force = force && tag.is_none();
+    let mode = if tag.is_some() { LandMode::Plain } else { mode };
     let key = (
         program.to_string(),
         dir.to_path_buf(),
         tag.map(str::to_string),
-        force,
+        mode,
     );
     if let Some(a) = memo.lock().unwrap_or_else(|p| p.into_inner()).get(&key) {
         return a.clone();
     }
-    let answer = ask(program, dir, tag, force);
+    let answer = ask(program, dir, tag, mode);
     memo.lock()
         .unwrap_or_else(|p| p.into_inner())
         .insert(key, answer.clone());
     answer
 }
 
-fn ask(program: &str, dir: &Path, tag: Option<&str>, force: bool) -> Answer {
+fn ask(program: &str, dir: &Path, tag: Option<&str>, mode: LandMode) -> Answer {
     if !dir.is_dir() {
         return Answer::Unknown("the land's directory does not exist");
     }
@@ -245,7 +266,7 @@ fn ask(program: &str, dir: &Path, tag: Option<&str>, force: bool) -> Answer {
         args.push("--tag");
         args.push(name);
     }
-    if force {
+    if mode == LandMode::Forced {
         args.push("--force");
     }
     let Ok(mut child) = Command::new(program)
@@ -336,39 +357,43 @@ pub fn read_answer(code: Option<i32>, stdout: &str, stderr: &str) -> Answer {
             Answer::Would(landing)
         }
         (Some(1), "refused") => {
-            let why = {
-                let reason = field("reason");
-                if reason.is_empty() {
-                    stderr
-                        .lines()
-                        .find_map(|l| {
-                            l.strip_prefix("greengate: land: ")
-                                .or_else(|| l.strip_prefix("amont: land: "))
-                        })
-                        .unwrap_or("the gate refuses this land")
-                        .to_string()
-                } else {
-                    reason
-                }
-            };
-            let landing = Landing {
-                branch: field("branch"),
-                remote: field("remote"),
-                pushed: field("pushed"),
-                dst: field("dst"),
-                receipt_dir: PathBuf::from(field("receipt_dir")),
-                refused: Some(why.clone()),
+            let reason = match field("reason") {
+                from_json if !from_json.is_empty() => from_json,
+                _ => stderr
+                    .lines()
+                    .find_map(|l| {
+                        l.strip_prefix("greengate: land: ")
+                            .or_else(|| l.strip_prefix("amont: land: "))
+                    })
+                    .unwrap_or("the gate refuses this land")
+                    .to_string(),
             };
             // A refusal that names a push may not hold at the real land
             // (its base fetch can fail, `--force` lifts a foreign tip), so it
-            // is judged; one that names none publishes nothing.
-            if landing.pushed.is_empty()
-                || landing.remote.is_empty()
-                || !landing.dst.starts_with("refs/heads/")
+            // is judged; one that names none publishes nothing. The branch is
+            // required too: the land-retry record is keyed on it.
+            let (branch, remote, pushed, dst) = (
+                field("branch"),
+                field("remote"),
+                field("pushed"),
+                field("dst"),
+            );
+            if branch.is_empty()
+                || remote.is_empty()
+                || pushed.is_empty()
+                || !dst.starts_with("refs/heads/")
             {
-                return Answer::Refused(why);
+                return Answer::Refused(reason);
             }
-            Answer::Would(landing)
+            let base = Some(field("base")).filter(|b| !b.is_empty());
+            Answer::Would(Landing {
+                branch,
+                remote,
+                pushed,
+                dst,
+                receipt_dir: PathBuf::from(field("receipt_dir")),
+                refused: Some(Refusal { reason, base }),
+            })
         }
         _ => {
             Answer::Unknown("the gate's `land --dry-run` gave an answer this version does not know")
@@ -446,7 +471,7 @@ mod tests {
         let program = "greenbelay-test-no-such-gate";
         let dir = std::env::temp_dir();
         assert_eq!(
-            dry_run(program, &dir, None, false),
+            dry_run(program, &dir, None, LandMode::Plain),
             Answer::Unknown(
                 "the gate (amont or greengate) is not installed, so what a land would push cannot be read"
             )
@@ -619,14 +644,36 @@ mod tests {
         );
     }
 
-    const BEHIND: &str = r#"{"branch":"feat","remote":"origin","push_url":"u","pushed":"abc123","dst":"refs/heads/feat","ref":"refs/heads/feat","retried":false,"status":"refused","reason":"behind-base","base":"origin/main","behind":3,"conflicts":null,"carry":null,"next":"rebase","base_check":"fetched","receipt_dir":"/r/.git/greengate/land","lease":false}"#;
+    // greengate's dry-run shapes, field for field from its plan
+    // `docs/plans/2026-12-18-land-refuses-branch-behind-base.md` (Behaviour:
+    // "Behind", "Up to date", "The re-land"); greengate's own fixture lands
+    // with its Phase 2, after this guard ships.
+    const BEHIND: &str = r#"{"branch":"feat","remote":"origin","push_url":"u","pushed":"abc123","dst":"refs/heads/feat","ref":"refs/heads/feat","retried":false,"status":"refused","reason":"behind-base","base":"origin/main","behind":3,"conflicts":["docs/programmes/follow-ups/map.md"],"carry":"unknown","next":["git rebase origin/main","greengate land --force"],"receipt_dir":"/r/.git/greengate/land","lease":false}"#;
+    const SKIPPED: &str = r#"{"branch":"feat","remote":"origin","push_url":"u","pushed":"abc123","dst":"refs/heads/feat","ref":"refs/heads/feat","retried":false,"status":"would-land","behind":null,"carry":"unknown","base_check":"skipped","base_check_reason":"no base","receipt_dir":"/r/.git/greengate/land","lease":false}"#;
+    const REBASED: &str = r#"{"branch":"feat","remote":"origin","push_url":"u","pushed":"abc123","dst":"refs/heads/feat","ref":"refs/heads/feat","retried":false,"status":"would-land","base":"origin/main","behind":0,"conflicts":[],"carry":"yes","receipt_dir":"/r/.git/greengate/land","lease":true,"lease_reason":"rebased"}"#;
+
+    fn refusal(answer: Answer) -> Refusal {
+        match answer {
+            Answer::Would(Landing {
+                refused: Some(r), ..
+            }) => r,
+            other => panic!("a judged refusal, got {other:?}"),
+        }
+    }
 
     #[test]
     fn a_refusal_that_names_a_push_is_judged_with_its_reason() {
         match read_answer(Some(1), BEHIND, "") {
             Answer::Would(l) => {
-                assert_eq!(l.refused.as_deref(), Some("behind-base"));
+                assert_eq!(
+                    l.refused,
+                    Some(Refusal {
+                        reason: "behind-base".into(),
+                        base: Some("origin/main".into())
+                    })
+                );
                 assert_eq!(l.pushed, "abc123");
+                assert_eq!(l.branch, "feat");
             }
             other => panic!("{other:?}"),
         }
@@ -637,11 +684,16 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_without_a_push_or_remote_stays_refused() {
+    fn a_refusal_without_a_push_remote_or_branch_stays_refused() {
         let no_pushed = BEHIND.replace(r#""pushed":"abc123""#, r#""pushed":"""#);
         let no_remote = BEHIND.replace(r#""remote":"origin""#, r#""remote":"""#);
-        for out in [no_pushed, no_remote] {
-            assert!(matches!(read_answer(Some(1), &out, ""), Answer::Refused(_)));
+        let no_branch = BEHIND.replace(r#""branch":"feat""#, r#""branch":"""#);
+        let a_tag = BEHIND.replace(r#""dst":"refs/heads/feat""#, r#""dst":"refs/tags/v1""#);
+        for out in [no_pushed, no_remote, no_branch, a_tag] {
+            assert!(
+                matches!(read_answer(Some(1), &out, ""), Answer::Refused(_)),
+                "{out}"
+            );
         }
         let protected = r#"{"branch":"main","remote":"origin","pushed":"","dst":"refs/heads/main","status":"refused"}"#;
         assert!(matches!(
@@ -653,48 +705,54 @@ mod tests {
     #[test]
     fn the_reason_comes_from_json_then_either_stderr_prefix() {
         let bare = BEHIND.replace(r#""reason":"behind-base","#, "");
-        let reason = |err: &str| match read_answer(Some(1), &bare, err) {
-            Answer::Would(l) => l.refused.unwrap(),
-            other => panic!("{other:?}"),
-        };
+        let reason = |err: &str| refusal(read_answer(Some(1), &bare, err)).reason;
         assert_eq!(reason("greengate: land: why one\n"), "why one");
         assert_eq!(reason("amont: land: why two\n"), "why two");
         assert_eq!(reason(""), "the gate refuses this land");
-        match read_answer(Some(1), BEHIND, "greengate: land: other\n") {
-            Answer::Would(l) => assert_eq!(l.refused.as_deref(), Some("behind-base")),
-            other => panic!("{other:?}"),
+        let from_json = refusal(read_answer(Some(1), BEHIND, "greengate: land: other\n"));
+        assert_eq!(from_json.reason, "behind-base");
+    }
+
+    #[test]
+    fn greengates_skipped_and_rebased_shapes_and_unknown_fields_parse() {
+        let future = BEHIND.replace(r#""behind":3"#, r#""behind":null,"future":{"a":1}"#);
+        assert_eq!(
+            refusal(read_answer(Some(1), &future, "")).reason,
+            "behind-base"
+        );
+        for out in [SKIPPED, REBASED] {
+            match read_answer(Some(0), out, "") {
+                Answer::Would(l) => assert_eq!((l.pushed.as_str(), l.refused), ("abc123", None)),
+                other => panic!("{out}: {other:?}"),
+            }
         }
     }
 
     #[test]
-    fn a_null_behind_and_unknown_fields_parse() {
-        let out = BEHIND.replace(r#""behind":3"#, r#""behind":null,"future":{"a":1}"#);
-        assert!(matches!(read_answer(Some(1), &out, ""), Answer::Would(_)));
-    }
-
-    #[test]
     fn short_and_long_force_are_both_read() {
+        let mode = |cmd: &str| {
+            let parsed = lex(cmd);
+            let land = parsed.judgeable().find(|c| is_land(c)).unwrap();
+            mode_of(land)
+        };
         for cmd in [
             "amont land -f",
             "amont land --force",
             "amont land -f --json",
         ] {
             assert_eq!(read(cmd, false), Ok(()), "{cmd}");
-            let parsed = lex(cmd);
-            let land = parsed.judgeable().find(|c| is_land(c)).unwrap();
-            assert!(is_forced(land), "{cmd}");
+            assert_eq!(mode(cmd), LandMode::Forced, "{cmd}");
         }
         assert!(read("amont land --tag v1 -f", false).is_err());
-        let parsed = lex("amont land");
-        assert!(!is_forced(parsed.judgeable().find(|c| is_land(c)).unwrap()));
+        assert_eq!(mode("amont land"), LandMode::Plain);
     }
 
     #[cfg(unix)]
     #[test]
-    fn force_is_asked_and_memoised_apart() {
+    fn each_mode_is_asked_and_memoised_apart() {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("greenbelay-land-stub-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir); // a leftover of an earlier run, or none
         std::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("calls");
         let stub = dir.join("stub-gate");
@@ -705,11 +763,12 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
         let program = stub.to_str().unwrap();
-        for force in [false, true, false, true] {
-            dry_run(program, &dir, None, force);
+        use LandMode::{Forced, Plain};
+        for mode in [Plain, Forced, Plain, Forced] {
+            dry_run(program, &dir, None, mode);
         }
-        dry_run(program, &dir, Some("v1"), true);
-        dry_run(program, &dir, Some("v1"), false);
+        dry_run(program, &dir, Some("v1"), Forced);
+        dry_run(program, &dir, Some("v1"), Plain);
         let calls = std::fs::read_to_string(&log).unwrap();
         let lines: Vec<&str> = calls.lines().collect();
         assert_eq!(
@@ -720,7 +779,7 @@ mod tests {
                 "land --dry-run --json --tag v1"
             ]
         );
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir); // scratch; a failure above leaves it for the next run
     }
 
     #[test]

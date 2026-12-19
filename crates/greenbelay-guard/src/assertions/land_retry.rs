@@ -378,7 +378,10 @@ mod tests {
             pushed: "aaa".into(),
             dst: "refs/heads/feat".into(),
             receipt_dir: receipt_dir.to_path_buf(),
-            refused: Some("behind-base".into()),
+            refused: Some(crate::land::Refusal {
+                reason: "behind-base".into(),
+                base: Some("origin/main".into()),
+            }),
         }
     }
 
@@ -389,7 +392,7 @@ mod tests {
             .unwrap_or_else(|p| p.into_inner());
         let root =
             std::env::temp_dir().join(format!("greenbelay-retry-rec-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&root); // a leftover of an earlier run, or none
         std::fs::create_dir_all(&root).unwrap();
         let _restore = crate::assertions::test_support::RestoreConfigDir::set(&root);
         let receipts = root.join("receipts");
@@ -398,9 +401,8 @@ mod tests {
         assert_eq!(rec.judged, "aaa");
         assert_eq!(rec.branch, "feat");
         assert_eq!(rec.receipt_dir, receipts);
-        // A hook-denied command never reaches record_land: no record.
-        assert!(crate::push_record::land_judged("call-denied").is_none());
-        // Later, the real land's receipt decides.
+        // Later, the real land's receipt decides. That a denied land writes
+        // no record is shown through the hook, in tests/implementation_review.rs.
         assert!(matches!(
             judge(&rec.judged, "refused", "aaa"),
             Verdict::Held
@@ -409,6 +411,6 @@ mod tests {
             judge(&rec.judged, "landed", "bbb"),
             Verdict::Broken { .. }
         ));
-        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&root); // scratch; a failure above leaves it for the next run
     }
 }

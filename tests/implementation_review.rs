@@ -285,6 +285,26 @@ printf '{"branch":"%s","remote":"origin","push_url":"u","pushed":"%s","dst":"ref
         common::write_fake(&dir.join("amont"), script);
     }
 
+    /// An amont whose dry run refuses every land as `behind-base` yet names
+    /// the push, as greengate's conditional refusals do; each call's
+    /// arguments are kept in `bin/calls`.
+    fn fake_amont_behind(&self) {
+        let dir = self.root.join("bin");
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = format!(
+            r#"#!/bin/sh
+echo "$*" >> '{calls}'
+case "$*" in "land --dry-run --json"|"land --dry-run --json --force") ;; *) exit 2 ;; esac
+b=$(git symbolic-ref --short HEAD) || exit 1
+printf '{{"branch":"%s","remote":"origin","push_url":"u","pushed":"%s","dst":"refs/heads/%s","retried":false,"status":"refused","reason":"behind-base","base":"origin/main","behind":2,"conflicts":[],"carry":"unknown","next":["git rebase origin/main","amont land --force"],"receipt_dir":"%s","lease":false}}\n' "$b" "$(git rev-parse HEAD)" "$b" "$(git rev-parse --absolute-git-dir)/amont/land"
+echo 'amont: land: the branch is 2 commits behind origin/main; a merge would refuse it' >&2
+exit 1
+"#,
+            calls = dir.join("calls").display()
+        );
+        common::write_fake(&dir.join("amont"), &script);
+    }
+
     /// A Bash payload for `stage` with an explicit `tool_use_id`, so a
     /// `PreToolUse` and its `PostToolUse` describe the same call.
     fn bash_event(
@@ -2014,6 +2034,126 @@ fn a_land_that_pushed_what_was_judged_or_nothing_is_not_said_and_a_missing_recor
     let last = land_journal(&w).last().cloned().unwrap_or_default();
     // The journal writes a reason with its spaces as underscores.
     assert!(last.contains("retry-check_skipped"), "{last}");
+}
+
+/// A land whose dry run the gate refuses on remote state (`behind-base`) but
+/// that names a push: the real land may still publish it, so it is judged.
+/// Unreviewed, the denial leads with the refusal and the rebase, and the
+/// denied call keeps no judgement record; reviewed, the land runs, is asked in
+/// its `--force` mode, and its record lets land-retry judge the real land.
+/// (An old-shape refusal, naming no push, stays declined:
+/// `a_land_amont_refuses_is_not_held`.)
+#[test]
+#[cfg(unix)]
+fn a_land_refused_behind_its_base_is_still_judged_and_keeps_its_record() {
+    let w = World::new("land-behind");
+    w.fake_amont_behind();
+    let repo = w.repo("app");
+    let empty = w.transcript("empty", &Transcript::default());
+    w.set_global("greenbelay.implementation-review.stance", "deny");
+    let lands = w.root.join("claude/greenbelay/previews/lands");
+
+    let id = w.id();
+    match w.bash_event(
+        "PreToolUse",
+        &repo,
+        &id,
+        "amont land --json",
+        false,
+        Some(&empty),
+    ) {
+        Said::Deny(text) => {
+            let refusal = text.find("The gate refuses this land: behind-base.");
+            let rebase = text.find("Fix: `git rebase origin/main`, then land again.");
+            let review = text.find("review-brief");
+            match (refusal, rebase, review) {
+                (Some(a), Some(b), Some(c)) => assert!(a < b && b < c, "in order: {text}"),
+                _ => panic!("the refusal, the rebase and the review: {text}"),
+            }
+            let lead_start = refusal.unwrap_or(0);
+            let lead_end = text.find("held until:").expect("the lead's last line");
+            assert!(
+                text[lead_start..lead_end]
+                    .lines()
+                    .all(|l| l.chars().count() <= 80),
+                "the lead is wrapped at 80 columns: {text}"
+            );
+        }
+        other => panic!("an unreviewed behind land must be held, got {other:?}"),
+    }
+    assert!(
+        !lands.join(&id).exists(),
+        "a denied land keeps no judgement record"
+    );
+
+    let mut t = Transcript::default();
+    t.review(
+        &w,
+        AGENT,
+        &w.block(&repo),
+        "Verdict: approve",
+        Done::Foreground,
+    );
+    let reviewed = w.transcript("t", &t);
+    let id = w.id();
+    assert_eq!(
+        w.bash_event(
+            "PreToolUse",
+            &repo,
+            &id,
+            "amont land --force --json",
+            false,
+            Some(&reviewed)
+        ),
+        Said::Silent
+    );
+    let calls = std::fs::read_to_string(w.root.join("bin/calls")).unwrap_or_default();
+    assert!(
+        calls.lines().any(|l| l == "land --dry-run --json --force"),
+        "a forced land is asked in its force mode: {calls}"
+    );
+    assert!(
+        lands.join(&id).exists(),
+        "an allowed conditional land keeps its record"
+    );
+
+    // The real land refused after all: held, nothing published, nothing said.
+    receipt(
+        &repo,
+        "feat/x",
+        &git(&repo, &["rev-parse", "HEAD"]),
+        "refused",
+    );
+    assert_eq!(
+        w.bash_event(
+            "PostToolUseFailure",
+            &repo,
+            &id,
+            "amont land --force --json",
+            false,
+            None
+        ),
+        Said::Silent
+    );
+
+    // A land that pushed another sha than the one judged is said as broken.
+    let id = w.id();
+    w.bash_event(
+        "PreToolUse",
+        &repo,
+        &id,
+        "amont land --json",
+        false,
+        Some(&reviewed),
+    );
+    assert!(lands.join(&id).exists());
+    let other = w.commit(&repo, &[("src/lib.rs", "fn a() { b() }\nfn b() { }\n")]);
+    receipt(&repo, "feat/x", &other, "landed");
+    match w.bash_event("PostToolUse", &repo, &id, "amont land --json", false, None) {
+        Said::Assert(text) => assert!(text.contains(&other[..7]), "{text}"),
+        other => panic!("the unjudged sha must be said, got {other:?}"),
+    }
+    assert!(land_journal(&w).last().unwrap().contains(" broken "));
 }
 
 // ------------------------------------------------- by patch (ADR-0034)

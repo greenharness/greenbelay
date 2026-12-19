@@ -2112,7 +2112,7 @@ pub fn record_before(
                     .unwrap_or_else(|| greenbelay_guard::gate::gate_binary()),
                 &ctx.cwd_at(cmd.at),
                 greenbelay_guard::land::tag_of(cmd).as_deref(),
-                greenbelay_guard::land::is_forced(cmd),
+                greenbelay_guard::land::mode_of(cmd),
             ),
         ) {
             greenbelay_guard::push_record::record_land(&bash.tool_use_id, &t.src, &l);

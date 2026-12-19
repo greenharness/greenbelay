@@ -124,7 +124,7 @@ fn confirm(context: &Context, _finding: &Finding) -> Confirmed {
     let refused = push_target::refusal_of(context, cmd);
     push_target::lead_with_refusal(
         confirm_judged(judge_push(context, cmd, stance)),
-        refused.as_deref(),
+        refused.as_ref(),
         "",
     )
 }

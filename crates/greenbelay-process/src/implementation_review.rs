@@ -3007,7 +3007,7 @@ pub fn confirm_push(ctx: &Context, cmd: &Simple, stance: Stance) -> Confirmed {
     let refused = greenbelay_guard::push_target::refusal_of(ctx, cmd);
     greenbelay_guard::push_target::lead_with_refusal(
         confirm_judged(judge_push(ctx, cmd, stance)),
-        refused.as_deref(),
+        refused.as_ref(),
         "",
     )
 }
