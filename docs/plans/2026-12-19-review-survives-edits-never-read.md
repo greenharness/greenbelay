@@ -34,6 +34,8 @@ Part of [A review survives edits it never read](https://github.com/fredericrous/
 - 2026-12-19 — The real-input check ran as the hook tests: each spawns the built `greenbelay` binary and pipes a hook payload to it in a scratch clone with a bare origin. On a carry the hook said nothing (`Said::Silent`: no stdout, no decision text) and journalled the lines above. A separate hand-made land payload would exercise the same binary path, so it was not run.
 - 2026-12-19 — Implementation review round 1 (implementation-review, backend, lang:rust), each approve-with-changes. Applied: the nested `CLAUDE.md`/`AGENTS.md`/`GEMINI.md`/`.claude/` files under `docs/programmes/` give no records key (backend); a pass records `judged` only when its seat's prompt named the rules now (backend); the `--raw` diff read with `-z`, parsed once; the rule-file filter an enum, not a flag; banners and a one-letter name removed; unix-only tests gated; precedence and cross-role tests added. Rejected: journalling a records-key error (the notes key does the same, and `branch_patch` fails loudly on the same git failure); a `OnceCell` handed in (the caller's cell already caches the greentopo run).
 
+- 2026-12-19 — Implementation review round 2: backend and lang:rust approve; implementation-review asked for the test field `w` renamed `world` and two Verification rows with observed results, both applied. Carried into implementation, not applied: backend's low finding that `instructions()` matches names case-sensitively and misses `CLAUDE.local.md` (filed as a follow-up).
+
 ## Outcome
 
 Ticket and programme edits no longer stale any review; a pack refresh stales only the seats whose judged rules changed.
