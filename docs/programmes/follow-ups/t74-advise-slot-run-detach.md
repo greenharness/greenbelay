@@ -43,7 +43,7 @@ Yes, advise it. The rule sees one command, so the ceiling-then-`now` pairing is
 advised in the text, not tracked across commands. `GREENGATE_ON_BUSY=now` is an
 environment variable the rule cannot see, and the skills that teach `slot run`
 live outside this repository. The recount (87 `now` rows and 7 ceiling-then-`now`
-pairs in t41) is [t75](t75-slot-run-now-recount.md), due 2026-12-28 and filed
+pairs in t41) is [t78](t78-slot-run-now-recount.md), due 2026-12-28 and filed
 with this closure: on the first workday after the release carrying this change
 is installed, count `greengate slot run` `now` rows in `waits.jsonl` and `now`
 runs within a minute of a ceiling in the same session or repository. Plan:
