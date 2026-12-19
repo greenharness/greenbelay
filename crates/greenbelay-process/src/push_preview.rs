@@ -143,6 +143,17 @@ fn confirm(ctx: &Context, finding: &Finding) -> Confirmed {
         return Confirmed::No("the push could not be read a second time");
     };
     let stance = greenbelay_guard::stance::resolve(&RULE);
+    let refused = greenbelay_guard::push_target::refusal_of(ctx, cmd);
+    let confirmed = confirm_needs(ctx, cmd, stance, finding);
+    greenbelay_guard::push_target::lead_with_refusal(confirmed, refused.as_deref(), &finding.reason)
+}
+
+fn confirm_needs(
+    ctx: &Context,
+    cmd: &greenbelay_guard::shell::Simple,
+    stance: Stance,
+    finding: &Finding,
+) -> Confirmed {
     match crate::preview::needs_preview(ctx, cmd, stance) {
         // A commit that carries a picked mockup is held, not advised: in PR
         // #302 the advice was read and the push went out anyway (decided

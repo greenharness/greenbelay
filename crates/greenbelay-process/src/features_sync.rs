@@ -109,7 +109,7 @@ fn confirm(context: &Context, _finding: &Finding) -> Confirmed {
         return Confirmed::No("the push could not be read a second time");
     };
     let (repo, targets) = match push_target::resolve_for(context, cmd) {
-        Push::Resolved { repo, targets } => (repo, targets),
+        Push::Resolved { repo, targets, .. } => (repo, targets),
         Push::DryRun => return Confirmed::No("dry-run"),
         Push::DeleteOnly => return Confirmed::No("delete-only"),
         Push::Refused(_) => return Confirmed::No("land-refused"),

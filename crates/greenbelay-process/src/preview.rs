@@ -536,7 +536,7 @@ pub fn needs_preview(
     match push_target::resolve_for(ctx, cmd) {
         Push::DryRun => Err("a dry run publishes nothing"),
         Push::DeleteOnly => Err("a delete publishes nothing"),
-        Push::Refused(_) => Err("amont refuses this land, so it publishes nothing"),
+        Push::Refused(_) => Err("the gate refuses this land, so it publishes nothing"),
         Push::Unresolvable { repo, shape } => {
             if repo.as_deref().is_some_and(gated) && stance == Stance::Deny {
                 // Under deny a shape nobody can read is held: `--all` must
@@ -546,7 +546,7 @@ pub fn needs_preview(
                 Err(shape)
             }
         }
-        Push::Resolved { repo, targets } => {
+        Push::Resolved { repo, targets, .. } => {
             if !gated(&repo) {
                 return Err("not a repository with a user interface");
             }
@@ -2097,7 +2097,7 @@ pub fn record_before(
         session: &bash.session,
         failed: false,
     };
-    let Push::Resolved { repo, targets } = push_target::resolve_for(&ctx, cmd) else {
+    let Push::Resolved { repo, targets, .. } = push_target::resolve_for(&ctx, cmd) else {
         return;
     };
     // A land's judged sha is kept for every repository, gated or not: the
@@ -2112,6 +2112,7 @@ pub fn record_before(
                     .unwrap_or_else(|| greenbelay_guard::gate::gate_binary()),
                 &ctx.cwd_at(cmd.at),
                 greenbelay_guard::land::tag_of(cmd).as_deref(),
+                greenbelay_guard::land::is_forced(cmd),
             ),
         ) {
             greenbelay_guard::push_record::record_land(&bash.tool_use_id, &t.src, &l);

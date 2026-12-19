@@ -62,7 +62,14 @@ pub struct Target {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Push {
     /// Read and resolved.
-    Resolved { repo: PathBuf, targets: Vec<Target> },
+    Resolved {
+        repo: PathBuf,
+        targets: Vec<Target>,
+        /// The gate's refusal of a land whose dry run still named a push:
+        /// the land may publish, so it is judged, and a denial leads with
+        /// this refusal (see [`refusal_lead`]).
+        refused: Option<String>,
+    },
     /// A dry run publishes nothing and is not judged at all.
     DryRun,
     /// Every refspec deletes a remote ref: nothing is published, so there is
@@ -337,7 +344,11 @@ pub fn resolve_with(cwd: &Path, cmd: &Simple, value_of: &dyn Fn(&Word) -> Resolv
             kind,
         });
     }
-    Push::Resolved { repo, targets }
+    Push::Resolved {
+        repo,
+        targets,
+        refused: None,
+    }
 }
 
 /// The global options before `push`: each `-C` directory, in order, and the
@@ -521,6 +532,96 @@ pub fn find(parsed: &crate::shell::Parsed) -> Option<&Simple> {
     parsed.judgeable().find(|c| publishes(c))
 }
 
+/// What a denial of a land the gate refused says first: the refusal, its
+/// next step, then why the push is judged anyway. Lines of at most 80 columns.
+pub fn refusal_lead(why: &str) -> String {
+    let next = if why.contains("behind-base") || why.contains("behind") {
+        "Rebase onto the base first, then land."
+    } else {
+        "Fix what the gate names first, then land."
+    };
+    let mut out = String::new();
+    for paragraph in [
+        format!("The gate's dry run refuses this land: {why}."),
+        next.to_string(),
+        "The real land may still push this commit, so it is judged as a push.".to_string(),
+    ] {
+        let mut line = String::new();
+        for word in paragraph.split_whitespace() {
+            if !line.is_empty() && line.len() + 1 + word.len() > 80 {
+                out.push_str(&line);
+                out.push('\n');
+                line.clear();
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out
+}
+
+/// The gate's refusal of the land in `cmd`, when its dry run refused it yet
+/// named a push (see [`Push::Resolved`]).
+pub fn refusal_of(context: &crate::rules::Context, cmd: &Simple) -> Option<String> {
+    match resolve_for(context, cmd) {
+        Push::Resolved { refused, .. } => refused,
+        _ => None,
+    }
+}
+
+/// `confirmed`, with its denial text leading with the refusal `refused` and
+/// the journal excerpt carrying it. `finding_reason` stands for a bare
+/// confirmation, which says the finding's own text.
+pub fn lead_with_refusal(
+    confirmed: crate::rules::Confirmed,
+    refused: Option<&str>,
+    finding_reason: &str,
+) -> crate::rules::Confirmed {
+    use crate::rules::Confirmed;
+    let Some(why) = refused else {
+        return confirmed;
+    };
+    let lead = refusal_lead(why);
+    let tag = format!(
+        "land-refused={}",
+        why.split_whitespace().next().unwrap_or("-")
+    );
+    match confirmed {
+        Confirmed::Yes => Confirmed::YesSaying {
+            floor: None,
+            ceiling: None,
+            reason: format!("{lead}{finding_reason}"),
+            excerpt: tag,
+            remedy: None,
+        },
+        Confirmed::YesAt(floor) => Confirmed::YesSaying {
+            floor: Some(floor),
+            ceiling: None,
+            reason: format!("{lead}{finding_reason}"),
+            excerpt: tag,
+            remedy: None,
+        },
+        Confirmed::YesSaying {
+            floor,
+            ceiling,
+            reason,
+            excerpt,
+            remedy,
+        } => Confirmed::YesSaying {
+            floor,
+            ceiling,
+            reason: format!("{lead}{reason}"),
+            excerpt: format!("{tag} {excerpt}"),
+            remedy,
+        },
+        Confirmed::No(why) => Confirmed::No(why),
+    }
+}
+
 /// A clause that publishes: a `git push`, or a land that is not a lone
 /// `--wait` (which only follows a detached land's receipt).
 fn publishes(c: &Simple) -> bool {
@@ -572,7 +673,8 @@ pub fn resolve_for(context: &crate::rules::Context, cmd: &Simple) -> Push {
     }
     let tag = crate::land::tag_of(cmd);
     let program = cmd.program().unwrap_or_else(|| crate::gate::gate_binary());
-    match crate::land::dry_run(program, &cwd, tag.as_deref()) {
+    let forced = crate::land::is_forced(cmd);
+    match crate::land::dry_run(program, &cwd, tag.as_deref(), forced) {
         crate::land::Answer::Would(l) => match toplevel(&cwd) {
             Some(repo) => Push::Resolved {
                 repo,
@@ -588,6 +690,7 @@ pub fn resolve_for(context: &crate::rules::Context, cmd: &Simple) -> Push {
                     },
                     dst: l.dst,
                 }],
+                refused: l.refused,
             },
             None => Push::Unresolvable {
                 repo: None,
