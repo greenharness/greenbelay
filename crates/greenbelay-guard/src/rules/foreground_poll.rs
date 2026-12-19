@@ -9,6 +9,12 @@
 //! commands killed at the ten-minute cap — sixteen hours of waiting for a
 //! kill.
 //!
+//! The remedy reads the loop's target from its text and names the verb that
+//! owns that wait (`greengate ci wait`, `relais wait run`, …); a loop over a
+//! Claude task's output file is told the completion notice arrives on its own,
+//! and an ownerless wait keeps the background advice. It names; it does not
+//! rewrite the command.
+//!
 //! The failure is quiet in the sense that matters: nothing in the kill says
 //! "this should have run in the background", so no correcting loop forms.
 //! The remedy costs nothing — the same loop with `run_in_background: true`
@@ -74,7 +80,13 @@ fn examine(parsed: &Parsed) -> Option<Finding> {
             && cmd.subcommand() == Some("run")
             && cmd.operands().get(1).is_some_and(|w| w.text == "watch")
         {
-            return Some(finding(cmd.at, cmd.end, target(parsed)));
+            let raw = cmd
+                .words
+                .iter()
+                .map(|w| w.raw.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            return Some(finding(cmd.at, cmd.end, target(&raw)));
         }
     }
     let head = clauses
@@ -93,7 +105,23 @@ fn examine(parsed: &Parsed) -> Option<Finding> {
         })
         .map(|c| c.end)
         .unwrap_or(sleep.end);
-    Some(finding(clauses[head].at, end, target(parsed)))
+    // The target is read from the loop alone, not from commands around it.
+    let raw = clauses[head..]
+        .iter()
+        .take_while(|c| c.at < end)
+        .flat_map(|c| c.words.iter().map(|w| w.raw.as_str()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut found = target(&raw);
+    // t01: a task's output path is often a variable set before the loop
+    // (`F=…/tasks/x.output; for …`), so that one target reads the whole command.
+    if found == Target::Other && raw.contains('$') && parsed_raw(clauses).contains(".output") {
+        found = target(&parsed_raw(clauses));
+        if found != Target::TaskOutput {
+            found = Target::Other;
+        }
+    }
+    Some(finding(clauses[head].at, end, found))
 }
 
 /// What a wait loop waits on, read from its text (t01's order: the first
@@ -111,15 +139,6 @@ enum Target {
     Other,
 }
 
-fn raw_text(parsed: &Parsed) -> String {
-    parsed
-        .clauses()
-        .iter()
-        .flat_map(|c| c.words.iter().map(|w| w.raw.as_str()))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 /// The word after `after` in `raw`, when it is a plain number.
 fn number_after(raw: &str, after: &[&str]) -> Option<String> {
     let mut it = raw.split_whitespace();
@@ -132,8 +151,15 @@ fn number_after(raw: &str, after: &[&str]) -> Option<String> {
     None
 }
 
-fn target(parsed: &Parsed) -> Target {
-    let raw = raw_text(parsed);
+fn parsed_raw(clauses: &[Simple]) -> String {
+    clauses
+        .iter()
+        .flat_map(|c| c.words.iter().map(|w| w.raw.as_str()))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn target(raw: &str) -> Target {
     let has = |s: &str| raw.contains(s);
     if has("relais programme") {
         Target::Programme
@@ -142,16 +168,23 @@ fn target(parsed: &Parsed) -> Target {
     } else if has("greengate land") || has("amont land") {
         Target::Land
     } else if has("gh pr checks") || has("gh pr view") {
-        Target::Pr(number_after(&raw, &["checks", "view"]))
+        Target::Pr(number_after(raw, &["checks", "view"]))
     } else if has("gh run") {
-        Target::CiRun(number_after(&raw, &["view", "watch"]))
-    } else if (has("/commits/") && (has("/status") || has("/statuses"))) || has("/actions/runs") {
+        Target::CiRun(number_after(raw, &["view", "watch"]))
+    } else if let Some(i) = raw.find("/actions/runs/") {
+        let id: String = raw[i + 14..]
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        Target::CiRun((!id.is_empty()).then_some(id))
+    } else if has("/commits/") && (has("/status") || has("/statuses")) {
         Target::CiSha
-    } else if has("relais status") || has("relais events") || has("relais runs") {
+    } else if has("relais status") || has("relais events") {
         Target::RelaisRun(
             raw.split_whitespace()
+                .map(|w| w.trim_matches(['"', '\'', ';']))
                 .find(|w| w.starts_with("run-"))
-                .map(|w| w.trim_matches(['"', '\'', ';']).to_string()),
+                .map(str::to_string),
         )
     } else if has("/tasks/") && has(".output") {
         Target::TaskOutput
@@ -166,13 +199,15 @@ const BACKGROUND: &str = "Run the same wait with `run_in_background: true` (one 
 
 fn remedy(target: &Target) -> String {
     let arg = |o: &Option<String>, d: &str| o.clone().unwrap_or_else(|| d.to_string());
-    let verb = |v: String, what: &str| {
+    // `exits` is each verb's own contract, not a shared one.
+    let verb = |v: String, what: &str, exits: &str| {
         format!(
-            "Wait on {what} with its bounded verb, not a loop: `{v}` (cap 540 s; exit 0 ok, \
-             10 red, 11 blocked, 75 still pending: run the `rerun:` line it prints). \
-             Set the Bash `timeout` to 600000. For a wait this verb does not cover: {BACKGROUND}"
+            "Wait on {what} with its bounded verb, not a loop: `{v}` ({exits}). Set the Bash \
+             `timeout` to 600000. For a wait this verb does not cover: {BACKGROUND}"
         )
     };
+    const CONTRACT: &str =
+        "cap 540 s; exit 0 ok, 10 red, 11 blocked, 75 still pending: run the `rerun:` line it prints";
     match target {
         Target::TaskOutput => "A Claude background task's completion notice arrives on its own: \
              end the turn or do other work, and read the output file after the notice. \
@@ -181,30 +216,37 @@ fn remedy(target: &Target) -> String {
         Target::Pr(n) => verb(
             format!("greengate ci wait --pr {}", arg(n, "<pr>")),
             "a pull request's checks",
+            CONTRACT,
         ),
         Target::CiRun(n) => verb(
             format!("greengate ci wait --run {}", arg(n, "<run-id>")),
             "a CI run (greengate 6.22 or newer)",
+            CONTRACT,
         ),
         Target::CiSha => verb(
             "greengate ci wait --sha <sha>".to_string(),
             "a commit's CI status (greengate 6.22 or newer)",
+            CONTRACT,
         ),
         Target::RelaisRun(id) => verb(
             format!("relais wait run {}", arg(id, "<run-id>")),
             "a relais run (relais 0.115 or newer)",
+            CONTRACT,
         ),
         Target::Programme => verb(
             "relais programme wait <ticket>".to_string(),
             "a programme ticket",
+            CONTRACT,
         ),
         Target::Land => verb(
             "greengate land --wait <receipt>".to_string(),
             "a land receipt",
+            "exit 75 at its cap: run the `rerun:` line it prints",
         ),
         Target::Slot => verb(
             "greengate slot run --wait S -- <cmd>".to_string(),
             "a host slot",
+            "exit 75 when the queue cap passes: run the `rerun:` line it prints; otherwise the command's own exit",
         ),
         Target::Other => BACKGROUND.to_string(),
     }
@@ -519,6 +561,18 @@ mod tests {
             let r = remedy_of(cmd);
             assert!(r.contains(want), "{cmd}: {r}");
         }
+    }
+
+    #[test]
+    fn the_target_is_read_from_the_loop_alone() {
+        let r = remedy_of(
+            "gh pr checks 229; until curl -sf http://localhost:3000/health; do sleep 5; done",
+        );
+        assert!(r.starts_with("Run the same wait"), "{r}");
+        let r = remedy_of(
+            "until curl -s https://git.example/api/v1/repos/o/r/actions/runs/77/jobs | grep -q done; do sleep 30; done",
+        );
+        assert!(r.contains("ci wait --run 77"), "{r}");
     }
 
     #[test]

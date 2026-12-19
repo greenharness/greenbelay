@@ -51,3 +51,9 @@ release a verb needs); no change to `confirm` or the budget logic.
 ## Code review
 
 greenbelay: none — one rule's advice text and its tests.
+
+Run: `cargo test -p greenbelay-guard` passes, including
+`a_task_output_loop_is_answered_by_the_completion_notice`,
+`a_pr_checks_loop_names_ci_wait_with_the_number` (t01's two literal examples),
+`each_target_names_its_verb`, `the_target_is_read_from_the_loop_alone` and
+`an_ownerless_wait_keeps_the_background_advice`.
