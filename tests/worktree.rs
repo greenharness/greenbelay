@@ -919,3 +919,129 @@ fn a_refused_removal_keeps_the_tree_and_names_the_recovery() {
     assert!(doc.contains("\"branch_removed\":false"), "{doc}");
     assert!(world.tree("t1").is_dir());
 }
+
+/// A fake `git` first on PATH: on `fetch` it spawns a sleeping grandchild,
+/// writes its pid and sleeps; otherwise it execs the real git.
+fn fake_fetching_git(world: &World) -> PathBuf {
+    let real = String::from_utf8(Command::new("which").arg("git").output().unwrap().stdout)
+        .unwrap()
+        .trim()
+        .to_string();
+    let bin = world.top.join("fakebin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = fetch ]; then\n  sleep 61 &\n  echo $! > '{pid}'\n  sleep 60\n  exit 0\nfi\nexec '{real}' \"$@\"\n",
+        pid = world.top.join("grandchild.pid").display()
+    );
+    let fake = bin.join("git");
+    std::fs::write(&fake, script).unwrap();
+    let mut perms = std::fs::metadata(&fake).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+    std::fs::set_permissions(&fake, perms).unwrap();
+    bin
+}
+
+extern "C" {
+    fn kill(pid: i32, signal: i32) -> i32;
+}
+
+/// Runs `args` of the worktree verb with the fake git first on PATH, waits for
+/// the grandchild's pid file, sends SIGINT and returns the process's status,
+/// its stderr and the grandchild's pid.
+fn interrupted_fetch(
+    world: &World,
+    cwd: &Path,
+    args: &[&str],
+) -> (std::process::ExitStatus, String, i32) {
+    use std::io::Read as _;
+    use std::os::unix::process::ExitStatusExt as _;
+    use std::process::Stdio;
+    let bin = fake_fetching_git(world);
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let mut child = Command::new(BIN)
+        .current_dir(cwd)
+        .arg("worktree")
+        .args(args)
+        .env("PATH", path)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("CLAUDE_CONFIG_DIR", world.top.join("config"))
+        .env_remove("XDG_STATE_HOME")
+        .env("GREENBELAY_PLAN_ROOT", &world.root)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("runs");
+    let pid_file = world.top.join("grandchild.pid");
+    let mut pid = None;
+    for _ in 0..200 {
+        if let Some(found) = std::fs::read_to_string(&pid_file)
+            .ok()
+            .and_then(|text| text.trim().parse::<i32>().ok())
+        {
+            pid = Some(found);
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let grandchild = pid.expect("the fake fetch never started");
+    let sent = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+    let status = child.wait().unwrap();
+    let mut said = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut said)
+        .unwrap();
+    assert_eq!(status.signal(), Some(2), "{said}");
+    (status, said, grandchild)
+}
+
+fn gone_within_five_seconds(pid: i32) -> bool {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < until {
+        // SAFETY: `kill` takes two integers; signal 0 only probes.
+        if unsafe { kill(pid, 0) } != 0 {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    false
+}
+
+const FETCH_INTERRUPT_LINE: &str =
+    "greenbelay worktree: interrupted; stopped the running git or board\n";
+
+#[test]
+fn a_sigint_during_start_fetch_stops_the_group_and_dies_by_the_signal() {
+    let world = World::new("fetch-int-start");
+    let args = ["start", "app", "t1", "--branch", "feat/int", "--json"];
+    let (_, said, grandchild) = interrupted_fetch(&world, &world.root, &args);
+    assert!(said.ends_with(FETCH_INTERRUPT_LINE), "{said}");
+    assert!(
+        gone_within_five_seconds(grandchild),
+        "the grandchild survived"
+    );
+}
+
+#[test]
+fn a_sigint_during_finish_fetch_stops_the_group_and_dies_by_the_signal() {
+    let world = World::new("fetch-int-finish");
+    let tree = started_with_work(&world, "t1", "feat/int");
+    let args = ["finish", tree.to_str().unwrap(), "--json"];
+    let (_, said, grandchild) = interrupted_fetch(&world, &world.root, &args);
+    assert!(said.ends_with(FETCH_INTERRUPT_LINE), "{said}");
+    assert!(
+        gone_within_five_seconds(grandchild),
+        "the grandchild survived"
+    );
+}

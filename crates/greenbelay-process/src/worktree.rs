@@ -14,6 +14,7 @@
 //! on a judgement, 2 refused, 3 fetch or board unavailable, 130 interrupted
 //! (`start` removed what it made; a signal after its last check is not seen).
 
+use crate::bounded_run::{run_spec, RunError, RunSpec};
 use greenbelay_guard::names::BIN;
 use serde_json::{json, Value};
 use std::ffi::OsString;
@@ -63,80 +64,67 @@ const BOARD_SECONDS: u64 = 120;
 /// How long one bootstrap argv may run.
 const SETUP_SECONDS: u64 = 600;
 
+/// Runs a command with stdin closed and both streams captured, in this
+/// process's group, with no deadline.
 fn run_in(dir: &Path, program: &str, args: &[&str]) -> Option<Out> {
-    run_bounded(dir, program, args, None)
-}
-
-/// Runs a command with stdin closed and both streams captured, killing it
-/// after `limit` when one is given (exit code 124, as `timeout` does).
-fn run_bounded(dir: &Path, program: &str, args: &[&str], limit: Option<Duration>) -> Option<Out> {
-    run_child(dir, program, args, limit, Group::Inherited)
-}
-
-/// Which process group a bounded child runs in.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Group {
-    /// This process's own, so a terminal's Ctrl-C reaches it too.
-    Inherited,
-    /// A new one, so a terminal's Ctrl-C reaches this process alone.
-    Own,
-}
-
-/// `run_bounded`, with the child's process group chosen.
-fn run_child(
-    dir: &Path,
-    program: &str,
-    args: &[&str],
-    limit: Option<Duration>,
-    group: Group,
-) -> Option<Out> {
-    let mut command = Command::new(program);
-    #[cfg(unix)]
-    if group == Group::Own {
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    }
-    #[cfg(not(unix))]
-    let _ = group;
-    command
+    let mut child = Command::new(program)
         .current_dir(dir)
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if limit.is_some() && std::env::var_os("GIT_SSH_COMMAND").is_none() {
-        command.env(
-            "GIT_SSH_COMMAND",
-            "ssh -o BatchMode=yes -o ConnectTimeout=20",
-        );
-    }
-    let mut child = command.spawn().ok()?;
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
     // Both pipes drain on threads, so a chatty child cannot fill one and stall.
     let out = drain(child.stdout.take());
     let err = drain(child.stderr.take());
-    let started = Instant::now();
-    let code = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status.code().unwrap_or(-1),
-            Ok(None) if limit.is_some_and(|l| started.elapsed() > l) => {
-                let _ = child.kill(); // already gone is fine
-                let _ = child.wait();
-                // A grandchild may still hold the pipes: do not wait for EOF.
-                return Some(Out {
-                    code: 124,
-                    stdout: String::new(),
-                    stderr: String::new(),
-                });
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(_) => return None,
-        }
-    };
+    let code = child.wait().ok()?.code().unwrap_or(-1);
     Some(Out {
         code,
         stdout: collected(out),
         stderr: collected(err),
     })
+}
+
+/// Runs a command in its own process group with stdin closed and both streams
+/// captured, killing the whole group after `limit` (exit code 124, as
+/// `timeout` does). The group kill closes the pipes a grandchild holds, and
+/// the signal handler of `bounded_run` kills the live group on an interrupt.
+fn run_grouped(dir: &Path, program: &str, args: &[&str], limit: Duration) -> Option<Out> {
+    let mut envs = vec![("GIT_TERMINAL_PROMPT", "0")];
+    if std::env::var_os("GIT_SSH_COMMAND").is_none() {
+        envs.push((
+            "GIT_SSH_COMMAND",
+            "ssh -o BatchMode=yes -o ConnectTimeout=20",
+        ));
+    }
+    let spec = RunSpec {
+        program: program.as_ref(),
+        name: program,
+        dir,
+        args,
+        envs: &envs,
+        stdin: None,
+        own_group: true,
+        stdout_cap: usize::MAX,
+        stderr_cap: usize::MAX,
+    };
+    match run_spec(&spec, Instant::now() + limit, limit) {
+        Ok(answer) => Some(Out {
+            code: answer.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&answer.stdout)
+                .trim_end()
+                .to_string(),
+            stderr: answer.stderr,
+        }),
+        Err(RunError::Timeout { .. }) => Some(Out {
+            code: 124,
+            stdout: String::new(),
+            stderr: String::new(),
+        }),
+        Err(RunError::Spawn { .. } | RunError::Io { .. }) => None,
+    }
 }
 
 fn drain<R: std::io::Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
@@ -221,8 +209,8 @@ fn parse_fetch_seconds(raw_seconds: Option<&str>) -> u64 {
 /// `git fetch --prune origin`, bounded; the reason when it fails.
 fn fetch(dir: &Path) -> Result<(), GitError> {
     let seconds = fetch_seconds();
-    let limit = Some(Duration::from_secs(seconds));
-    match run_bounded(dir, "git", &["fetch", "--prune", "origin", "-q"], limit) {
+    let limit = Duration::from_secs(seconds);
+    match run_grouped(dir, "git", &["fetch", "--prune", "origin", "-q"], limit) {
         Some(o) if o.code == 0 => Ok(()),
         Some(o) if o.code == 124 => Err(GitError::FetchTimeout(seconds)),
         Some(o) => Err(GitError::Stderr(o.stderr)),
@@ -232,6 +220,19 @@ fn fetch(dir: &Path) -> Result<(), GitError> {
 
 fn git(dir: &Path, args: &[&str]) -> Option<Out> {
     run_in(dir, "git", args)
+}
+
+/// A signal during fetch or the board kills the live group and ends the verb
+/// by that signal; `start`'s own handler replaces this one before its worktree
+/// is added.
+fn install_fetch_interrupt() {
+    crate::bounded_run::install_interrupt_handler(
+        concat!(
+            greenbelay_guard::bin!(),
+            " worktree: interrupted; stopped the running git or board\n"
+        ),
+        "",
+    );
 }
 
 fn say(message: &str) {
@@ -531,11 +532,11 @@ fn emit(outcome: &Outcome, format: Format) -> ExitCode {
 /// binary so the merged verdict is the one `board` prints.
 fn board_entries(dir: &Path) -> Option<Vec<Value>> {
     let exe = std::env::current_exe().ok()?;
-    let out = run_bounded(
+    let out = run_grouped(
         dir,
         exe.to_str()?,
         &["board", "--json"],
-        Some(Duration::from_secs(BOARD_SECONDS)),
+        Duration::from_secs(BOARD_SECONDS),
     )?;
     if out.code != 0 {
         say(&format!("board failed: {}", out.stderr));
@@ -596,6 +597,7 @@ fn start(options: &Options) -> Outcome {
         ));
         return Outcome::stop(2, "unknown repository", json!({"repo": name}));
     };
+    install_fetch_interrupt();
     say("fetching origin");
     if let Err(why) = fetch(&repo) {
         say(&format!(
@@ -814,13 +816,7 @@ fn cleanup_git(dir: &Path, args: &[&str]) -> Option<Out> {
 
 /// `cleanup_git` with its own limit: a removal of a filled tree takes longer.
 fn cleanup_git_for(dir: &Path, args: &[&str], seconds: u64) -> Option<Out> {
-    run_child(
-        dir,
-        "git",
-        args,
-        Some(Duration::from_secs(seconds)),
-        Group::Own,
-    )
+    run_grouped(dir, "git", args, Duration::from_secs(seconds))
 }
 
 /// An interrupt from `git worktree add` on: removes the half-made worktree and
@@ -1073,6 +1069,7 @@ fn finish(options: &Options) -> Outcome {
         say("the worktree has a detached HEAD: nothing names its work; inspect it");
         return Outcome::stop(1, "detached head", json!({"path": shown}));
     };
+    install_fetch_interrupt();
     say("fetching origin");
     if let Err(why) = fetch(&main) {
         say(&format!(
@@ -1236,5 +1233,86 @@ mod typed_error_tests {
         assert!(Verb::from_word("start") == Some(Verb::Start));
         assert!(Verb::from_word("finish") == Some(Verb::Finish));
         assert!(Verb::from_word("stop").is_none());
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    extern "C" {
+        fn kill(pid: i32, signal: i32) -> i32;
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("gb-wt-grouped-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir); // a missing directory is the normal first run
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// The pid the script wrote, once it is there.
+    fn written_pid(dir: &Path) -> i32 {
+        for _ in 0..100 {
+            if let Some(pid) = std::fs::read_to_string(dir.join("pid"))
+                .ok()
+                .and_then(|text| text.trim().parse().ok())
+            {
+                return pid;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("the grandchild never wrote its pid");
+    }
+
+    /// `kill(pid, 0)` until the process is gone (a zombie answers 0 briefly).
+    fn gone_within_five_seconds(pid: i32) -> bool {
+        let until = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < until {
+            // SAFETY: `kill` takes two integers; signal 0 only probes.
+            if unsafe { kill(pid, 0) } != 0 {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        false
+    }
+
+    #[test]
+    fn a_timeout_kills_the_grandchild_and_answers_124() {
+        let dir = scratch("wait");
+        let script = "sleep 60 & echo $! > pid; wait";
+        let out = run_grouped(&dir, "sh", &["-c", script], Duration::from_secs(3)).unwrap();
+        assert_eq!(out.code, 124);
+        assert!(gone_within_five_seconds(written_pid(&dir)));
+        let _ = std::fs::remove_dir_all(&dir); // best-effort scratch cleanup
+    }
+
+    #[test]
+    fn cleanup_stops_waiting_on_a_grandchild_after_the_leader_exits() {
+        let dir = scratch("leader");
+        let started = Instant::now();
+        // `cleanup_git_for` runs git; `sh` stands in through the same helper.
+        let script = "sleep 60 & echo $! > pid; exit 0";
+        let out = run_grouped(&dir, "sh", &["-c", script], Duration::from_secs(3)).unwrap();
+        assert_eq!(out.code, 124);
+        assert!(started.elapsed() < Duration::from_secs(8));
+        assert!(gone_within_five_seconds(written_pid(&dir)));
+        let _ = std::fs::remove_dir_all(&dir); // best-effort scratch cleanup
+    }
+
+    #[test]
+    fn a_finished_command_keeps_its_code_and_output() {
+        let dir = scratch("plain");
+        let out = run_grouped(
+            &dir,
+            "sh",
+            &["-c", "echo said; echo oops >&2; exit 3"],
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!((out.code, out.stdout.as_str()), (3, "said"));
+        assert_eq!(out.stderr, "oops");
+        let _ = std::fs::remove_dir_all(&dir); // best-effort scratch cleanup
     }
 }
