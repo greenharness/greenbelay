@@ -148,6 +148,20 @@ fn number_after(raw: &str, after: &[&str]) -> Option<String> {
     None
 }
 
+/// `$NAME` or `${NAME}` in `text`, not the prefix of a longer name.
+fn uses_variable(text: &str, name: &str) -> bool {
+    if text.contains(&format!("${{{name}}}")) {
+        return true;
+    }
+    let needle = format!("${name}");
+    text.match_indices(&needle).any(|(i, _)| {
+        !text[i + needle.len()..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
 /// True when the loop uses `$NAME` / `${NAME}` and the command assigns `NAME=`
 /// a value holding `/tasks/…​.output` (`F=…/tasks/x.output; for … "$F"`).
 fn assigns_task_output(clauses: &[Simple], loop_raw: &str) -> bool {
@@ -160,8 +174,7 @@ fn assigns_task_output(clauses: &[Simple], loop_raw: &str) -> bool {
             && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
             && value.contains("/tasks/")
             && value.contains(".output")
-            && (loop_raw.contains(&format!("${name}"))
-                || loop_raw.contains(&format!("${{{name}}}")))
+            && uses_variable(loop_raw, name)
     })
 }
 
@@ -609,6 +622,19 @@ mod tests {
     fn a_task_path_elsewhere_in_the_command_is_not_the_loops_target() {
         let r = remedy_of("tail /tmp/claude/tasks/a.output; until curl -sf $URL; do sleep 5; done");
         assert!(r.starts_with("Run the same wait"), "{r}");
+    }
+
+    #[test]
+    fn the_task_variable_must_be_the_one_the_loop_uses() {
+        for loop_uses in ["$URL", "\"$FILE\""] {
+            let r = remedy_of(&format!(
+                "F=/tmp/claude/tasks/a.output; until curl -sf {loop_uses}; do sleep 5; done"
+            ));
+            assert!(r.starts_with("Run the same wait"), "{r}");
+        }
+        let r =
+            remedy_of("F=/tmp/claude/tasks/a.output; until grep -q rc= \"${F}\"; do sleep 5; done");
+        assert!(r.contains("completion notice"), "{r}");
     }
 
     #[test]

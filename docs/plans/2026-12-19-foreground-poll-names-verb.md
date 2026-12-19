@@ -61,3 +61,4 @@ greenbelay: none — one rule's advice text and its tests.
 Pinned by: `a_task_output_loop_is_answered_by_the_completion_notice` (t01 example 1),
 `a_pr_checks_loop_names_ci_wait_with_the_number` (example 2), `each_target_names_its_verb`,
 `the_target_is_read_from_the_loop_alone`, `a_task_path_elsewhere_in_the_command_is_not_the_loops_target`.
+`the_task_variable_must_be_the_one_the_loop_uses` (not `$URL`, not the prefix of `$FILE`).
