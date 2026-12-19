@@ -29,7 +29,7 @@ command; the recount after install measures the effect.
 
 ## Verification
 
-`cargo test -p greenbelay-guard` passes, corpus replay included.
+`cargo test -p greenbelay-guard`: 1102 passed, including `the_advice_offers_detach_after_a_ceiling_and_beside_now` and the two new `nomatch … --detach` corpus cases.
 
 ## Code review
 
@@ -41,3 +41,8 @@ Ticket scope: `GREENGATE_ON_BUSY=now` is not seen by the rule (an
 environment variable, not a command word); the skills that teach `slot run`
 live outside this repository.
 
+
+## Implementation review
+
+- implementation-review round 1: approve-with-changes; doc, assertion and a 6.16 version gate for `--detach` fixed.
+- Delta: approve-with-changes; the same-line reason on `let _` and the Verification wording fixed.

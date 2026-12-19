@@ -315,7 +315,7 @@ fn slot_gate(session: &str) -> Option<Gate> {
     }
     let has_detach = crate::gate_version::at_least(version, FIRST_VERSION_WITH_DETACH);
     if capable && has_detach {
-        let _ = crate::lsp::told(session, DETACH);
+        let _ = crate::lsp::told(session, DETACH); // unrecorded: the next hook process asks again
     }
     capable.then_some(Gate {
         name,
