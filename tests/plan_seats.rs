@@ -356,7 +356,7 @@ fn an_absent_or_hung_source_is_a_gap_and_never_a_failure() {
         out(&o)
     );
 
-    let hang = w.stub_greentopo("sleep 20");
+    let hang = w.stub_greentopo("exec sleep 20");
     let started = std::time::Instant::now();
     let o = w
         .bin()
@@ -403,7 +403,7 @@ fn a_greentopo_that_hangs_on_every_resolve_ends_within_the_total_deadline() {
     world.rust_cli();
     let plan = world.plan("p.md", BODY);
     // `relevant` answers at once; each `resolve` would take its whole 10 s.
-    let hang = world.stub_greentopo("[ \"$1\" = resolve ] && sleep 20");
+    let hang = world.stub_greentopo("[ \"$1\" = resolve ] && exec sleep 20");
     let started = std::time::Instant::now();
     let output = world
         .bin()
