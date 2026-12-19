@@ -42,5 +42,5 @@ gist: each held run now waits through `held_run::wait_within` with a 10 s deadli
   runs, which fail in 10.4 to 10.8 s. No killed pid is left. All tests pass on
   main's code.
 - Self-tests: `tests/held_run_deadline.rs`.
-- Out of scope, caller-local: the held-lock tests in `tests/review_outcomes.rs` and `tests/plan_review.rs` still wait with `.output()` and no deadline, so a reverted bound would hang them too; this ticket covers the five held runs named above (three test functions, the apply test holding two). Filed as a follow-up in the fold.
+- Out of scope, caller-local: the held-lock tests in `tests/review_outcomes.rs` and `tests/plan_review.rs` still wait with `.output()` and no deadline, so a reverted bound would hang them too; this ticket covers the five held runs named above (three test functions, the apply test holding two).
 - Plan: `docs/plans/2026-12-16-held-ledger-tests-deadline.md`.
