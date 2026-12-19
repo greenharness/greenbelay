@@ -288,6 +288,7 @@ printf '{"branch":"%s","remote":"origin","push_url":"u","pushed":"%s","dst":"ref
     /// An amont whose dry run refuses every land as `behind-base` yet names
     /// the push, as greengate's conditional refusals do; each call's
     /// arguments are kept in `bin/calls`.
+    #[cfg(unix)]
     fn fake_amont_behind(&self) {
         let dir = self.root.join("bin");
         std::fs::create_dir_all(&dir).unwrap();
