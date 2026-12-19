@@ -197,10 +197,14 @@ fn finding(parsed: &Parsed, found: &Gate) -> Option<Finding> {
             Launch::Bare => {
                 let gate = found.name;
                 let now = if found.has_now {
-                    " Retry later, or pass `--now` to run it at once, unqueued, past a \
-                     stalled line when you accept the load."
+                    format!(
+                        " After exit 75, join the queue in the background with \
+                     `{gate} slot run --detach -- {shown}` (it prints a log path and exits 0), \
+                     or pass `--now` to run it at once, unqueued, past a stalled line when \
+                     you accept the load."
+                    )
                 } else {
-                    " Retry later."
+                    " Retry later.".to_string()
                 };
                 format!(
                     "Run it as `{gate} slot run -- {shown}`: it waits at most 90 s \
@@ -210,7 +214,9 @@ fn finding(parsed: &Parsed, found: &Gate) -> Option<Finding> {
                 )
             }
             Launch::Now { gate } => format!(
-                "`--now` runs it at once, unqueued. Drop it to queue: {}",
+                "`--now` runs it at once, unqueued. Drop it to queue: {} To wait without \
+                 blocking, use `{gate} slot run --detach -- {shown}`: it queues as a \
+                 background worker, prints its log path and exits 0.",
                 queued(gate)
             ),
             Launch::OnTimeoutRun { gate } => format!(
@@ -408,6 +414,29 @@ mod tests {
         let remedy = finding(&parsed, &old).unwrap().remedy;
         assert!(!remedy.contains("--now"), "{remedy}");
         assert!(remedy.contains("Retry later."), "{remedy}");
+    }
+
+    #[test]
+    fn the_advice_offers_detach_after_a_ceiling_and_beside_now() {
+        let bare = examine(&lex("cargo test -p foo")).unwrap().remedy;
+        assert!(
+            bare.contains("`amont slot run --detach -- cargo test -p foo`"),
+            "{bare}"
+        );
+        assert!(bare.contains("exit 75"), "{bare}");
+        let now = examine(&lex("greengate slot run --now -- cargo test -p foo"))
+            .unwrap()
+            .remedy;
+        assert!(
+            now.contains("`greengate slot run --detach -- cargo test -p foo`"),
+            "{now}"
+        );
+        let old = Gate {
+            name: "greengate",
+            has_now: false,
+        };
+        let remedy = finding(&lex("cargo test"), &old).unwrap().remedy;
+        assert!(!remedy.contains("--detach"), "{remedy}");
     }
 
     #[test]

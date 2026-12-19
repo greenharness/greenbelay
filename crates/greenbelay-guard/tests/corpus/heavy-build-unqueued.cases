@@ -22,6 +22,8 @@ match	greengate slot run --now -- cargo test
 
 # --- the rule must stay silent ---
 nomatch	amont slot run -- cargo test
+nomatch	amont slot run --detach -- cargo test
+nomatch	greengate slot run --detach -- cargo test
 nomatch	amont slot run --weight 2 -- cargo test
 nomatch	amont run cargo-test
 nomatch	amont rehearse --wait

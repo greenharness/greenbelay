@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t74-advise-slot-run-detach
 repos: [greenbelay]
 adrs: []
@@ -34,3 +34,8 @@ command; the recount after install measures the effect.
 ## Code review
 
 greenbelay: none — one advice string and its tests.
+
+## Outcome
+
+`cargo test -p greenbelay-guard heavy_build`: 13 passed, including the new
+detach test; corpus cases for `--detach` added as nomatch.
