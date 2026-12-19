@@ -66,7 +66,9 @@ markdown under `docs/programmes/` keeps the review, journalled
 `reviewed-by-patch-records-moved`. The key is absent, and nothing is filed
 or looked up, when that diff is empty or when `git diff --raw` over
 `docs/programmes/` shows on either side a mode other than 100644 or a type
-change (a symlink named `*.md` is never carried unread). Implementation
+change (a symlink named `*.md` is never carried unread), or when it lists
+a file an agent loads as instructions: a nested `CLAUDE.md`, `AGENTS.md` or
+`GEMINI.md`, or anything under a `.claude/` directory. Implementation
 review and every code-review profile carry this way. A carry is silent on
 stdout and stderr and shows only in the journal.
 A person's overrule carries over on the same terms, once
@@ -476,7 +478,9 @@ review's. It also records `judged`, the sha256 of the brief's `## Judge
 rules for <role>` section (the rules that seat reads in full), and
 `rules_other`, the fingerprint of the rule files outside `.adr/packs/`
 (ADR-0118). Both are written only when a fresh review is filed, in the same
-single write as `rules`.
+single write as `rules`, and only when the seat's prompt carried the
+`<<<RULES sha=…>>>` of the rules as they are at that push: a seat briefed on
+other rules records neither and needs the exact fingerprint later.
 
 At a push, an exact `rules` match under any key is tried first. Only then
 does a record whose `rules` differ carry, when its `rules_other` equals the
