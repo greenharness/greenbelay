@@ -74,7 +74,7 @@ fn examine(parsed: &Parsed) -> Option<Finding> {
             && cmd.subcommand() == Some("run")
             && cmd.operands().get(1).is_some_and(|w| w.text == "watch")
         {
-            return Some(finding(cmd.at, cmd.end));
+            return Some(finding(cmd.at, cmd.end, target(parsed)));
         }
     }
     let head = clauses
@@ -93,20 +93,131 @@ fn examine(parsed: &Parsed) -> Option<Finding> {
         })
         .map(|c| c.end)
         .unwrap_or(sleep.end);
-    Some(finding(clauses[head].at, end))
+    Some(finding(clauses[head].at, end, target(parsed)))
 }
 
-fn finding(at: usize, end: usize) -> Finding {
+/// What a wait loop waits on, read from its text (t01's order: the first
+/// match wins). `Other` keeps the background advice.
+#[derive(Debug, PartialEq)]
+enum Target {
+    Programme,
+    Slot,
+    Land,
+    Pr(Option<String>),
+    CiRun(Option<String>),
+    CiSha,
+    RelaisRun(Option<String>),
+    TaskOutput,
+    Other,
+}
+
+fn raw_text(parsed: &Parsed) -> String {
+    parsed
+        .clauses()
+        .iter()
+        .flat_map(|c| c.words.iter().map(|w| w.raw.as_str()))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The word after `after` in `raw`, when it is a plain number.
+fn number_after(raw: &str, after: &[&str]) -> Option<String> {
+    let mut it = raw.split_whitespace();
+    while let Some(w) = it.next() {
+        if after.contains(&w) {
+            let n = it.next()?.trim_matches(['"', '\'']);
+            return n.chars().all(|c| c.is_ascii_digit()).then(|| n.to_string());
+        }
+    }
+    None
+}
+
+fn target(parsed: &Parsed) -> Target {
+    let raw = raw_text(parsed);
+    let has = |s: &str| raw.contains(s);
+    if has("relais programme") {
+        Target::Programme
+    } else if has("greengate slot") || has("amont slot") {
+        Target::Slot
+    } else if has("greengate land") || has("amont land") {
+        Target::Land
+    } else if has("gh pr checks") || has("gh pr view") {
+        Target::Pr(number_after(&raw, &["checks", "view"]))
+    } else if has("gh run") {
+        Target::CiRun(number_after(&raw, &["view", "watch"]))
+    } else if (has("/commits/") && (has("/status") || has("/statuses"))) || has("/actions/runs") {
+        Target::CiSha
+    } else if has("relais status") || has("relais events") || has("relais runs") {
+        Target::RelaisRun(
+            raw.split_whitespace()
+                .find(|w| w.starts_with("run-"))
+                .map(|w| w.trim_matches(['"', '\'', ';']).to_string()),
+        )
+    } else if has("/tasks/") && has(".output") {
+        Target::TaskOutput
+    } else {
+        Target::Other
+    }
+}
+
+const BACKGROUND: &str = "Run the same wait with `run_in_background: true` (one notification when \
+     it exits, no clock), or use the harness's own completion notice for work \
+     it started. Keep a foreground command well inside the timeout.";
+
+fn remedy(target: &Target) -> String {
+    let arg = |o: &Option<String>, d: &str| o.clone().unwrap_or_else(|| d.to_string());
+    let verb = |v: String, what: &str| {
+        format!(
+            "Wait on {what} with its bounded verb, not a loop: `{v}` (cap 540 s; exit 0 ok, \
+             10 red, 11 blocked, 75 still pending: run the `rerun:` line it prints). \
+             Set the Bash `timeout` to 600000. For a wait this verb does not cover: {BACKGROUND}"
+        )
+    };
+    match target {
+        Target::TaskOutput => "A Claude background task's completion notice arrives on its own: \
+             end the turn or do other work, and read the output file after the notice. \
+             Do not loop on its `.output` file."
+            .to_string(),
+        Target::Pr(n) => verb(
+            format!("greengate ci wait --pr {}", arg(n, "<pr>")),
+            "a pull request's checks",
+        ),
+        Target::CiRun(n) => verb(
+            format!("greengate ci wait --run {}", arg(n, "<run-id>")),
+            "a CI run (greengate 6.22 or newer)",
+        ),
+        Target::CiSha => verb(
+            "greengate ci wait --sha <sha>".to_string(),
+            "a commit's CI status (greengate 6.22 or newer)",
+        ),
+        Target::RelaisRun(id) => verb(
+            format!("relais wait run {}", arg(id, "<run-id>")),
+            "a relais run (relais 0.115 or newer)",
+        ),
+        Target::Programme => verb(
+            "relais programme wait <ticket>".to_string(),
+            "a programme ticket",
+        ),
+        Target::Land => verb(
+            "greengate land --wait <receipt>".to_string(),
+            "a land receipt",
+        ),
+        Target::Slot => verb(
+            "greengate slot run --wait S -- <cmd>".to_string(),
+            "a host slot",
+        ),
+        Target::Other => BACKGROUND.to_string(),
+    }
+}
+
+fn finding(at: usize, end: usize, target: Target) -> Finding {
     Finding {
         reason: "the Bash tool kills a foreground command at its timeout (ten minutes by \
                  default) and reports only the kill; a polling loop or `gh run watch` \
                  written to outlast a CI run pays the whole wait and is cut off one poll \
                  short of the answer — measured: 96 commands killed at the cap."
             .to_string(),
-        remedy: "Run the same wait with `run_in_background: true` (one notification when \
-                 it exits, no clock), or use the harness's own completion notice for work \
-                 it started. Keep a foreground command well inside the timeout."
-            .to_string(),
+        remedy: remedy(&target),
         span: at..end,
     }
 }
@@ -353,6 +464,70 @@ mod tests {
             None
         );
         assert_eq!(budget(&lex("gh run watch 1 --exit-status")), None);
+    }
+
+    fn remedy_of(command: &str) -> String {
+        examine(&lex(command)).expect("fires").remedy
+    }
+
+    #[test]
+    fn a_task_output_loop_is_answered_by_the_completion_notice() {
+        let r = remedy_of(
+            "F=/tmp/claude/tasks/b349chwg5.output; for i in $(seq 1 16); do grep -q 'rc=' \"$F\" && break; sleep 30; done; tail -c 1500 \"$F\"",
+        );
+        assert!(r.contains("completion notice arrives on its own"), "{r}");
+        assert!(!r.contains("run_in_background"), "{r}");
+    }
+
+    #[test]
+    fn a_pr_checks_loop_names_ci_wait_with_the_number() {
+        let r = remedy_of(
+            "end=$((SECONDS+520)); until ! gh pr checks 1129 --repo fredericrous/relais | grep -qE 'pending|queued|in_progress' || [ $SECONDS -ge $end ]; do sleep 30; done",
+        );
+        assert!(r.contains("greengate ci wait --pr 1129"), "{r}");
+    }
+
+    #[test]
+    fn each_target_names_its_verb() {
+        let cases = [
+            (
+                "gh run watch 33107191361 --exit-status",
+                "ci wait --run 33107191361",
+            ),
+            (
+                "until curl -s https://git.example/api/v1/repos/o/r/commits/abc123/status | grep -q success; do sleep 30; done",
+                "ci wait --sha",
+            ),
+            (
+                "until relais status run-662cf913e8538-f761 | grep -q accepted; do sleep 60; done",
+                "relais wait run run-662cf913e8538-f761",
+            ),
+            (
+                "until relais programme status x | grep -q done; do sleep 30; done",
+                "relais programme wait",
+            ),
+            (
+                "until greengate land --status r1 | grep -q landed; do sleep 5; done",
+                "greengate land --wait",
+            ),
+            (
+                "until greengate slot status | grep -q free; do sleep 5; done",
+                "greengate slot run --wait",
+            ),
+        ];
+        for (cmd, want) in cases {
+            let r = remedy_of(cmd);
+            assert!(r.contains(want), "{cmd}: {r}");
+        }
+    }
+
+    #[test]
+    fn an_ownerless_wait_keeps_the_background_advice() {
+        let r = remedy_of("until curl -sf http://localhost:3000/health; do sleep 5; done");
+        assert!(
+            r.starts_with("Run the same wait with `run_in_background: true`"),
+            "{r}"
+        );
     }
 
     #[test]
