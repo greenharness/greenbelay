@@ -758,10 +758,29 @@ mod tests {
         let stub = dir.join("stub-gate");
         std::fs::write(
             &stub,
-            format!("#!/bin/sh\necho \"$*\" >> '{}'\nexit 2\n", log.display()),
+            format!(
+                "#!/bin/sh\n[ \"$FAKE_PRIME\" = 1 ] && exit 0\necho \"$*\" >> '{}'\nexit 2\n",
+                log.display()
+            ),
         )
         .unwrap();
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // A stub written and run at once can be refused with ETXTBSY (26)
+        // while another test thread's fork still holds it open for writing
+        // (tests.holds-under-load): run it once, retried, before the dry runs,
+        // as tests/common's `write_fake` does. The priming run logs nothing.
+        let give_up = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            match Command::new(&stub).env("FAKE_PRIME", "1").output() {
+                Err(e) if e.raw_os_error() == Some(26) && std::time::Instant::now() < give_up => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                other => {
+                    other.expect("the stub runs");
+                    break;
+                }
+            }
+        }
         let program = stub.to_str().unwrap();
         use LandMode::{Forced, Plain};
         for mode in [Plain, Forced, Plain, Forced] {
