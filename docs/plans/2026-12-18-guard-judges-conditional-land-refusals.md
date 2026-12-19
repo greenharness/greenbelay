@@ -191,6 +191,11 @@ in `tests/implementation_review.rs`).
   fixes were made by hand for the same reason. Code review seats: backend
   and lang:rust as declared, plus tui as carried by round 2; unix was not
   seated (the change prints no command-line output of its own).
+- 2026-12-19 — PR #566's windows job failed to compile: the new
+  `fake_amont_behind` helper calls the unix-only `common::write_fake`. Fixed
+  with `#[cfg(unix)]` on the helper (its one caller was already unix-only),
+  checked with `cargo check --target x86_64-pc-windows-gnu`; the
+  implementation-review Delta approved (25k, 32 s).
 
 ## Full reviews (reference)
 
