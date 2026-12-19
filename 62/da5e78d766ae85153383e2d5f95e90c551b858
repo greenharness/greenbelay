@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit 1d857b3463f639dab5497c21ad3be392b772d7fb
+tree 62da5e78d766ae85153383e2d5f95e90c551b858
+canon 6c100f748f1dc39515080a4576d1f610625b03ad
+patch d830ec8302aa9a7fe1b5c2e9a5d986333007731a
+plan docs/plans/2026-12-19-advise-slot-run-detach.md 9bf6c47ac97215601dd28eb7e5b195d00f8c44cc390e4b539314dbf3741b0f96
+review reviewed ffff872b8733dbe2f4c29ebd37076dc8bea5f51ab53ce385d9ebcbdeaecb2d4b
+preview not-required
+producer greenbelay 6.34.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAiols+5yacD09S42wicqK5jQgwfqqkwPuj9A5JrcsQu
+g3HWmMXpyjj7KMIDdDbT6y6CwjoXGeO+W7ucxPDCeyBw==
+-----END SSH SIGNATURE-----
