@@ -4228,4 +4228,70 @@ mod tests {
         assert_eq!(declared.profiles, vec!["backend".to_string()]);
         let _ = std::fs::remove_dir_all(&dir); // a temp dir left behind is harmless
     }
+
+    #[test]
+    fn a_reservation_push_owes_no_review_and_a_mixed_push_is_judged_on_its_branch() {
+        use greenbelay_guard::rules::AgentTranscript;
+        use greenbelay_guard::shell::lex;
+        let dir =
+            std::env::temp_dir().join(format!("greenbelay-ir-reserve-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir); // absent on a first run
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@t")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@t")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q", "-b", "main", "--template="]);
+        git(&["remote", "add", "origin", "/nonexistent"]);
+        let empty = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+        let root = git(&["commit-tree", empty, "-m", "reserve"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "work"]);
+        let judge = |command: &str| {
+            let parsed = lex(command);
+            let context = Context {
+                platform: None,
+                cwd: &dir,
+                parsed: &parsed,
+                background: false,
+                timeout_ms: None,
+                tool_use_id: "",
+                transcript: None,
+                agent_transcript: AgentTranscript::Main,
+                command,
+                output: None,
+                session: "",
+                failed: false,
+            };
+            let cmd = greenbelay_guard::push_target::find(&parsed).expect("a push");
+            judge_push(&context, cmd, Stance::Deny)
+        };
+        let dst = "refs/programmes/ids/x/amber-otter";
+        match judge(&format!("git push origin {root}:{dst}")) {
+            Judged::Decline(why) => assert_eq!(why, "no-branch"),
+            _ => panic!("a reservation owes no review"),
+        }
+        // A branch beside it is still judged: it is not declined as "no-branch".
+        let mixed = judge(&format!(
+            "git push origin HEAD:refs/heads/feat/x {root}:{dst}"
+        ));
+        // Neither declined nor unreadable: before Kind::Reservation the
+        // reservation refspec made the whole push unreadable.
+        assert!(
+            !matches!(mixed, Judged::Decline(_) | Judged::Unreadable { .. }),
+            "a mixed push is judged on its branch"
+        );
+        let _ = std::fs::remove_dir_all(&dir); // a temp dir left behind is harmless
+    }
 }
