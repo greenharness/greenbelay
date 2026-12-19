@@ -198,3 +198,54 @@ fn a_closed_stdout_is_silent() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[test]
+fn a_bare_double_dash_ends_the_options() {
+    let h = Home::new("dashdash");
+    assert_eq!(h.run(&["--"]), (0, String::new(), String::new()));
+    assert_eq!(h.run(&["--", "--json"]).0, 2); // after `--` nothing is a flag, and nothing is an operand
+    let (code, out, _) = h.run(&["--json", "--"]);
+    assert_eq!(code, 0);
+    assert!(json_files(&out).is_empty());
+    assert_eq!(h.run(&["--", "x"]).0, 2);
+    assert_eq!(h.run(&["--", "--help"]).0, 2); // help is an option too
+}
+
+// Linux only: APFS refuses a name that is not UTF-8, so the file cannot be made there.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_non_utf8_name_is_raw_in_text_and_refused_in_json() {
+    use std::os::unix::ffi::OsStrExt;
+    let h = Home::new("nonutf8");
+    std::fs::create_dir_all(h.rulings()).expect("dir");
+    let name = std::ffi::OsStr::from_bytes(b"bad\xff.jsonl");
+    std::fs::write(h.rulings().join(name), "").expect("file");
+    let out = Command::new(env!("CARGO_BIN_EXE_greenbelay"))
+        .arg("rulings")
+        .env("CLAUDE_CONFIG_DIR", &h.0)
+        .env_remove("XDG_STATE_HOME")
+        .output()
+        .expect("runs");
+    assert_eq!(out.status.code(), Some(0));
+    assert!(out.stdout.ends_with(b"bad\xff.jsonl\n"), "{:?}", out.stdout);
+    let (code, out, err) = h.run(&["--json"]);
+    assert_eq!((code, out.as_str()), (1, ""));
+    assert!(err.contains("non-UTF-8"), "{err}");
+}
+
+#[test]
+fn a_relative_config_dir_gives_absolute_paths() {
+    let h = Home::new("relative");
+    std::fs::create_dir_all(h.rulings()).expect("dir");
+    std::fs::write(h.rulings().join("a.jsonl"), "").expect("file");
+    let out = Command::new(env!("CARGO_BIN_EXE_greenbelay"))
+        .arg("rulings")
+        .current_dir(h.0.parent().expect("parent"))
+        .env("CLAUDE_CONFIG_DIR", h.0.file_name().expect("name"))
+        .env_remove("XDG_STATE_HOME")
+        .output()
+        .expect("runs");
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(std::path::Path::new(text.trim()).is_absolute(), "{text}");
+}

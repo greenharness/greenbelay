@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+patch: `greenbelay rulings` takes a bare `--`, writes a non-UTF-8 file name as raw bytes (`--json` exits 1 naming it instead of converting it), and prints absolute paths under a relative `CLAUDE_CONFIG_DIR`.
+
 ## v6.36.0
 
 minor: a code-review profile pass also holds over a rule change that leaves the rules that seat judges in full, and every rule file outside `.adr/packs/`, unchanged (ADR-0118): journalled `reviewed-by-patch-rules-moved` with the role and `standing=carried-judged-rules-unchanged`; a pass filed before this change needs the exact rules, and the implementation review never carries over a rule change.

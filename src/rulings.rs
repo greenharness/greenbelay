@@ -15,7 +15,11 @@ const HELP: &str = concat!(
 );
 
 pub fn run(args: &[OsString]) -> ExitCode {
-    if args.iter().any(|a| a == "--help" || a == "-h") {
+    if args
+        .iter()
+        .take_while(|a| *a != "--")
+        .any(|a| a == "--help" || a == "-h")
+    {
         return match std::io::stdout().write_all(HELP.as_bytes()) {
             Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
                 eprintln!(concat!(greenbelay_guard::bin!(), ": rulings: {}"), e);
@@ -25,8 +29,11 @@ pub fn run(args: &[OsString]) -> ExitCode {
         };
     }
     let mut json = false;
+    let mut options_ended = false;
     for arg in args {
-        if arg == "--json" {
+        if !options_ended && arg == "--" {
+            options_ended = true;
+        } else if !options_ended && arg == "--json" {
             json = true;
         } else {
             eprintln!(
@@ -51,24 +58,51 @@ pub fn run(args: &[OsString]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let text = if json {
-        let paths: Vec<String> = files
-            .iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect();
-        format!("{}\n", serde_json::json!({"schema": 1, "files": paths}))
+    let bytes: Vec<u8> = if json {
+        let mut paths = Vec::new();
+        for p in &files {
+            match p.to_str() {
+                Some(s) => paths.push(s),
+                None => {
+                    eprintln!(
+                        concat!(
+                            greenbelay_guard::bin!(),
+                            ": rulings: --json cannot hold the non-UTF-8 file name {:?}"
+                        ),
+                        p
+                    );
+                    return ExitCode::from(1);
+                }
+            }
+        }
+        format!("{}\n", serde_json::json!({"schema": 1, "files": paths})).into_bytes()
     } else {
-        files
-            .iter()
-            .map(|p| format!("{}\n", p.display()))
-            .collect::<String>()
+        let mut out = Vec::new();
+        for p in &files {
+            out.extend_from_slice(&path_bytes(p));
+            out.push(b'\n');
+        }
+        out
     };
     // A closed pipe is the reader's business; any other write error is ours.
-    match std::io::stdout().write_all(text.as_bytes()) {
+    match std::io::stdout().write_all(&bytes) {
         Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
             eprintln!(concat!(greenbelay_guard::bin!(), ": rulings: {}"), e);
             ExitCode::from(1)
         }
         _ => ExitCode::SUCCESS,
     }
+}
+
+/// The path as the operating system holds it: raw bytes on unix, where a name
+/// need not be UTF-8; elsewhere the lossy text.
+#[cfg(unix)]
+fn path_bytes(p: &std::path::Path) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt;
+    p.as_os_str().as_bytes().to_vec()
+}
+
+#[cfg(not(unix))]
+fn path_bytes(p: &std::path::Path) -> Vec<u8> {
+    p.display().to_string().into_bytes()
 }
