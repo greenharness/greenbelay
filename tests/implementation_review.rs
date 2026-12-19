@@ -2441,7 +2441,7 @@ fn an_edited_changelog_entry_or_a_pass_without_a_notes_key_needs_a_new_review() 
     assert!(advised(&said).contains("(stale)"), "{said:?}");
 }
 
-// ------------------------------------------- records key (ADR-0118)
+// The records key (ADR-0118).
 
 #[test]
 fn an_edit_to_a_programme_record_keeps_the_review_and_a_code_edit_does_not() {
@@ -4467,52 +4467,106 @@ fn a_profile_pass_survives_a_rebase_that_only_moves_changelog_context() {
     );
 }
 
-// ------------------------------------- judged-rules carry (ADR-0118)
+// The judged-rules carry (ADR-0118).
 
-/// Code rules as `greentopo rules --json` prints them: `backend` judges
-/// `x.judged`, whose statement is `judged`; with `index`, `unix` also judges
-/// `y.index`, a rule backend sees only as an index line.
+/// Code rules as `greentopo rules --json` prints them: one judge rule per
+/// `(statement, role)`, which that role reads in full and every other seat
+/// sees only as an index line.
 #[cfg(unix)]
-fn rules_json(judged: &str, index: bool) -> String {
-    let rule = |id: &str, statement: &str, role: &str| {
-        format!(
-            r#"{{"id":"{id}","statement":"{statement}","body":"**Checked by:** judge\n\n**Reviewed by:** {role}\n"}}"#
-        )
-    };
-    let mut rules = vec![rule("x.judged", judged, "backend")];
-    if index {
-        rules.push(rule("y.index", "other", "unix"));
-    }
+fn rules_json(rules: &[(&str, &str)]) -> String {
+    let rules: Vec<String> = rules
+        .iter()
+        .enumerate()
+        .map(|(n, (statement, role))| {
+            format!(
+                r#"{{"id":"x.rule-{n}","statement":"{statement}","body":"**Checked by:** judge\n\n**Reviewed by:** {role}\n"}}"#
+            )
+        })
+        .collect();
     format!(r#"{{"rules":[{}]}}"#, rules.join(","))
+}
+
+/// The rules hash the binary computes now, as a brief's RULES line names it.
+#[cfg(unix)]
+fn rules_sha_now(w: &World, repo: &Path) -> String {
+    let out = w
+        .bin()
+        .arg("rules-sha")
+        .arg("-C")
+        .arg(repo)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 
 /// A pack refresh on `main`: the rules fingerprint moves, nothing else.
 #[cfg(unix)]
 const PACK: &[(&str, &str)] = &[(".adr/packs/decisions.pack", "refreshed\n")];
 
-/// `feat/x`'s backend pass, filed while greentopo printed `before`; then
-/// `main` gains `moved`, the branch is rebased onto it, `extra` is committed
-/// on top (when not empty), greentopo prints `now`, and the new tree is
-/// pushed with its own implementation review.
+/// The rules a seat's prompt names when it is filed.
 #[cfg(unix)]
-fn profile_after_rules_moved(
+#[derive(Clone, Copy)]
+enum PromptRules {
+    /// The rules greentopo prints at that push.
+    Current,
+    /// Another hash: the seat read other rules.
+    Other,
+}
+
+/// What a push after the rules moved said.
+#[cfg(unix)]
+struct AfterRulesMoved {
+    w: World,
+    repo: PathBuf,
+    /// The push with no new implementation review.
+    unreviewed: Said,
+    /// The push with the new tree's implementation review.
+    reviewed: Said,
+}
+
+/// `feat/x` declares `roles`, each reviewed (prompt naming `prompt_rules`)
+/// while greentopo printed `before`; then `main` gains `moved`, the branch is
+/// rebased onto it, `extra` is committed on top (when not empty), greentopo
+/// prints `now`, and the new tree is pushed twice: without, then with its
+/// own implementation review.
+#[cfg(unix)]
+fn after_rules_moved(
     name: &str,
+    roles: &[&str],
     before: &str,
+    prompt_rules: PromptRules,
     moved: &[(&str, &str)],
     extra: &[(&str, &str)],
     now: &str,
-) -> (World, PathBuf, Said) {
+) -> AfterRulesMoved {
     let w = World::new(name);
     let repo = w.repo("app");
     w.fake_greentopo(before);
-    pushed_at_a(&w, &repo, "Verdict: approve");
+    declare(&w, &repo, &format!("- app: {}", roles.join(", ")));
+    let sha = match prompt_rules {
+        PromptRules::Current => rules_sha_now(&w, &repo),
+        PromptRules::Other => "0".repeat(64),
+    };
+    let block = format!("{}\n<<<RULES sha={sha}>>>", w.block_only(&repo));
+    let mut t = Transcript::default();
+    t.review(&w, AGENT, &block, "Verdict: approve", Done::Foreground);
+    for role in roles {
+        t.profile_review(
+            &w,
+            &format!("code-review-{role}"),
+            &format!("{block}\nProfile: {role}\nRound 1.\nbrief\n"),
+            "Verdict: approve",
+        );
+    }
+    let transcript = w.transcript("a", &t);
+    assert_eq!(w.push(&repo, "s1", Some(&transcript)), Said::Silent);
     advance_main_and_rebase(&w, &repo, moved);
     if !extra.is_empty() {
         w.commit(&repo, extra);
     }
     w.fake_greentopo(now);
-    // implementation-review reads every rule in full: it never carries.
-    assert_ne!(w.push(&repo, "s1", None), Said::Silent);
+    let unreviewed = w.push(&repo, "s2", None);
     let mut t = Transcript::default();
     t.review(
         &w,
@@ -4522,8 +4576,13 @@ fn profile_after_rules_moved(
         Done::Foreground,
     );
     let transcript = w.transcript("b", &t);
-    let said = w.push(&repo, "s2", Some(&transcript));
-    (w, repo, said)
+    let reviewed = w.push(&repo, "s3", Some(&transcript));
+    AfterRulesMoved {
+        w,
+        repo,
+        unreviewed,
+        reviewed,
+    }
 }
 
 #[cfg(unix)]
@@ -4535,17 +4594,27 @@ fn rules_moved_lines(w: &World) -> Vec<String> {
 }
 
 #[cfg(unix)]
+const JUDGED: &[(&str, &str)] = &[("judged", "backend")];
+
+#[cfg(unix)]
+const JUDGED_AND_UNIX: &[(&str, &str)] = &[("judged", "backend"), ("other", "unix")];
+
+#[cfg(unix)]
 #[test]
 fn a_profile_pass_survives_a_rule_change_outside_what_it_judges() {
-    let (w, repo, said) = profile_after_rules_moved(
+    let after = after_rules_moved(
         "judged-carry",
-        &rules_json("judged", false),
+        &["backend"],
+        &rules_json(JUDGED),
+        PromptRules::Current,
         PACK,
         &[],
-        &rules_json("judged", true),
+        &rules_json(JUDGED_AND_UNIX),
     );
-    assert_eq!(said, Said::Silent);
-    let lines = rules_moved_lines(&w);
+    // implementation-review reads every rule in full: it never carries.
+    assert_ne!(after.unreviewed, Said::Silent);
+    assert_eq!(after.reviewed, Said::Silent);
+    let lines = rules_moved_lines(&after.w);
     assert!(
         lines.len() == 1
             && lines[0].contains(" reviewed-by-patch-rules-moved ")
@@ -4553,7 +4622,7 @@ fn a_profile_pass_survives_a_rule_change_outside_what_it_judges() {
             && lines[0].contains("standing=carried-judged-rules-unchanged patch "),
         "{lines:?}"
     );
-    let pass = profile_pass_file(&w, "backend", "app", &w.tree(&repo));
+    let pass = profile_pass_file(&after.w, "backend", "app", &after.w.tree(&after.repo));
     let record: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&pass).unwrap()).unwrap();
     let how = record["how"].as_str().unwrap();
@@ -4563,15 +4632,18 @@ fn a_profile_pass_survives_a_rule_change_outside_what_it_judges() {
     );
 
     // Under the records key too: a ticket edit after the review.
-    let (w, _, said) = profile_after_rules_moved(
+    let after = after_rules_moved(
         "judged-records",
-        &rules_json("judged", false),
+        &["backend"],
+        &rules_json(JUDGED),
+        PromptRules::Current,
         PACK,
         &[("docs/programmes/t1.md", "# t1\n")],
-        &rules_json("judged", true),
+        &rules_json(JUDGED_AND_UNIX),
     );
-    assert_eq!(said, Said::Silent);
-    let lines = rules_moved_lines(&w);
+    assert_ne!(after.unreviewed, Said::Silent);
+    assert_eq!(after.reviewed, Said::Silent);
+    let lines = rules_moved_lines(&after.w);
     assert!(
         lines.len() == 1
             && lines[0].contains("standing=carried-judged-rules-unchanged patch-records-moved "),
@@ -4581,53 +4653,113 @@ fn a_profile_pass_survives_a_rule_change_outside_what_it_judges() {
 
 #[cfg(unix)]
 #[test]
+fn an_exact_rules_match_under_the_records_key_is_no_rules_carry() {
+    let after = after_rules_moved(
+        "judged-exact-first",
+        &["backend"],
+        &rules_json(JUDGED),
+        PromptRules::Current,
+        &[("src/other.rs", "fn o() {}\n")],
+        &[("docs/programmes/t1.md", "# t1\n")],
+        &rules_json(JUDGED),
+    );
+    assert_eq!(after.unreviewed, Said::Silent);
+    assert!(rules_moved_lines(&after.w).is_empty());
+    let pass = profile_pass_file(&after.w, "backend", "app", &after.w.tree(&after.repo));
+    let record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&pass).unwrap()).unwrap();
+    let how = record["how"].as_str().unwrap();
+    assert!(
+        how.starts_with("patch-records-moved ") && !how.ends_with(" rules-moved"),
+        "{record}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn each_seat_carries_on_its_own_judged_rules() {
+    let after = after_rules_moved(
+        "judged-roles",
+        &["backend", "unix"],
+        &rules_json(JUDGED_AND_UNIX),
+        PromptRules::Current,
+        PACK,
+        &[],
+        &rules_json(&[("judged", "backend"), ("other, now stricter", "unix")]),
+    );
+    let text = advised(&after.reviewed);
+    assert!(
+        text.contains("code-review-unix") && !text.contains("code-review-backend"),
+        "{text}"
+    );
+    let lines = rules_moved_lines(&after.w);
+    assert!(
+        lines.len() == 1 && lines[0].contains("profile=backend"),
+        "{lines:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn a_changed_judged_rule_a_rule_file_or_an_old_pass_needs_a_new_profile_review() {
-    let missing = |said: &Said| advised(said).contains("code-review-backend");
-    // The rule backend judges changed.
-    let (w, _, said) = profile_after_rules_moved(
-        "judged-changed",
-        &rules_json("judged", false),
-        PACK,
-        &[],
-        &rules_json("judged, now stricter", false),
-    );
-    assert!(missing(&said), "{said:?}");
-    assert!(rules_moved_lines(&w).is_empty());
-
-    // AGENTS.md moved beside the pack, judged rules unchanged.
-    let mut files = PACK.to_vec();
-    files.push(("AGENTS.md", "new rules\n"));
-    let (w, _, said) = profile_after_rules_moved(
-        "judged-agents",
-        &rules_json("judged", false),
-        &files,
-        &[],
-        &rules_json("judged", false),
-    );
-    assert!(missing(&said), "{said:?}");
-    assert!(rules_moved_lines(&w).is_empty());
-
-    // A pass filed with no `judged` (greentopo printed no rules then).
-    let (w, _, said) = profile_after_rules_moved(
-        "judged-absent",
-        "abc",
-        PACK,
-        &[],
-        &rules_json("judged", false),
-    );
-    assert!(missing(&said), "{said:?}");
-    assert!(rules_moved_lines(&w).is_empty());
-
-    // greentopo fails at the push: no judged carry, a clean miss.
-    let (w, _, said) = profile_after_rules_moved(
-        "judged-unreadable",
-        &rules_json("judged", false),
-        PACK,
-        &[],
-        "abc",
-    );
-    assert!(missing(&said), "{said:?}");
-    assert!(rules_moved_lines(&w).is_empty());
+    let missing = |after: &AfterRulesMoved| {
+        advised(&after.reviewed).contains("code-review-backend")
+            && rules_moved_lines(&after.w).is_empty()
+    };
+    let moved = |name, before: &str, prompt_rules, files: &[(&str, &str)], now: &str| {
+        after_rules_moved(name, &["backend"], before, prompt_rules, files, &[], now)
+    };
+    let judged = rules_json(JUDGED);
+    let mut agents = PACK.to_vec();
+    agents.push(("AGENTS.md", "new rules\n"));
+    for (case, after) in [
+        (
+            "the rule backend judges changed",
+            moved(
+                "judged-changed",
+                &judged,
+                PromptRules::Current,
+                PACK,
+                &rules_json(&[("judged, now stricter", "backend")]),
+            ),
+        ),
+        (
+            "AGENTS.md moved beside the pack",
+            moved(
+                "judged-agents",
+                &judged,
+                PromptRules::Current,
+                &agents,
+                &judged,
+            ),
+        ),
+        (
+            "a pass filed with no `judged`: greentopo printed no rules then",
+            moved("judged-absent", "abc", PromptRules::Current, PACK, &judged),
+        ),
+        (
+            "the seat's prompt named other rules than the push's",
+            moved(
+                "judged-other-prompt",
+                &judged,
+                PromptRules::Other,
+                PACK,
+                &judged,
+            ),
+        ),
+        (
+            "greentopo fails at the push",
+            moved(
+                "judged-unreadable",
+                &judged,
+                PromptRules::Current,
+                PACK,
+                "abc",
+            ),
+        ),
+    ] {
+        assert!(missing(&after), "{case}: {:?}", after.reviewed);
+    }
 }
 
 #[test]
