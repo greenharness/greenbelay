@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/guard-judges-conditional-land-refusals
 repos: [greenbelay]
 adrs: []
@@ -65,24 +65,27 @@ command uses, and reads greengate's refusal reason.
 ## Behaviour
 
 - **A refusal that names a push is judged.** `read_answer` maps
-  exit 1 with `status: "refused"`, a non-empty `pushed` and `remote`, and a `dst` under
+  exit 1 with `status: "refused"`, a non-empty `branch`, `pushed` and `remote`, and a `dst` under
   `refs/heads/` to `Answer::Would(landing)` with `landing.refused` set. The same
   fields under any other exit code give `Unknown`. The
   refusal is the gate's business; the guard judges what the command can
-  publish. `Landing` gains `refused: Option<String>`, the refusal reason. When a
+  publish. `Landing` gains `refused: Option<Refusal>`, the refusal reason and
+  the `base` the gate names. When a
   guard denies such a landing, its text leads with the refusal and its next
-  step (for `behind-base`: rebase first, then land), then the review it
+  step (for `behind-base`: ``Fix: `git rebase <base>`, then land again.``;
+  `foreign-tip` and any other reason have their own line), then the review it
   needs, so an agent does not review a head it must rebase. The journal line
   carries it. Accepted cost: an unreviewed behind head is now denied by the
   review guard as well as refused by the gate.
 - **A refusal that names no push stays `Refused`.** Protected branch, dirty
   tree, no branch, and every refusal from a greengate or amont that predates
   the new fields: unchanged, so an older gate behaves as today.
-- **The force mode is asked.** One predicate reads the land clause's
-  `--force` or `-f`, used by `push_target.rs` and `preview.rs` alike. `dry_run`
-  passes `--force` only when it is set, and the memo key is
-  `(program, dir, tag, force)`. A tag land is never forced: `dry_run` clears
-  `force` when `tag` is set, so a tag land has one memo entry.
+- **The force mode is asked.** One predicate, `land::mode_of`, reads the land
+  clause's `--force` or `-f` as a `LandMode` (`Plain`, `Forced`), used by
+  `push_target.rs` and `preview.rs` alike. `dry_run` passes `--force` only for
+  `Forced`, and the memo key is `(program, dir, tag, mode)`. A tag land is
+  never forced: `dry_run` reads a tag land as `Plain`, so a tag land has one
+  memo entry.
 - **The reason.** `read_answer` reads `reason` from the stdout JSON first,
   then a stderr line starting `greengate: land: ` or `amont: land: `. The
   fallback and the `Unknown` texts name "the gate", not `amont`.
@@ -114,39 +117,63 @@ command uses, and reads greengate's refusal reason.
 
 ## Phases
 
-- [ ] Phase 1 — `crates/greenbelay-guard/src/land.rs` (`read_answer` maps a refusal naming a push to `Would`, the `greengate: land: ` prefix, `dry_run` and `ask` take the force mode, memo key), `crates/greenbelay-guard/src/push_target.rs` (passes the command's `--force` to `dry_run`), `crates/greenbelay-process/src/preview.rs` (its direct `dry_run` call at line 2110 passes the force mode, and `record_land` records allowed landings even when `refused` is set, keeping the judged sha, branch and receipt directory for `land-retry`), the `dry_run` test call at `crates/greenbelay-guard/src/land.rs:401`, and the guards' denial text (`implementation_review.rs`, `preview.rs`, `push_browser_check.rs`) leading with `refused`.
+- [x] Phase 1 — `crates/greenbelay-guard/src/land.rs` (`read_answer` maps a refusal naming a push to `Would`, the `greengate: land: ` prefix, `dry_run` and `ask` take the force mode, memo key), `crates/greenbelay-guard/src/push_target.rs` (passes the command's `--force` to `dry_run`), `crates/greenbelay-process/src/preview.rs` (its direct `dry_run` call at line 2110 passes the force mode, and `record_land` records allowed landings even when `refused` is set, keeping the judged sha, branch and receipt directory for `land-retry`), the `dry_run` test call at `crates/greenbelay-guard/src/land.rs:401`, and the guards' denial text (`implementation_review.rs`, `preview.rs`, `push_browser_check.rs`) leading with `refused`.
 
 ## Verification
+
+Observed at F2 on 97f9ee4f (tests named; `land.rs` tests are
+`land::tests::*`, the hook tests are in `tests/implementation_review.rs`).
 
 - Unit, `read_answer`: refused with `pushed` and `dst` → `Would`; refused
   without them → `Refused`; the `greengate: land: ` and `amont: land: `
   prefixes both give the reason; `behind: null` and unknown fields parse →
-  _observed at F2_.
+  passed: `a_refusal_that_names_a_push_is_judged_with_its_reason`,
+  `a_refusal_without_a_push_remote_or_branch_stays_refused`,
+  `the_reason_comes_from_json_then_either_stderr_prefix`,
+  `greengates_skipped_and_rebased_shapes_and_unknown_fields_parse`.
 - Unit, the memo: a plain and a forced land in the same directory are asked
-  separately → _observed at F2_.
+  separately → passed: `each_mode_is_asked_and_memoised_apart` (stub call
+  log: plain, `--force`, `--tag v1`, each once).
 - Integration, a stub gate binary: a dry run that refuses `behind-base` with
   a `pushed` sha → the implementation-review guard judges that sha, and an
-  unreviewed push is denied → _observed at F2_.
-- Integration: `greengate land --force` → the stub sees `--force` in its
-  arguments → _observed at F2_.
+  unreviewed push is denied → passed:
+  `a_land_refused_behind_its_base_is_still_judged_and_keeps_its_record`.
+- Integration: a forced land → the stub sees `--force` in its arguments →
+  passed: the same test (`bin/calls` holds `land --dry-run --json --force`).
 - Integration: an old-shape refusal (no `pushed`) → declined as today →
-  _observed at F2_.
+  passed: `a_land_amont_refuses_is_not_held`.
 - Unit: refused with `pushed`, `remote` and `dst` but exit 3 → `Unknown`; no
-  `remote` → `Refused`; a protected-branch refusal without `pushed` →
-  `Refused` → _observed at F2_.
+  `remote`, no `branch` or a tag `dst` → `Refused`; a protected-branch
+  refusal without `pushed` → `Refused` → passed: the two `read_answer` tests
+  above.
 - Unit: `-f` and `--force` set the force mode; a forced tag land shares the
-  tag's memo entry → _observed at F2_.
+  tag's memo entry → passed: `short_and_long_force_are_both_read`,
+  `each_mode_is_asked_and_memoised_apart`.
 - Integration: the denial for an unreviewed `behind-base` landing names the
   refusal and the rebase before the review, in lines of at most 80 columns,
   and no judgement record was written because the hook denied the command →
-  _observed at F2_.
+  passed: the hook test above ("The gate refuses this land: behind-base.",
+  then ``Fix: `git rebase origin/main`, then land again.``, then
+  `review-brief`; no file under `previews/lands/<id>`).
 - Integration: an allowed conditional landing keeps its judgement record; a
   later real refusal gives `land-retry` Held, and a landed receipt with a
-  different sha gives Broken, not Unknown → _observed at F2_.
-- Contract: a refused dry-run JSON copied from greengate's plan fixture
-  parses to `Would` with `refused` set → _observed at F2_.
+  different sha gives Broken, not Unknown → passed: the hook test above
+  (record present; refused receipt silent; other sha said, journalled
+  ` broken `).
+- Contract: a refused dry-run JSON copied from greengate's plan → parses to
+  `Would` with `refused` set → passed, with greengate's plan field set
+  (`BEHIND`, `SKIPPED`, `REBASED`); greengate's own fixture lands with its
+  Phase 2.
 - The installed greengate accepts `land --dry-run --json --force` →
-  _observed at F2_.
+  greengate 6.17.0 in this worktree: exit 0, `"status":"would-land"`,
+  `"lease":true`.
+
+## Implementation review
+
+- implementation-review: approve-with-changes, Delta approve-with-changes; round-1 code findings fixed, the Delta's two plan-only findings fixed here (71k+53k, 66+49 s).
+- backend: approve-with-changes, Delta approve; tautological record test replaced by an end-to-end hook test (41k+33k, 22+9 s).
+- lang:rust: approve-with-changes, Delta approve-with-changes; deliberate: `land-refused=<first word>` for a stderr-only reason, string-keyed fix text and success-only test cleanup (no gate names a push without a JSON `reason`) (55k+33k, 32+8 s).
+- tui: approve-with-changes, Delta approve; denial names `git rebase <base>`; deliberate: no unit test of the `foreign-tip` line, the reason is untested end to end until greengate's Phase 3 (38k+32k, 21+7 s).
 
 ## Decision log
 
@@ -156,6 +183,13 @@ command uses, and reads greengate's refusal reason.
 - 2026-12-18 — A refusal is judged when it names a push, not when its
   reason is in a list: the guard then needs no list of greengate's reasons,
   and an unknown future refusal that names a push is judged, the safe side.
+- 2026-12-19 — Built through relais; two verify runs never judged the
+  candidate (the full cargo-test gate timed out at 1200 s behind the host
+  slot queue, then the queue directory vanished), so the candidate was
+  applied by hand and its tests run through `greengate slot run`. Round-1
+  fixes were made by hand for the same reason. Code review seats: backend
+  and lang:rust as declared, plus tui as carried by round 2; unix was not
+  seated (the change prints no command-line output of its own).
 
 ## Full reviews (reference)
 
