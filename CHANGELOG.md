@@ -6,6 +6,8 @@ minor: `foreground-poll` names the verb for what the loop waits on, read from th
 
 minor: `heavy-build-unqueued` advises `<gate> slot run --detach -- <cmd>` (queue as a background worker, log path printed, exit 0) after a ceiling (exit 75) and on a heavy `slot run --now` (follow-ups t74); `--detach` only to a gate at greengate 6.16 or newer.
 
+minor: a review pass also holds when only markdown under `docs/programmes/` changed (ADR-0118): a records-tolerant patch key filed under `by-records-patch/`, journalled `reviewed-by-patch-records-moved` or `overruled-by-patch-records-moved`, for implementation-review and each code-review profile; a non-100644 or type-changed entry under `docs/programmes/` gives no key.
+
 ## v6.34.0
 
 patch: a `git push` whose every destination is under `refs/programmes/ids/` and whose source is a parentless empty-tree commit is a ticket-id reservation that needs no implementation review, preview or browser check; any other non-branch, non-tag destination stays unresolvable.

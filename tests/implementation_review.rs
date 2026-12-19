@@ -2441,6 +2441,67 @@ fn an_edited_changelog_entry_or_a_pass_without_a_notes_key_needs_a_new_review() 
     assert!(advised(&said).contains("(stale)"), "{said:?}");
 }
 
+// ------------------------------------------- records key (ADR-0118)
+
+#[test]
+fn an_edit_to_a_programme_record_keeps_the_review_and_a_code_edit_does_not() {
+    let world = World::new("records-moved");
+    let repo = world.repo("app");
+    let transcript = reviewed(&world, &repo);
+    world.commit(
+        &repo,
+        &[(
+            "docs/programmes/follow-ups/t1.md",
+            "# t1\nResolution: done\n",
+        )],
+    );
+    assert_eq!(world.push(&repo, "s1", Some(&transcript)), Said::Silent);
+    let line = world.last_line();
+    assert!(
+        line.contains(" unconfirmed reviewed-by-patch-records-moved "),
+        "{line}"
+    );
+    let pass = world.pass_file("app", &world.tree(&repo));
+    let record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&pass).unwrap()).unwrap();
+    assert!(
+        record["how"]
+            .as_str()
+            .unwrap()
+            .starts_with("patch-records-moved "),
+        "{record}"
+    );
+    // A top-level record moves too, then a code line: a new review is owed.
+    world.commit(&repo, &[("docs/programmes/map.md", "# map\n")]);
+    assert_eq!(world.push(&repo, "s2", Some(&transcript)), Said::Silent);
+    world.commit(&repo, &[("src/lib.rs", "fn changed() {}\n")]);
+    let said = world.push(&repo, "s3", Some(&transcript));
+    assert!(advised(&said).contains("(stale)"), "{said:?}");
+}
+
+#[test]
+fn a_rule_file_or_a_non_markdown_record_beside_a_record_edit_needs_a_new_review() {
+    let world = World::new("records-rules");
+    let repo = world.repo("app");
+    let transcript = reviewed(&world, &repo);
+    world.commit(
+        &repo,
+        &[
+            ("docs/programmes/t1.md", "# t1\n"),
+            ("AGENTS.md", "new rules\n"),
+        ],
+    );
+    let said = world.push(&repo, "s1", Some(&transcript));
+    assert!(advised(&said).contains("(stale)"), "{said:?}");
+
+    let world = World::new("records-toml");
+    let repo = world.repo("app");
+    let transcript = reviewed(&world, &repo);
+    world.commit(&repo, &[("docs/programmes/map.toml", "x = 1\n")]);
+    let said = world.push(&repo, "s1", Some(&transcript));
+    assert!(advised(&said).contains("(stale)"), "{said:?}");
+}
+
 #[test]
 fn a_code_change_beside_moved_changelog_context_needs_a_new_review() {
     let world = World::new("notes-code");

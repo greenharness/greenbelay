@@ -96,17 +96,26 @@ pub struct PatchKey {
     /// changes the root `CHANGELOG.md`: the same pass also holds when only
     /// that file's context or blank lines moved (ADR-0059).
     pub notes: Option<String>,
+    /// The records-tolerant patch ([`records_patch`]): the same pass also
+    /// holds when only markdown under `docs/programmes/` changed.
+    pub records: Option<String>,
     pub rules: String,
 }
 
 impl PatchKey {
     /// The ids a pass is filed and looked up under, exact first.
     fn ids(&self) -> impl Iterator<Item = (&str, PatchMatch)> {
-        std::iter::once((self.patch.as_str(), PatchMatch::Exact)).chain(
-            self.notes
-                .as_deref()
-                .map(|notes| (notes, PatchMatch::NotesMoved)),
-        )
+        std::iter::once((self.patch.as_str(), PatchMatch::Exact))
+            .chain(
+                self.notes
+                    .as_deref()
+                    .map(|notes| (notes, PatchMatch::NotesMoved)),
+            )
+            .chain(
+                self.records
+                    .as_deref()
+                    .map(|records| (records, PatchMatch::RecordsMoved)),
+            )
     }
 }
 
@@ -117,6 +126,8 @@ pub(crate) enum PatchMatch {
     Exact,
     /// Only the root `CHANGELOG.md`'s context or blank lines moved.
     NotesMoved,
+    /// Only markdown under `docs/programmes/` moved.
+    RecordsMoved,
 }
 
 impl PatchMatch {
@@ -125,6 +136,7 @@ impl PatchMatch {
         match self {
             PatchMatch::Exact => "by-patch",
             PatchMatch::NotesMoved => "by-notes-patch",
+            PatchMatch::RecordsMoved => "by-records-patch",
         }
     }
 
@@ -133,6 +145,7 @@ impl PatchMatch {
         match self {
             PatchMatch::Exact => "patch",
             PatchMatch::NotesMoved => "patch-notes-moved",
+            PatchMatch::RecordsMoved => "patch-records-moved",
         }
     }
 }
@@ -270,6 +283,78 @@ pub fn notes_patch(repo: &Path, merge_base: &str, pushed: &str) -> Result<Option
     Ok(Some(hex(&sha256(&bytes))))
 }
 
+const RECORDS_DIR: &str = "docs/programmes";
+
+/// The `git patch-id --verbatim` of the branch's diff without `docs/plans/`
+/// and without markdown under `docs/programmes/` (top level or nested).
+///
+/// `Ok(None)` when that diff is empty (nothing is filed or looked up), or when
+/// `docs/programmes/` shows, on either side, a mode other than 100644 or a
+/// type change: a symlink named `*.md` is never carried unread. `Err` when git
+/// cannot answer. Either way only the other keys hold.
+pub fn records_patch(
+    repo: &Path,
+    merge_base: &str,
+    pushed: &str,
+) -> Result<Option<String>, String> {
+    let run = |args: &[&str], stdin: Option<&[u8]>| -> Result<Vec<u8>, String> {
+        git::bytes_in(repo, args, stdin)
+            .map_err(|e| format!("git could not be run: {e}"))?
+            .ok_or_else(|| format!("`git {}` failed", args[0]))
+    };
+    let raw = run(
+        &[
+            "diff",
+            "--raw",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            merge_base,
+            pushed,
+            "--",
+            &format!("{RECORDS_DIR}/"),
+        ],
+        None,
+    )?;
+    for line in String::from_utf8_lossy(&raw).lines() {
+        let meta = line.split('\t').next().unwrap_or("");
+        let mut fields = meta.trim_start_matches(':').split_whitespace();
+        let (before, after) = (fields.next().unwrap_or(""), fields.next().unwrap_or(""));
+        let status = meta.split_whitespace().nth(4).unwrap_or("");
+        let plain = |mode: &str| matches!(mode, "100644" | "000000");
+        if !plain(before) || !plain(after) || status.starts_with('T') || status.is_empty() {
+            return Ok(None);
+        }
+    }
+    let diff = run(
+        &[
+            "diff",
+            "--binary",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            merge_base,
+            pushed,
+            "--",
+            ".",
+            &format!(":!{PLANS_PATH}"),
+            &format!(":(exclude,glob){RECORDS_DIR}/**/*.md"),
+        ],
+        None,
+    )?;
+    if diff.is_empty() {
+        return Ok(None);
+    }
+    let out = run(&["patch-id", "--verbatim"], Some(&diff))?;
+    String::from_utf8_lossy(&out)
+        .split_whitespace()
+        .next()
+        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(|id| Some(id.to_string()))
+        .ok_or_else(|| "`git patch-id` printed no id".into())
+}
+
 /// The `git patch-id --verbatim` of the branch's diff since `merge_base`,
 /// `docs/plans/` left out. `Err` on an empty diff or any failure: a key
 /// that cannot be computed carries nothing over.
@@ -333,6 +418,7 @@ pub fn patch_key(repo: &Path, merge_base: &str, pushed: &str) -> Result<PatchKey
     Ok(PatchKey {
         patch: branch_patch(repo, merge_base, pushed)?,
         notes: notes_patch(repo, merge_base, pushed).ok().flatten(), // a notes key git cannot compute is a clean miss, never a carry
+        records: records_patch(repo, merge_base, pushed).ok().flatten(), // likewise for the records key
         rules: rules_fingerprint(repo, pushed)?,
     })
 }
@@ -2628,8 +2714,10 @@ pub fn judge_push(ctx: &Context, cmd: &Simple, stance: Stance) -> Judged {
         return Judged::Decline(match (overruled, kind) {
             (true, PatchMatch::Exact) => "overruled-by-patch",
             (true, PatchMatch::NotesMoved) => "overruled-by-patch-notes-moved",
+            (true, PatchMatch::RecordsMoved) => "overruled-by-patch-records-moved",
             (false, PatchMatch::Exact) => "reviewed-by-patch",
             (false, PatchMatch::NotesMoved) => "reviewed-by-patch-notes-moved",
+            (false, PatchMatch::RecordsMoved) => "reviewed-by-patch-records-moved",
         });
     }
     let Some(transcript) = ctx.transcript else {
@@ -4170,6 +4258,138 @@ mod tests {
     fn an_untouched_changelog_has_no_notes_key() {
         assert_eq!(
             notes_key("none", &[("a.rs", "1\n")], &[("a.rs", "2\n")]),
+            None
+        );
+    }
+
+    /// The records key of a throwaway repository whose base commit holds
+    /// `base` and whose branch commit holds `head`. A body starting
+    /// `@link:` writes a symlink to the rest; `@exec:` an executable file.
+    fn records_key(tag: &str, base: &[(&str, &str)], head: &[(&str, &str)]) -> Option<String> {
+        let dir = {
+            static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            std::env::temp_dir().join(format!(
+                "greenbelay-records-{tag}-{}-{call}",
+                std::process::id()
+            ))
+        };
+        let _ = std::fs::remove_dir_all(&dir); // absent on a first run, which is fine
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&dir)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.email", "t@example.com"]);
+        git(&["config", "user.name", "t"]);
+        let commit = |files: &[(&str, &str)]| {
+            for (path, body) in files {
+                let file = dir.join(path);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                let _ = std::fs::remove_file(&file); // a symlink replaced by a file, or the reverse
+                if let Some(target) = body.strip_prefix("@link:") {
+                    std::os::unix::fs::symlink(target, &file).unwrap();
+                } else if let Some(text) = body.strip_prefix("@exec:") {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::write(&file, text).unwrap();
+                    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755))
+                        .unwrap();
+                } else {
+                    std::fs::write(&file, body).unwrap();
+                }
+            }
+            git(&["add", "-A"]);
+            git(&["commit", "-qm", "c", "--allow-empty"]);
+            git(&["rev-parse", "HEAD"])
+        };
+        let (from, to) = (commit(base), commit(head));
+        let key = records_patch(&dir, &from, &to).unwrap();
+        let _ = std::fs::remove_dir_all(&dir); // best effort: a temp dir
+        key
+    }
+
+    fn code_only() -> String {
+        records_key("code", &[("a.rs", "1\n")], &[("a.rs", "2\n")])
+            .expect("a code change has a records key")
+    }
+
+    #[test]
+    fn records_under_docs_programmes_leave_the_records_key_unchanged() {
+        let with_records = records_key(
+            "records",
+            &[("a.rs", "1\n"), ("docs/programmes/map.md", "old\n")],
+            &[
+                ("a.rs", "2\n"),
+                ("docs/programmes/map.md", "new\n"),
+                ("docs/programmes/follow-ups/t1.md", "# t1\n"),
+                ("docs/plans/p.md", "plan\n"),
+            ],
+        );
+        assert_eq!(with_records.as_deref(), Some(code_only().as_str()));
+        let code = records_key("code-3", &[("a.rs", "1\n")], &[("a.rs", "3\n")]);
+        assert_ne!(code.as_deref(), Some(code_only().as_str()));
+    }
+
+    #[test]
+    fn a_branch_of_records_and_plans_only_has_no_records_key() {
+        assert_eq!(
+            records_key(
+                "only-records",
+                &[("a.rs", "1\n")],
+                &[
+                    ("docs/programmes/t1.md", "# t1\n"),
+                    ("docs/plans/p.md", "plan\n"),
+                ],
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn near_names_and_other_files_stay_in_the_records_key() {
+        let code = code_only();
+        for (tag, path) in [
+            ("toml", "docs/programmes/map.toml"),
+            ("near", "docs/programmes-old/t1.md"),
+            ("nested", "x/docs/programmes/t1.md"),
+        ] {
+            let key = records_key(tag, &[("a.rs", "1\n")], &[("a.rs", "2\n"), (path, "x\n")]);
+            assert!(key.is_some(), "{path}");
+            assert_ne!(key.as_deref(), Some(code.as_str()), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_symlink_or_an_executable_under_docs_programmes_gives_no_records_key() {
+        for (tag, body) in [("link", "@link:../../a.rs"), ("exec", "@exec:#!/bin/sh\n")] {
+            assert_eq!(
+                records_key(
+                    tag,
+                    &[("a.rs", "1\n")],
+                    &[("a.rs", "2\n"), ("docs/programmes/t1.md", body)],
+                ),
+                None,
+                "{tag}"
+            );
+        }
+        // A record turned into a symlink: a type change, no key either.
+        assert_eq!(
+            records_key(
+                "typechange",
+                &[("a.rs", "1\n"), ("docs/programmes/t1.md", "# t1\n")],
+                &[
+                    ("a.rs", "2\n"),
+                    ("docs/programmes/t1.md", "@link:../../a.rs")
+                ],
+            ),
             None
         );
     }
