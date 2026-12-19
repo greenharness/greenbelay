@@ -25,4 +25,13 @@ Fix the three low findings carried from greenbelay#471, each with a test:
    non-UTF-8 path.
 2. `rulings_dir()` in `candidates_block.rs`: `std::path::absolute`.
 3. Tests in `tests/rulings.rs`: `--`, `-- x`, non-UTF-8 name in both forms
-   (unix), relative config dir. Changelog entry under Unreleased.
+   (Linux only: APFS cannot create the name), relative config dir. Changelog entry under Unreleased.
+
+## Verification
+
+- `cargo test --test rulings` on macOS: 11 passed (12 tests; the non-UTF-8 one
+  is Linux only). `--`, `-- x`, `-- --json`, `-- --help` exit as planned; a
+  relative `CLAUDE_CONFIG_DIR` prints an absolute path.
+- The non-UTF-8 case (raw bytes in text, exit 1 under `--json`) is checked by
+  the ubuntu CI job.
+- `cargo fmt --check`, `cargo clippy --all-targets`: clean (pre-commit).
