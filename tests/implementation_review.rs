@@ -4517,7 +4517,7 @@ enum PromptRules {
 /// What a push after the rules moved said.
 #[cfg(unix)]
 struct AfterRulesMoved {
-    w: World,
+    world: World,
     repo: PathBuf,
     /// The push with no new implementation review.
     unreviewed: Said,
@@ -4578,7 +4578,7 @@ fn after_rules_moved(
     let transcript = w.transcript("b", &t);
     let reviewed = w.push(&repo, "s3", Some(&transcript));
     AfterRulesMoved {
-        w,
+        world: w,
         repo,
         unreviewed,
         reviewed,
@@ -4614,7 +4614,7 @@ fn a_profile_pass_survives_a_rule_change_outside_what_it_judges() {
     // implementation-review reads every rule in full: it never carries.
     assert_ne!(after.unreviewed, Said::Silent);
     assert_eq!(after.reviewed, Said::Silent);
-    let lines = rules_moved_lines(&after.w);
+    let lines = rules_moved_lines(&after.world);
     assert!(
         lines.len() == 1
             && lines[0].contains(" reviewed-by-patch-rules-moved ")
@@ -4622,7 +4622,12 @@ fn a_profile_pass_survives_a_rule_change_outside_what_it_judges() {
             && lines[0].contains("standing=carried-judged-rules-unchanged patch "),
         "{lines:?}"
     );
-    let pass = profile_pass_file(&after.w, "backend", "app", &after.w.tree(&after.repo));
+    let pass = profile_pass_file(
+        &after.world,
+        "backend",
+        "app",
+        &after.world.tree(&after.repo),
+    );
     let record: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&pass).unwrap()).unwrap();
     let how = record["how"].as_str().unwrap();
@@ -4643,7 +4648,7 @@ fn a_profile_pass_survives_a_rule_change_outside_what_it_judges() {
     );
     assert_ne!(after.unreviewed, Said::Silent);
     assert_eq!(after.reviewed, Said::Silent);
-    let lines = rules_moved_lines(&after.w);
+    let lines = rules_moved_lines(&after.world);
     assert!(
         lines.len() == 1
             && lines[0].contains("standing=carried-judged-rules-unchanged patch-records-moved "),
@@ -4664,8 +4669,13 @@ fn an_exact_rules_match_under_the_records_key_is_no_rules_carry() {
         &rules_json(JUDGED),
     );
     assert_eq!(after.unreviewed, Said::Silent);
-    assert!(rules_moved_lines(&after.w).is_empty());
-    let pass = profile_pass_file(&after.w, "backend", "app", &after.w.tree(&after.repo));
+    assert!(rules_moved_lines(&after.world).is_empty());
+    let pass = profile_pass_file(
+        &after.world,
+        "backend",
+        "app",
+        &after.world.tree(&after.repo),
+    );
     let record: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&pass).unwrap()).unwrap();
     let how = record["how"].as_str().unwrap();
@@ -4692,7 +4702,7 @@ fn each_seat_carries_on_its_own_judged_rules() {
         text.contains("code-review-unix") && !text.contains("code-review-backend"),
         "{text}"
     );
-    let lines = rules_moved_lines(&after.w);
+    let lines = rules_moved_lines(&after.world);
     assert!(
         lines.len() == 1 && lines[0].contains("profile=backend"),
         "{lines:?}"
@@ -4704,7 +4714,7 @@ fn each_seat_carries_on_its_own_judged_rules() {
 fn a_changed_judged_rule_a_rule_file_or_an_old_pass_needs_a_new_profile_review() {
     let missing = |after: &AfterRulesMoved| {
         advised(&after.reviewed).contains("code-review-backend")
-            && rules_moved_lines(&after.w).is_empty()
+            && rules_moved_lines(&after.world).is_empty()
     };
     let moved = |name, before: &str, prompt_rules, files: &[(&str, &str)], now: &str| {
         after_rules_moved(name, &["backend"], before, prompt_rules, files, &[], now)
