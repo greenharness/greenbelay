@@ -1274,7 +1274,7 @@ fn a_role_with_no_completed_review_of_the_body_lists_the_roles_in_backticks() {
 
 #[test]
 fn an_unknown_role_is_refused_on_one_line_with_the_accepted_roles() {
-    let mut w = World::new("bad-role");
+    let mut w = World::new("unknown-role");
     w.review("unix", "a2", &patches(&[(1, "alpha beta", "ALPHA")]));
     w.review("backend", "a1", &patches(&[(1, "alpha beta", "ALPHA")]));
     w.review("unix", "a3", &patches(&[(1, "alpha beta", "ALPHA")]));
