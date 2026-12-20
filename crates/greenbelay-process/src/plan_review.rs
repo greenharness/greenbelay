@@ -2696,7 +2696,7 @@ pub fn agent_for(role: &str) -> (String, Option<&str>) {
 /// reviewers' roles). The agent's name stands for its role
 /// (`plan-review-unix` is `unix`), and `language` for the one `lang:<x>`
 /// among `known`. A refusal lists what is accepted, on one line.
-pub fn resolve_role(given: &str, known: &[String]) -> Result<String, String> {
+pub(crate) fn resolve_role(given: &str, known: &[String]) -> Result<String, String> {
     let mut known: Vec<&str> = known.iter().map(String::as_str).collect();
     known.sort_unstable();
     known.dedup();

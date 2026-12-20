@@ -405,6 +405,18 @@ fn load(opts: &Opts, real: &str, current: &str) -> Result<(PathBuf, Vec<Launch>)
     }
 }
 
+/// The completed roles, sorted and without repeats, each in backticks.
+fn completed_roles(known: &[String]) -> String {
+    let mut roles: Vec<&str> = known.iter().map(String::as_str).collect();
+    roles.sort_unstable();
+    roles.dedup();
+    roles
+        .iter()
+        .map(|r| format!("`{r}`"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// The patches of the accepted findings, each role's from its latest
 /// completion that reviewed `sha`.
 fn gather(
@@ -414,9 +426,8 @@ fn gather(
     source: &str,
 ) -> Result<Vec<Item>, Fail> {
     let mut cache: BTreeMap<String, Parsed> = BTreeMap::new();
-    let mut known: Vec<String> = launches.iter().map(|l| l.role.clone()).collect();
-    known.sort();
-    known.dedup();
+    // `resolve_role` sorts and dedups its own copy: `known` stays in launch order.
+    let known: Vec<String> = launches.iter().map(|l| l.role.clone()).collect();
     let mut items = Vec::new();
     for f in findings {
         let label = format!("{}#{}", f.role, f.n);
@@ -452,7 +463,7 @@ fn gather(
                 return Err(Fail::Io(format!(
                     "no completed {agent} ({role}) of body {} in {source}; completed roles (any body): {}; re-run that reviewer or correct the role",
                     sha.map_or("(unknown)", |s| &s[..MIN_PREFIX.min(s.len())]),
-                    known.join(", ")
+                    completed_roles(&known)
                 )));
             };
             let parsed = patches_in(&done.done.result);
