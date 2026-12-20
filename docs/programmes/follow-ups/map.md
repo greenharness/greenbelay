@@ -84,6 +84,8 @@ Reached when no ticket here is open.
 
 ## Handoff
 
+2026-12-20: filed t79 (a rule that refuses `pnpm store prune`, `afk`), moved from greenrack f460, whose repos name only greenrack. Open and blocked by nothing.
+
 2026-12-19: t74 closed (#565): `heavy-build-unqueued` advises `slot run --detach -- <cmd>` after exit 75 and beside the queued form on a heavy `slot run --now`, to a gate at 6.16 or newer. Filed t78 (the recount of `now` rows and ceiling-then-`now` pairs after the install). Not filed: the release and install t74 names (the release is a person's call), and the skills that teach `slot run`, which live outside this repository. Nothing in Not yet specified or Out of scope changed.
 
 2026-12-19: t65 closed (#561): `worktree start|finish` kill the whole process group of the fetch, the board and the cleanup git calls on a timeout or an interrupt. Filed nothing: its Resolution names no follow-up. Nothing in Not yet specified or Out of scope changed.
