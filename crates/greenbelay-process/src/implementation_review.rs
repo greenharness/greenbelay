@@ -1482,8 +1482,11 @@ struct ProfileGate<'a> {
 fn names_branch(plan_text: &str, branch: &str) -> bool {
     let (front, _) = crate::plans::split_front_matter(plan_text);
     crate::plans::field(front, "branch").is_some_and(|value| {
-        let value = value.trim_matches(|c| c == '"' || c == '\'');
-        value == branch
+        let unquoted = ['"', '\'']
+            .iter()
+            .find_map(|q| value.strip_prefix(*q).and_then(|v| v.strip_suffix(*q)))
+            .unwrap_or(&value);
+        unquoted.trim() == branch
     })
 }
 
@@ -1577,7 +1580,8 @@ impl ProfileGate<'_> {
         // Only the branch's own plan owes its reviews: a plan the branch
         // merely touches (a front-matter rename) is not this branch's work.
         // No plan naming the branch keeps every changed plan.
-        let own = self
+        // An empty set (no `refs/heads/` dst, or no plan naming the branch) keeps every plan.
+        let own_plans = self
             .dst
             .strip_prefix("refs/heads/")
             .map(|branch| {
@@ -1588,42 +1592,37 @@ impl ProfileGate<'_> {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        if !own.is_empty() && own.len() < texts.len() && canonical == Canonical::Follow {
+        if !own_plans.is_empty() && own_plans.len() < texts.len() && canonical == Canonical::Follow
+        {
             let skipped: Vec<&str> = texts
                 .iter()
                 .map(|(path, _)| path.as_str())
-                .filter(|path| !own.iter().any(|o| o == path))
+                .filter(|path| !own_plans.iter().any(|o| o == path))
                 .collect();
-            note(
-                "push-plans-narrowed",
-                "-",
-                self.name,
-                &format!(
-                    "own plan: {}; ignored: {}",
-                    own.join(", "),
-                    skipped.join(", ")
-                ),
-            );
+            note("push-plans-narrowed", "-", self.name, &skipped.join(", "));
         }
         for (path, text) in &texts {
-            if !own.is_empty() && !own.iter().any(|o| o == *path) {
+            if !own_plans.is_empty() && !own_plans.iter().any(|o| o == *path) {
                 continue;
             }
-            let (path, text) = (*path, text.clone());
-            let own = crate::code_review::has_own_section(&text);
-            if canonical == Canonical::Unproven && crate::code_review::is_pointer(&text) && !own {
+            let (path, text) = (*path, text.as_str());
+            let has_section = crate::code_review::has_own_section(text);
+            if canonical == Canonical::Unproven
+                && crate::code_review::is_pointer(text)
+                && !has_section
+            {
                 return Ok(None);
             }
-            let declared = crate::code_review::declared_text(&text)
+            let declared = crate::code_review::declared_text(text)
                 .and_then(|text| crate::code_review::parse(&text))
                 .map_err(|why| {
                     format!("the code review declared in {path} cannot be read: {why}")
                 })?;
             let Some(declared) = declared else { continue };
-            crate::code_review::require_own_line(&text, &declared, self.name)
+            crate::code_review::require_own_line(text, &declared, self.name)
                 .map_err(|why| format!("the code review declared in {path}: {why}"))?;
-            if own && canonical == Canonical::Follow {
-                self.note_drift(path, &text, &declared);
+            if has_section && canonical == Canonical::Follow {
+                self.note_drift(path, text, &declared);
             }
             found.any_section = true;
             if let Some(line) = declared.get(self.name) {
@@ -4732,6 +4731,16 @@ mod tests {
         write("own.md", &plan_of("\"prog/x\"", "none — markdown only"));
         write("other.md", &plan_of("prog/other", "backend"));
         write("also.md", &plan_of("prog/x", "unix"));
+        write("padded.md", &plan_of("  prog/pad  ", "lang:rust"));
+        write("empty.md", &plan_of("", "tui"));
+        write(
+            "nosection.md",
+            "---\nbranch: prog/nosec\n---\n# X\n\nno section\n",
+        );
+        write(
+            "pointer.md",
+            "---\ncanonical: decisions:docs/plans/p.md\nbranch: prog/other\n---\n# P\n",
+        );
         git(&["add", "."]);
         git(&["commit", "-qm", "plans"]);
         let pushed = git(&["rev-parse", "HEAD"]);
@@ -4770,6 +4779,21 @@ mod tests {
         // A dst outside refs/heads/ keeps every plan.
         let declared = gate("refs/tags/prog/x", &[own.clone(), other.clone()]);
         assert_eq!(declared.profiles, vec!["backend".to_string()]);
+        // A padded `branch:` matches; an empty one, or none, is nobody's own.
+        let padded = format!("{PLANS_PATH}/padded.md");
+        let empty = format!("{PLANS_PATH}/empty.md");
+        let declared = gate("refs/heads/prog/pad", &[padded.clone(), other.clone()]);
+        assert_eq!(declared.profiles, vec!["lang:rust".to_string()]);
+        let declared = gate("refs/heads/prog/x", &[empty, other.clone()]);
+        assert_eq!(
+            declared.profiles,
+            vec!["tui".to_string(), "backend".to_string()]
+        );
+        // An own plan with no `## Code review` section owes nothing and
+        // keeps the unrelated plan's profile out.
+        let nosection = format!("{PLANS_PATH}/nosection.md");
+        let declared = gate("refs/heads/prog/nosec", &[nosection, other.clone()]);
+        assert!(declared.profiles.is_empty() && !declared.any_section);
         // A plan deleted on the branch does not widen the set.
         let declared = gate(
             "refs/heads/prog/x",
