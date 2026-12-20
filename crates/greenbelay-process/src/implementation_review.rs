@@ -1478,6 +1478,32 @@ struct ProfileGate<'a> {
     plan_only: bool,
 }
 
+/// The skipped plan paths, comma-separated, when the branch's own plans are a
+/// strict subset of the changed ones; `None` when nothing is skipped.
+fn narrowed_note(texts: &[(&String, String)], own_plans: &[String]) -> Option<String> {
+    if own_plans.is_empty() || own_plans.len() >= texts.len() {
+        return None;
+    }
+    let skipped: Vec<&str> = texts
+        .iter()
+        .map(|(path, _)| path.as_str())
+        .filter(|path| !own_plans.iter().any(|o| o == path))
+        .collect();
+    Some(skipped.join(", "))
+}
+
+/// Whether a plan's front matter names `branch` as its own.
+fn names_branch(plan_text: &str, branch: &str) -> bool {
+    let (front, _) = crate::plans::split_front_matter(plan_text);
+    crate::plans::field(front, "branch").is_some_and(|value| {
+        let unquoted = ['"', '\'']
+            .iter()
+            .find_map(|q| value.strip_prefix(*q).and_then(|v| v.strip_suffix(*q)))
+            .unwrap_or(&value);
+        unquoted.trim() == branch
+    })
+}
+
 /// How a declaration read at a commit treats a pointer plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Canonical {
@@ -1557,26 +1583,56 @@ impl ProfileGate<'_> {
     ) -> Result<Option<Declaration>, String> {
         let mut found = Declaration::default();
         let mut described = String::new();
-        for path in plans {
-            // A plan deleted on the branch is not there to declare anything.
-            let Some(text) = git::stdout_in(self.repo, &["show", &format!("{commit}:{path}")])
-            else {
+        // A plan deleted on the branch is not there to declare anything.
+        let texts: Vec<(&String, String)> = plans
+            .iter()
+            .filter_map(|path| {
+                git::stdout_in(self.repo, &["show", &format!("{commit}:{path}")])
+                    .map(|text| (path, text))
+            })
+            .collect();
+        // Only the branch's own plan owes its reviews: a plan the branch
+        // merely touches (a front-matter rename) is not this branch's work.
+        // An empty set (no `refs/heads/` dst, or no plan naming the branch)
+        // keeps every changed plan.
+        let own_plans = self
+            .dst
+            .strip_prefix("refs/heads/")
+            .map(|branch| {
+                texts
+                    .iter()
+                    .filter(|(_, text)| names_branch(text, branch))
+                    .map(|(path, _)| (*path).clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        if canonical == Canonical::Follow {
+            if let Some(skipped) = narrowed_note(&texts, &own_plans) {
+                note("push-plans-narrowed", "-", self.name, &skipped);
+            }
+        }
+        for (path, text) in &texts {
+            if !own_plans.is_empty() && !own_plans.iter().any(|o| o == *path) {
                 continue;
-            };
-            let own = crate::code_review::has_own_section(&text);
-            if canonical == Canonical::Unproven && crate::code_review::is_pointer(&text) && !own {
+            }
+            let (path, text) = (*path, text.as_str());
+            let has_section = crate::code_review::has_own_section(text);
+            if canonical == Canonical::Unproven
+                && crate::code_review::is_pointer(text)
+                && !has_section
+            {
                 return Ok(None);
             }
-            let declared = crate::code_review::declared_text(&text)
+            let declared = crate::code_review::declared_text(text)
                 .and_then(|text| crate::code_review::parse(&text))
                 .map_err(|why| {
                     format!("the code review declared in {path} cannot be read: {why}")
                 })?;
             let Some(declared) = declared else { continue };
-            crate::code_review::require_own_line(&text, &declared, self.name)
+            crate::code_review::require_own_line(text, &declared, self.name)
                 .map_err(|why| format!("the code review declared in {path}: {why}"))?;
-            if own && canonical == Canonical::Follow {
-                self.note_drift(path, &text, &declared);
+            if has_section && canonical == Canonical::Follow {
+                self.note_drift(path, text, &declared);
             }
             found.any_section = true;
             if let Some(line) = declared.get(self.name) {
@@ -4649,6 +4705,158 @@ mod tests {
             .expect("a valid own line declares");
         assert_eq!(declared.profiles, vec!["backend".to_string()]);
         let _ = std::fs::remove_dir_all(&dir); // a temp dir left behind is harmless
+    }
+
+    /// Only the branch's own plan (its front-matter `branch:`) owes its
+    /// reviews; with none naming the branch, every changed plan counts.
+    #[test]
+    fn only_the_branchs_own_plan_owes_its_reviews() {
+        let dir = std::env::temp_dir().join(format!("greenbelay-own-plan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir); // absent on a first run, which is fine
+        std::fs::create_dir_all(dir.join(PLANS_PATH)).unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&dir)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.email", "t@example.com"]);
+        git(&["config", "user.name", "t"]);
+        std::fs::write(dir.join("README.md"), "x\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "base"]);
+        let base = git(&["rev-parse", "HEAD"]);
+        let plan_of = |branch: &str, line: &str| {
+            format!("---\nbranch: {branch}\nstatus: active\n---\n# X\n\n## Code review\n\n- app: {line}\n")
+        };
+        let write = |name: &str, text: &str| {
+            std::fs::write(dir.join(PLANS_PATH).join(name), text).unwrap();
+        };
+        write("own.md", &plan_of("\"prog/x\"", "none — markdown only"));
+        write("other.md", &plan_of("prog/other", "backend"));
+        write("also.md", &plan_of("prog/x", "unix"));
+        write("padded.md", &plan_of("  prog/pad  ", "lang:rust"));
+        write("empty.md", &plan_of("", "tui"));
+        write(
+            "nosection.md",
+            "---\nbranch: prog/nosec\n---\n# X\n\nno section\n",
+        );
+        write(
+            "pointer.md",
+            "---\ncanonical: decisions:docs/plans/p.md\nbranch: prog/other\n---\n# P\n",
+        );
+        git(&["add", "."]);
+        git(&["commit", "-qm", "plans"]);
+        let pushed = git(&["rev-parse", "HEAD"]);
+        let own = format!("{PLANS_PATH}/own.md");
+        let other = format!("{PLANS_PATH}/other.md");
+        let also = format!("{PLANS_PATH}/also.md");
+        let gate = |dst: &'static str, plans: &[String]| {
+            let plans = plans.to_vec();
+            let gate = ProfileGate {
+                repo: &dir,
+                name: "app",
+                tree: "",
+                key: None,
+                plans: &plans,
+                pushed: &pushed,
+                merge_base: &base,
+                dst,
+                transcript: None,
+                stance: Stance::Deny,
+                plan_only: false,
+            };
+            gate.declaration().unwrap()
+        };
+        // The unrelated plan's profile is not owed; a quoted `branch:` matches.
+        let declared = gate("refs/heads/prog/x", &[own.clone(), other.clone()]);
+        assert!(declared.profiles.is_empty(), "{:?}", declared.profiles);
+        // Every plan naming the branch counts.
+        let declared = gate(
+            "refs/heads/prog/x",
+            &[own.clone(), also.clone(), other.clone()],
+        );
+        assert_eq!(declared.profiles, vec!["unix".to_string()]);
+        // No plan names the branch: every changed plan counts, as before.
+        let declared = gate("refs/heads/prog/none", &[own.clone(), other.clone()]);
+        assert_eq!(declared.profiles, vec!["backend".to_string()]);
+        // A dst outside refs/heads/ keeps every plan.
+        let declared = gate("refs/tags/prog/x", &[own.clone(), other.clone()]);
+        assert_eq!(declared.profiles, vec!["backend".to_string()]);
+        // A padded `branch:` matches; an empty one, or none, is nobody's own.
+        let padded = format!("{PLANS_PATH}/padded.md");
+        let empty = format!("{PLANS_PATH}/empty.md");
+        let declared = gate("refs/heads/prog/pad", &[padded.clone(), other.clone()]);
+        assert_eq!(declared.profiles, vec!["lang:rust".to_string()]);
+        let declared = gate("refs/heads/prog/x", &[empty, other.clone()]);
+        assert_eq!(
+            declared.profiles,
+            vec!["tui".to_string(), "backend".to_string()]
+        );
+        // An own plan with no `## Code review` section owes nothing and
+        // keeps the unrelated plan's profile out.
+        let nosection = format!("{PLANS_PATH}/nosection.md");
+        let declared = gate("refs/heads/prog/nosec", &[nosection, other.clone()]);
+        assert!(declared.profiles.is_empty() && !declared.any_section);
+        // A plan deleted on the branch does not widen the set.
+        let declared = gate(
+            "refs/heads/prog/x",
+            &[own.clone(), format!("{PLANS_PATH}/gone.md"), other.clone()],
+        );
+        assert!(declared.profiles.is_empty());
+        // The session carry reads through the same narrowing.
+        // (it re-reads all seven plans changed since the base: without
+        // narrowing, `pointer.md` would make it return `None`).
+        let carried = gate_at(&dir, &base, &pushed);
+        assert_eq!(carried.profiles, vec!["unix".to_string()]);
+        let _ = std::fs::remove_dir_all(&dir); // a temp dir left behind is harmless
+    }
+
+    #[test]
+    fn the_narrowing_note_names_only_the_skipped_plans() {
+        let (a, b, c) = (
+            "p/a.md".to_string(),
+            "p/b.md".to_string(),
+            "p/c.md".to_string(),
+        );
+        let texts = vec![
+            (&a, String::new()),
+            (&b, String::new()),
+            (&c, String::new()),
+        ];
+        assert_eq!(
+            narrowed_note(&texts, std::slice::from_ref(&a)).as_deref(),
+            Some("p/b.md, p/c.md")
+        );
+        assert_eq!(narrowed_note(&texts, &[]), None);
+        assert_eq!(
+            narrowed_note(&texts, &[a.clone(), b.clone(), c.clone()]),
+            None
+        );
+    }
+
+    fn gate_at(dir: &Path, base: &str, pushed: &str) -> Declaration {
+        let plans: Vec<String> = Vec::new();
+        let gate = ProfileGate {
+            repo: dir,
+            name: "app",
+            tree: "",
+            key: None,
+            plans: &plans,
+            pushed,
+            merge_base: base,
+            dst: "refs/heads/prog/x",
+            transcript: None,
+            stance: Stance::Deny,
+            plan_only: false,
+        };
+        gate.declaration_at(pushed).expect("declares")
     }
 
     #[test]

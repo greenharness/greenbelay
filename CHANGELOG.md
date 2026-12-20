@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+patch: the push check takes a branch's code-review requirements from the plans whose front-matter `branch:` names it, not from every plan it edits, so a front-matter rename in an unrelated plan owes none of that plan's reviews (follow-ups f298); with no plan naming the branch, or a destination outside `refs/heads/`, every changed plan still counts. Skipped plans are journalled as `push-plans-narrowed`. A digest carried from before this change fails to match once.
+
 patch: `greenbelay plan-apply` lists the completed roles in backticks, sorted once, when no completed review matches the plan body; `resolve_role` is crate-private.
 
 patch: `greenbelay rulings` takes a bare `--`, writes a non-UTF-8 file name as raw bytes (`--json` exits 1 naming it instead of converting it), and prints absolute paths under a relative `CLAUDE_CONFIG_DIR`.
