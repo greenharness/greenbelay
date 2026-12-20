@@ -1249,3 +1249,39 @@ fn accept_flags_name_the_findings_without_stdin() {
     let o = w.run(&["--accept", "backend"], "");
     assert_eq!(o.status.code(), Some(2), "{}", err(&o));
 }
+
+#[test]
+fn a_role_with_no_completed_review_of_the_body_lists_the_roles_in_backticks() {
+    let mut w = World::new("role-list");
+    w.review("unix", "a2", &patches(&[(1, "alpha beta", "ALPHA")]));
+    w.review("backend", "a1", &patches(&[(1, "alpha beta", "ALPHA")]));
+    w.review("unix", "a3", &patches(&[(1, "alpha beta", "ALPHA")]));
+    // Change the plan: no review covers the new body.
+    let edited = w.text().replace("alpha beta", "alpha beta!");
+    std::fs::write(&w.plan, edited).unwrap();
+    let o = w.run(&[], r#"[{"role":"unix","finding":1}]"#);
+    assert_eq!(o.status.code(), Some(1), "{} {}", out(&o), err(&o));
+    assert_eq!(out(&o), "");
+    let said = err(&o);
+    assert_eq!(said.trim_end().lines().count(), 1, "{said}");
+    assert!(
+        said.contains("completed roles (any body): `backend`, `unix`;"),
+        "{said}"
+    );
+}
+
+#[test]
+fn an_unknown_role_is_refused_on_one_line_with_the_accepted_roles() {
+    let mut w = World::new("bad-role");
+    w.review("backend", "a1", &patches(&[(1, "alpha beta", "ALPHA")]));
+    let o = w.run(&[], r#"[{"role":"nope","finding":1}]"#);
+    assert_eq!(o.status.code(), Some(1), "{} {}", out(&o), err(&o));
+    assert_eq!(out(&o), "");
+    let said = err(&o);
+    assert_eq!(said.trim_end().lines().count(), 1, "{said}");
+    assert!(
+        said.contains("is not a reviewer of this plan; one of `backend`"),
+        "{said}"
+    );
+    assert!(w.text().contains("alpha beta"), "plan untouched");
+}
