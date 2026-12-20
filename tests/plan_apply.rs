@@ -993,7 +993,9 @@ fn record_stores_the_role_an_agent_name_stands_for() {
 #[test]
 fn record_with_one_bad_role_writes_nothing_and_refuses_on_one_line() {
     let mut w = World::new("bad-role");
+    w.review("unix", "a2", &patches(&[(1, "alpha beta", "ALPHA")]));
     w.review("backend", "a1", &patches(&[(1, "alpha beta", "ALPHA")]));
+    w.review("unix", "a3", &patches(&[(1, "alpha beta", "ALPHA")]));
     let said = r#"[{"role":"backend","severity":"low","disposition":"accepted"},{"role":"nope\nx","severity":"low","disposition":"accepted"}]"#;
     let o = record_with(&mut w, said);
     assert_eq!(o.status.code(), Some(1), "{}", err(&o));
@@ -1265,7 +1267,7 @@ fn a_role_with_no_completed_review_of_the_body_lists_the_roles_in_backticks() {
     let said = err(&o);
     assert_eq!(said.trim_end().lines().count(), 1, "{said}");
     assert!(
-        said.contains("completed roles (any body): `backend`, `unix`;"),
+        said.contains("completed roles (any body): `backend`, `unix`; re-run"),
         "{said}"
     );
 }
@@ -1273,14 +1275,16 @@ fn a_role_with_no_completed_review_of_the_body_lists_the_roles_in_backticks() {
 #[test]
 fn an_unknown_role_is_refused_on_one_line_with_the_accepted_roles() {
     let mut w = World::new("bad-role");
+    w.review("unix", "a2", &patches(&[(1, "alpha beta", "ALPHA")]));
     w.review("backend", "a1", &patches(&[(1, "alpha beta", "ALPHA")]));
+    w.review("unix", "a3", &patches(&[(1, "alpha beta", "ALPHA")]));
     let o = w.run(&[], r#"[{"role":"nope","finding":1}]"#);
     assert_eq!(o.status.code(), Some(1), "{} {}", out(&o), err(&o));
     assert_eq!(out(&o), "");
     let said = err(&o);
     assert_eq!(said.trim_end().lines().count(), 1, "{said}");
     assert!(
-        said.contains("is not a reviewer of this plan; one of `backend`"),
+        said.contains("is not a reviewer of this plan; one of `backend`, `unix`; re-run"),
         "{said}"
     );
     assert!(w.text().contains("alpha beta"), "plan untouched");
