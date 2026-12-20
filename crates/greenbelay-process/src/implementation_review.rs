@@ -1478,6 +1478,20 @@ struct ProfileGate<'a> {
     plan_only: bool,
 }
 
+/// The skipped plan paths, comma-separated, when the branch's own plans are a
+/// strict subset of the changed ones; `None` when nothing is skipped.
+fn narrowed_note(texts: &[(&String, String)], own_plans: &[String]) -> Option<String> {
+    if own_plans.is_empty() || own_plans.len() >= texts.len() {
+        return None;
+    }
+    let skipped: Vec<&str> = texts
+        .iter()
+        .map(|(path, _)| path.as_str())
+        .filter(|path| !own_plans.iter().any(|o| o == path))
+        .collect();
+    Some(skipped.join(", "))
+}
+
 /// Whether a plan's front matter names `branch` as its own.
 fn names_branch(plan_text: &str, branch: &str) -> bool {
     let (front, _) = crate::plans::split_front_matter(plan_text);
@@ -1579,8 +1593,8 @@ impl ProfileGate<'_> {
             .collect();
         // Only the branch's own plan owes its reviews: a plan the branch
         // merely touches (a front-matter rename) is not this branch's work.
-        // No plan naming the branch keeps every changed plan.
-        // An empty set (no `refs/heads/` dst, or no plan naming the branch) keeps every plan.
+        // An empty set (no `refs/heads/` dst, or no plan naming the branch)
+        // keeps every changed plan.
         let own_plans = self
             .dst
             .strip_prefix("refs/heads/")
@@ -1592,14 +1606,10 @@ impl ProfileGate<'_> {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        if !own_plans.is_empty() && own_plans.len() < texts.len() && canonical == Canonical::Follow
-        {
-            let skipped: Vec<&str> = texts
-                .iter()
-                .map(|(path, _)| path.as_str())
-                .filter(|path| !own_plans.iter().any(|o| o == path))
-                .collect();
-            note("push-plans-narrowed", "-", self.name, &skipped.join(", "));
+        if canonical == Canonical::Follow {
+            if let Some(skipped) = narrowed_note(&texts, &own_plans) {
+                note("push-plans-narrowed", "-", self.name, &skipped);
+            }
         }
         for (path, text) in &texts {
             if !own_plans.is_empty() && !own_plans.iter().any(|o| o == *path) {
@@ -4801,10 +4811,34 @@ mod tests {
         );
         assert!(declared.profiles.is_empty());
         // The session carry reads through the same narrowing.
-        // (it re-reads the plans changed since the base: own, also, other).
+        // (it re-reads all seven plans changed since the base: without
+        // narrowing, `pointer.md` would make it return `None`).
         let carried = gate_at(&dir, &base, &pushed);
         assert_eq!(carried.profiles, vec!["unix".to_string()]);
         let _ = std::fs::remove_dir_all(&dir); // a temp dir left behind is harmless
+    }
+
+    #[test]
+    fn the_narrowing_note_names_only_the_skipped_plans() {
+        let (a, b, c) = (
+            "p/a.md".to_string(),
+            "p/b.md".to_string(),
+            "p/c.md".to_string(),
+        );
+        let texts = vec![
+            (&a, String::new()),
+            (&b, String::new()),
+            (&c, String::new()),
+        ];
+        assert_eq!(
+            narrowed_note(&texts, std::slice::from_ref(&a)).as_deref(),
+            Some("p/b.md, p/c.md")
+        );
+        assert_eq!(narrowed_note(&texts, &[]), None);
+        assert_eq!(
+            narrowed_note(&texts, &[a.clone(), b.clone(), c.clone()]),
+            None
+        );
     }
 
     fn gate_at(dir: &Path, base: &str, pushed: &str) -> Declaration {
