@@ -146,7 +146,7 @@ fn examine_at(
             let args = cmd.args();
             let script = args
                 .iter()
-                .position(|w| !w.quoted && w.text == "-c")
+                .position(|w| !w.quoted && is_c_option(&w.text))
                 .and_then(|i| args.get(i + 1));
             if let Some(script) = script {
                 let inner = lex_unhidden(&script.text);
@@ -168,6 +168,14 @@ fn examine_at(
         }
     }
     None
+}
+
+// holds-until: a miss in the backtest; an option that takes a value inside or after the
+// cluster (`bash -cO extglob '…'`) makes the next word read as the string (silent).
+/// `-c`, or a short-option cluster holding `c` (`-lc`, `-ic`).
+fn is_c_option(t: &str) -> bool {
+    t.strip_prefix('-')
+        .is_some_and(|r| r.contains('c') && r.chars().all(|c| c.is_ascii_alphabetic()))
 }
 
 /// Whether the clause is pnpm's `store prune`, read as pnpm reads it: global
