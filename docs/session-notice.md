@@ -106,7 +106,8 @@ starts and nothing is printed.
 
 The summary gets about a second (a 1 s deadline, plus up to half a second to
 read a pipe a stray grandchild holds open). Control characters are dropped,
-then at most four of its lines are kept, each cut at 200 characters with a
+then at most five of its lines are kept (a last line says how many
+were cut), each cut at 200 characters with a
 trailing `…`, whatever greenspotter prints, so a newer or broken greenspotter
 cannot crowd out the other notices. The header may carry a trailing `#`
 comment. A missing greenspotter, a non-zero exit, a timeout or empty output

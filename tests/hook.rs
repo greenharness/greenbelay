@@ -5753,7 +5753,7 @@ mod size_notice {
     }
 
     #[test]
-    fn the_size_summary_is_cut_to_four_lines_of_at_most_200_characters() {
+    fn the_size_summary_is_cut_to_five_lines_of_at_most_200_characters() {
         let repo = size_repo("long", SIZE_ON);
         let long = "x".repeat(250);
         let stub = size_stub(
@@ -5766,8 +5766,9 @@ mod size_notice {
         assert!(text.contains("size esc[1mline"), "{text}");
         assert!(!text.contains('\u{1b}'), "{text}");
         assert!(text.contains("size line four"), "{text}");
-        assert!(!text.contains("size line five"), "{text}");
+        assert!(text.contains("size line five"), "{text}");
         assert!(!text.contains("size line six"), "{text}");
+        assert!(text.contains("1 more line(s) not shown"), "{text}");
         let kept = format!("{}…", "x".repeat(200));
         assert!(text.lines().any(|line| line == kept), "{text}");
     }
