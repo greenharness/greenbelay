@@ -1,0 +1,196 @@
+//! `output-audit --fingerprint`: the recipe is recorded, a changed one is
+//! refused with nothing on stdout and nothing written, `--rebaseline`
+//! accepts it (ticket t87).
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Dir {
+        let dir = std::env::temp_dir().join(format!("gb-oaf-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("transcripts")).unwrap();
+        Dir(dir)
+    }
+
+    fn run(&self, transcripts: &Path, extra: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_greenbelay"))
+            .args([
+                "output-audit",
+                "--since",
+                "2026-12-14T00:00:00Z",
+                "--until",
+                "2026-12-21T00:00:00Z",
+                "--transcripts",
+            ])
+            .arg(transcripts)
+            .args(extra)
+            .env("CLAUDE_CONFIG_DIR", self.0.join("claude"))
+            .env("GIT_CONFIG_GLOBAL", self.0.join("global"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .expect("the binary runs")
+    }
+
+    fn sidecar(&self) -> PathBuf {
+        self.0.join("fp.json")
+    }
+
+    fn doc(&self) -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(self.sidecar()).unwrap()).unwrap()
+    }
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+#[test]
+fn baseline_then_run_then_a_changed_recipe_is_refused() {
+    let dir = Dir::new("flow");
+    let fp = dir.sidecar();
+    let fp = fp.to_str().unwrap();
+    let transcripts = dir.0.join("transcripts");
+
+    let plain = dir.run(&transcripts, &[]);
+    assert_eq!(plain.status.code(), Some(0));
+
+    let first = dir.run(&transcripts, &["--fingerprint", fp]);
+    assert_eq!(first.status.code(), Some(0), "{}", stderr(&first));
+    assert!(stderr(&first).contains("baseline written"));
+    assert_eq!(first.stdout, plain.stdout, "stdout is as without the flag");
+
+    let second = dir.run(&transcripts, &["--fingerprint", fp]);
+    assert!(stderr(&second).contains("recorded run 2"));
+    assert_eq!(dir.doc()["runs"].as_array().unwrap().len(), 2);
+
+    // Another build's recipe: edit the stored one and restore its hash.
+    let mut doc = dir.doc();
+    doc["recipe"]["filters"]["summary_bytes"] = serde_json::json!(100);
+    let canonical = greenbelay_guard::output_fingerprint::fingerprint(&doc["recipe"]);
+    doc["fingerprint"] = serde_json::json!(canonical);
+    std::fs::write(dir.sidecar(), doc.to_string()).unwrap();
+    let before = std::fs::read(dir.sidecar()).unwrap();
+
+    let refused = dir.run(&transcripts, &["--fingerprint", fp]);
+    assert_eq!(refused.status.code(), Some(3));
+    assert!(refused.stdout.is_empty(), "nothing on stdout on a refusal");
+    let text = stderr(&refused);
+    assert!(text.contains("filters.summary_bytes: 100 -> 200"), "{text}");
+    assert!(text.contains("--rebaseline"));
+    assert_eq!(std::fs::read(dir.sidecar()).unwrap(), before);
+
+    let accepted = dir.run(&transcripts, &["--fingerprint", fp, "--rebaseline"]);
+    assert_eq!(accepted.status.code(), Some(0), "{}", stderr(&accepted));
+    assert!(stderr(&accepted).contains("rebaselined"));
+    let doc = dir.doc();
+    assert_eq!(doc["rebaselines"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        dir.run(&transcripts, &["--fingerprint", fp]).status.code(),
+        Some(0)
+    );
+}
+
+#[test]
+fn the_rerun_command_survives_a_path_with_a_space_and_an_apostrophe() {
+    let dir = Dir::new("quote");
+    let odd = dir.0.join("it's here");
+    std::fs::create_dir_all(&odd).unwrap();
+    let fp = dir.sidecar();
+    let fp = fp.to_str().unwrap();
+    assert_eq!(dir.run(&odd, &["--fingerprint", fp]).status.code(), Some(0));
+    let mut doc = dir.doc();
+    doc["recipe"]["window"] = serde_json::json!("another rule");
+    doc["fingerprint"] = serde_json::json!(greenbelay_guard::output_fingerprint::fingerprint(
+        &doc["recipe"]
+    ));
+    std::fs::write(dir.sidecar(), doc.to_string()).unwrap();
+    let refused = dir.run(&odd, &["--fingerprint", fp]);
+    assert_eq!(refused.status.code(), Some(3));
+    assert!(stderr(&refused).contains(&format!("{}", odd.display()).replace('\'', "'\\''")));
+}
+
+#[test]
+fn usage_and_sidecar_errors_have_their_own_codes() {
+    let dir = Dir::new("errors");
+    let transcripts = dir.0.join("transcripts");
+    let fp = dir.sidecar();
+    let fp = fp.to_str().unwrap();
+    for extra in [
+        vec!["--rebaseline"],
+        vec!["--fingerprint", fp, "--rebaseline=x"],
+        vec!["--fingerprint"],
+    ] {
+        let out = dir.run(&transcripts, &extra);
+        assert_eq!(out.status.code(), Some(2), "{extra:?}");
+        assert!(out.stdout.is_empty());
+        assert!(!dir.sidecar().exists());
+    }
+    std::fs::write(dir.sidecar(), "not json").unwrap();
+    let out = dir.run(&transcripts, &["--fingerprint", fp, "--rebaseline"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert!(stderr(&out).contains("rm "), "{}", stderr(&out));
+}
+
+#[test]
+fn json_gains_a_fingerprint_key_only_with_the_flag() {
+    let dir = Dir::new("json");
+    let transcripts = dir.0.join("transcripts");
+    let fp = dir.sidecar();
+    let fp = fp.to_str().unwrap();
+    let without: serde_json::Value =
+        serde_json::from_slice(&dir.run(&transcripts, &["--json"]).stdout).unwrap();
+    assert!(without.get("fingerprint").is_none());
+    let with: serde_json::Value = serde_json::from_slice(
+        &dir.run(&transcripts, &["--json", "--fingerprint", fp])
+            .stdout,
+    )
+    .unwrap();
+    assert_eq!(with["fingerprint"]["status"], "baseline");
+    assert!(with["fingerprint"]["fingerprint"]
+        .as_str()
+        .unwrap()
+        .starts_with("sha256:"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_closed_reader_is_quiet_and_the_run_is_recorded() {
+    let dir = Dir::new("pipe");
+    let transcripts = dir.0.join("transcripts");
+    let fp = dir.sidecar();
+    let status = Command::new("sh")
+        .arg("-c")
+        .arg(r#""$1" output-audit --since 2026-12-14T00:00:00Z --until 2026-12-21T00:00:00Z --transcripts "$2" --fingerprint "$3" | head -c 0"#)
+        .arg("sh")
+        .arg(env!("CARGO_BIN_EXE_greenbelay"))
+        .arg(&transcripts)
+        .arg(&fp)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(dir.doc()["runs"].as_array().unwrap().len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unwritable_directory_still_prints_the_audit_and_exits_1() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Dir::new("ro");
+    let transcripts = dir.0.join("transcripts");
+    let locked = dir.0.join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let fp = locked.join("fp.json");
+    let out = dir.run(&transcripts, &["--fingerprint", fp.to_str().unwrap()]);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+    if std::fs::write(locked.join("probe"), "").is_ok() && out.status.code() == Some(0) {
+        return; // running as root: the directory was writable anyway
+    }
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!out.stdout.is_empty(), "the audit is printed");
+    assert!(stderr(&out).contains("not recorded"), "{}", stderr(&out));
+}

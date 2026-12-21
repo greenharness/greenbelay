@@ -646,13 +646,13 @@ struct Call {
 }
 
 /// A dump result past this is one `whole-file-dump` may refuse.
-const DUMP_LARGE: u64 = crate::rules::whole_file_dump::REFUSABLE;
+pub(crate) const DUMP_LARGE: u64 = crate::rules::whole_file_dump::REFUSABLE;
 /// A large dump whose average line is longer than this is the long-line
 /// case a bounded window is refused for (the plan's Phase 2).
-const DUMP_LONG_LINE: u64 = 400;
+pub(crate) const DUMP_LONG_LINE: u64 = 400;
 /// The Read tool cuts a line at this many characters: past it, Read with a
 /// window would have returned less.
-const READ_LINE_CUT: u64 = 2000;
+pub(crate) const READ_LINE_CUT: u64 = 2000;
 
 /// Bash results that dump a file, by [`dump_class`]: what sizes
 /// `whole-file-dump`'s gaps (plan 2026-11-22-bash-reads-whole-file-dump-gaps,

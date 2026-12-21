@@ -40,6 +40,7 @@ pub mod mine;
 pub mod names;
 pub mod notes_names;
 pub mod output_audit;
+pub mod output_fingerprint;
 pub mod owner;
 pub mod page_open;
 pub mod payload;
