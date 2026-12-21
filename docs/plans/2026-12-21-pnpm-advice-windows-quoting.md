@@ -1,5 +1,5 @@
 ---
-status: approved
+status: done
 branch: prog/follow-ups/t88-pnpm-advice-path-windows-quoting
 repos: [greenbelay]
 adrs: []
@@ -22,7 +22,7 @@ quote in cmd and a Windows file name cannot hold `"`; a `"` is doubled.
 1. `shell_word(s)` calls `quote_word(s, Shell::Windows)` on Windows and
    `Shell::Posix` elsewhere. The pure `quote_word` matches on `Shell` and keeps the POSIX form, and for Windows leaves a word of
    `[A-Za-z0-9_./\\:-]` bare and else wraps it in `"…"` with `"` doubled.
-2. Tests call `quote_word` with both flags: a path with a space and a quote
+2. Tests call `quote_word` with both `Shell` variants: a path with a space and a quote
    in each form; the existing test keeps the host form.
 3. CHANGELOG note.
 
@@ -38,3 +38,4 @@ forms on every host. cmd's `%VAR%` inside double quotes is not escaped (a
 
 ## Implementation review
 - implementation-review round 1: approve-with-changes; exhaustive `match`, `word` name and plan text fixed; `%` in cmd deliberate: out of scope.
+- delta: approve; round-1 findings resolved, plan wording fixed.
