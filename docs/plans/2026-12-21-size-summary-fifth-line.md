@@ -1,0 +1,28 @@
+---
+status: approved
+branch: prog/follow-ups/f313-greenbelay-summary-drops-fifth-size-line
+repos: [greenbelay]
+adrs: []
+ticket: decisions:follow-ups/f313-greenbelay-summary-drops-fifth-size-line
+---
+# Session size notice keeps the fifth summary line
+
+## Goal
+Since greenspotter 0.23.1 `size summary` prints a shell line too, so a
+repository with `[size]` and a shell directory over 800 prints five lines;
+greenbelay cut the fifth silently. Show all five and mark any cut.
+decided-by: agent (ADR-0080): do both, the cap grows to five and a cut
+says so, because the cap still guards against a broken greenspotter.
+
+## Non-goals
+- No change to greenspotter, the 200-character cut or the 1 s deadline.
+
+## Steps
+1. `SIZE_SUMMARY_MAX_LINES` 4 → 5 in `src/hook.rs`.
+2. When non-blank lines exceed the cap, append `… N more lines not shown`
+   (run `greenspotter size summary` for all) as a last line.
+3. Tests: unit (five kept, six marks one cut) and the integration test
+   feeding six lines; docs/session-notice.md and CHANGELOG updated.
+
+## Verification
+`cargo test size_summary` and `cargo test --test hook size`.
