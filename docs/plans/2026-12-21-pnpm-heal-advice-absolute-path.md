@@ -89,7 +89,8 @@ with the script removed it names the `git config --global` line. The pasted
 - The hook uses its process cwd (`Input` carries none); deliberate: the harness starts hooks in the session cwd.
 
 ## Implementation review
-- implementation-review: approve-with-changes; tests made host-independent, `root` re-exported once, `--check` asserted; Delta below.
-- backend, lang:rust, unix, tui, architect: approve-with-changes or approve; same fixes (hermetic tests, one `root`); the payload-cwd finding is deliberate: `Input` has no cwd.
+- implementation-review: round 1 approve-with-changes, Delta approve; tests hermetic, `--check` asserted, one `root`; candidates all fine.
+- backend, lang:rust, unix: Delta approve; tui approved in round 1; architect Delta approve-with-changes.
+- architect's comment placement above `remedy_for`: deliberate: wording, after the Delta. Payload cwd: deliberate: `Input` carries none.
 
-<!-- panel: repos=greenbelay reviewers=backend,lang:rust,unix,tui,architect,po body-sha=efff324c0714 -->
+<!-- panel: repos=greenbelay reviewers=backend,lang:rust,unix,tui,architect,po body-sha=e3cfa8ec1453 -->
