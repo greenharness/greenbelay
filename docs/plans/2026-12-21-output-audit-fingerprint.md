@@ -53,7 +53,7 @@ The sidecar F holds the recipe's hash; a changed recipe is refused.
   Canonical JSON: keys sorted by an explicit recursive sort (`serde_json` has `preserve_order`), compact, non-ASCII unescaped; hashed with `greenbelay_guard::sha256`, no new dependency.
   The method and the sidecar shape match the helper, including `rebaselines[]` entries `{at, from:{fingerprint,recipe}, to:{fingerprint,recipe}}`; `script` differs, so fingerprints are not interchangeable with the helper's.
   Sidecar `{fingerprint, recipe, runs[{at,coverage}], rebaselines[]}`, written by temp file in the same directory, fsync, rename, existing mode kept.
-  No lock (MSRV 1.85 has no std file lock): `write` reads the sidecar again and refuses (exit 1, `write-failed`) when it now holds another recipe than the one `plan` saw; two runs of one build may still lose a run entry, documented with a `holds-until:` marker.
+  No lock (MSRV 1.85 has no std file lock): `write` reads the sidecar again and refuses (exit 1, `write-failed`) when it now holds another recipe than the one `plan` saw and not this run's own; two runs of one build may still lose a run entry, documented with a `holds-until:` marker.
   A run is recorded after the audit succeeds; a write failure prints the audit, warns on stderr and exits 1.
   A sidecar that is unreadable, lacks a key, has a non-list `runs` or `rebaselines`, or whose stored fingerprint does not match its recipe exits 1, naming the file and saying to remove it.
   `--rebaseline` on an absent or identical sidecar is a plain run.
@@ -83,5 +83,13 @@ Round 2 findings were medium or low and carried into implementation, all built a
 ## Outcome
 
 Observed: `cargo test -p greenbelay-guard output_fingerprint` ok (golden hash from the Python helper, baseline-run-refusal-rebaseline flow with bytes unchanged on refusal, damaged sidecars, probes cover every kind and shape, digest moves with a probe, quoting, refusal text, dates); `cargo test --test output_audit_fingerprint` ok (baseline, run, refusal with empty stdout, `--rebaseline`, quoted rerun command, exit 2 and 1 cases, `--json` key, closed reader, unwritable directory). The binary on the real transcripts wrote the week 2026-12-14..21 as baseline; a re-run appended a run and exited 0 (that run was then removed from the saved sidecar); the Python helper's `fingerprint()` verified the sidecar. Delta review changes: `OnChange` enum, BrokenPipe-only stdout, same-line reasons, `Damaged` apart from `Unreadable` (rm advice only for damage), the re-read in `write`, symlinked sidecars written through, `--fingerprint` given twice is exit 2 (kept: a recorder never picks a file silently). Deliberate: library I/O (the guard crate does file I/O elsewhere) and `Plan::write` returning a message string. Deviation: the thresholds sit in `filters` rather than as probes at N-1, N and N+1 (probes are commands, not result sizes), so a threshold change moves the fingerprint.
+
+
+## Implementation review
+
+- implementation-review (opus): round 1 approve-with-changes, 4 blocking fixed; delta approve-with-changes (names, check restored); confirming delta approve-with-changes, only low findings. deliberate: the failed-write test's no-temp-file claim is partly vacuous (the temp file is never created when the blocker is a directory); the cleanup path is covered by reading, not a test.
+- code-review backend (sonnet): approve-with-changes, 6 fixed or deliberate; confirming delta approve.
+- code-review lang:rust (sonnet): approve-with-changes (non-ASCII panic fixed, `OnChange` enum, renames); confirming delta approve-with-changes, low only. deliberate: typed write errors and library I/O (guard crate does file I/O elsewhere); `Plan::write` returns a display string.
+- code-review unix (sonnet): approve-with-changes (BrokenPipe-only stdout, remedy for damage only); confirming delta approve. deliberate: a stray `.tmp` after SIGINT is safe to delete; a dangling symlink sidecar is replaced.
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:python,lang:rust,tui,unix body-sha=0450f98d783e -->
