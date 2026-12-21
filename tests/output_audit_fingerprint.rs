@@ -83,22 +83,31 @@ fn baseline_then_run_then_a_changed_recipe_is_refused() {
     assert!(text.contains("--rebaseline"));
     assert_eq!(std::fs::read(dir.sidecar()).unwrap(), before);
 
-    // The printed command, pasted into a shell, is accepted.
-    let line = text
-        .lines()
-        .skip_while(|l| !l.starts_with("to accept"))
-        .nth(1)
-        .expect("the rerun command")
-        .trim()
-        .replacen("greenbelay", env!("CARGO_BIN_EXE_greenbelay"), 1);
-    let pasted = Command::new("sh").arg("-c").arg(&line).output().unwrap();
-    assert_eq!(pasted.status.code(), Some(0), "{line}: {}", stderr(&pasted));
-    assert!(
-        stderr(&pasted).contains("rebaselined"),
-        "{}",
-        stderr(&pasted)
-    );
-    assert_eq!(dir.doc()["rebaselines"].as_array().unwrap().len(), 1);
+    // The printed command, pasted into a POSIX shell, is accepted.
+    #[cfg(unix)]
+    {
+        let line = text
+            .lines()
+            .skip_while(|l| !l.starts_with("to accept"))
+            .nth(1)
+            .expect("the rerun command")
+            .trim()
+            .replacen("greenbelay", env!("CARGO_BIN_EXE_greenbelay"), 1);
+        let pasted = Command::new("sh").arg("-c").arg(&line).output().unwrap();
+        assert_eq!(pasted.status.code(), Some(0), "{line}: {}", stderr(&pasted));
+        assert!(
+            stderr(&pasted).contains("rebaselined"),
+            "{}",
+            stderr(&pasted)
+        );
+        assert_eq!(dir.doc()["rebaselines"].as_array().unwrap().len(), 1);
+    }
+
+    #[cfg(not(unix))]
+    {
+        let accepted = dir.run(&transcripts, &["--fingerprint", fp, "--rebaseline"]);
+        assert_eq!(accepted.status.code(), Some(0), "{}", stderr(&accepted));
+    }
 
     // Another week on the same build shares the fingerprint.
     let other_week = Command::new(env!("CARGO_BIN_EXE_greenbelay"))
@@ -135,6 +144,8 @@ fn the_usage_text_fits_80_columns() {
     }
 }
 
+// The rerun command is a POSIX shell line: its paths are quoted for `sh`.
+#[cfg(unix)]
 #[test]
 fn the_rerun_command_survives_a_path_with_a_space_and_an_apostrophe() {
     let dir = Dir::new("quote");
