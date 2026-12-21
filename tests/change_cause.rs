@@ -104,6 +104,7 @@ fn the_same_fixes_with_both_lines_or_an_exemption_pass() {
 /// The binary pointed at scratch config, state and git config, so no test
 /// touches the real home of whoever runs it (tests/spawn_isolation.rs).
 fn isolated_binary() -> Command {
+    // The scratch home is left to the temp cleaner: a leftover is harmless.
     let scratch = std::env::temp_dir().join(format!("greenbelay-cc-home-{}", std::process::id()));
     let mut command = Command::new(env!("CARGO_BIN_EXE_greenbelay"));
     command
@@ -253,7 +254,7 @@ fn base_reads_the_diff_and_fails_closed() {
     std::fs::rename(dir.join("hooks/pre.sh"), dir.join("moved.sh")).unwrap();
     // Windows forbids a newline in a file name.
     if cfg!(unix) {
-        std::fs::write(dir.join("odd\nname"), "x").unwrap();
+        std::fs::write(dir.join("hooks/odd\nname"), "x").unwrap();
     }
     std::fs::remove_file(dir.join("docs/plans/gone.md")).unwrap();
     std::fs::create_dir_all(dir.join("sub")).unwrap();
@@ -274,10 +275,14 @@ fn base_reads_the_diff_and_fails_closed() {
         .output()
         .unwrap();
     if cfg!(unix) {
-        // Not refused-by-text: the harness path is reported, the odd path is
-        // one changed path (it is no harness part, so it is not listed).
+        // A split on the newline would list `hooks/odd`, git's quoting a
+        // quoted name: only the NUL-split reads one path.
         let json: Value = serde_json::from_slice(&out.stdout).expect("json");
-        assert_eq!(json["paths"].as_array().map(Vec::len), Some(1), "{json}");
+        assert_eq!(
+            json["paths"],
+            serde_json::json!(["hooks/odd\nname", "hooks/pre.sh"]),
+            "{json}"
+        );
     }
     assert_eq!(
         out.status.code(),
