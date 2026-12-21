@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -20,3 +20,8 @@ The `pnpm-store-prune` advice names greenrack's heal script by absolute path (t8
 ## Answer looks like
 
 On a Windows host the advice's path is quoted in a form that the Windows shell reads back as the same path, for a path with a space and a quote. A unit test asserts that form for such a path, and the POSIX form stays as it is for macOS and Linux. `cargo test --workspace` passes, and `cargo check --target x86_64-pc-windows-gnu` passes.
+
+## Resolution
+gist: on Windows the pnpm-store-prune advice path is double-quoted (`"` doubled), POSIX single quotes stay elsewhere
+
+`shell_word` picks a `Shell` form and `quote_word` writes it; a unit test pins both forms for a path with a space and quotes. `cargo test --workspace` and `cargo check --target x86_64-pc-windows-gnu` pass. Plan: docs/plans/2026-12-21-pnpm-advice-windows-quoting.md.
