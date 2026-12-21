@@ -20,7 +20,7 @@ ticket: greenbelay:follow-ups/t89-home-print-git-config-macos-flake
 
 ## Verification
 
-`cargo test -p greenbelay-guard home_print` passes, a loop of 200 runs of the test has no failure, and `cargo test --workspace` passes.
+`cargo test -p greenbelay-guard home_print` passes, a loop of 200 runs of the test has no failure, and `cargo test --workspace` passes (see Observed for the slot-run exceptions).
 
 ## Observed
 
