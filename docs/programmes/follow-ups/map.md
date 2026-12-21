@@ -173,6 +173,8 @@ specified or Out of scope changed.
 2026-12-18: filed t74 (advise `greengate slot run --detach` after a `slot run`
 exit 75 and on a heavy `now` run), from greengate host-slot-admission t41.
 
+2026-12-21: filed t83 (lift the `held:` lines on the harness-change cause follow-ups, now that blue-factory t98 closed as option A, `afk`). Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 - Whether the resume check should also read `implement <plan> in <repo>`
