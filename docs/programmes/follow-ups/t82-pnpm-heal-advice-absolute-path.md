@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -19,3 +19,9 @@ The advice for `pnpm-store-prune` says "from the greenrack checkout" and gives n
 ## Answer looks like
 
 The advice names a path that resolves from any repository (for example by reading the greenrack checkout location the host already knows), and a test asserts the advice contains that resolved form rather than the bare phrase "the greenrack checkout". `cargo test --workspace` passes.
+
+## Resolution
+gist: the `pnpm-store-prune` advice names `node <greenrack>/scripts/pnpm-store-heal.mjs --check` (and the apply line) by absolute path, resolved as plan review resolves `repos=` names, quoted, only when the script exists; otherwise it names where it looked and the `git config` line to set.
+
+The plan-root resolver moved into `greenbelay-guard::plan_root` (re-exported by `plan_review`). Plan: `docs/plans/2026-12-21-pnpm-heal-advice-absolute-path.md`.
++++
