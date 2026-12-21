@@ -39,6 +39,8 @@ store prune`. Make each listed form give the right verdict.
 
 - implementation-review r1: approve-with-changes; fixed bool flag arg (`finish` fn), `holds-until:` on VALUED, shared `SHELLS`; `bash -lc` and `pnpm store prune | sh -c` now firing are deliberate: out of scope / correct.
 
+- implementation-review delta: approve-with-changes; four findings resolved; one wording fix (SHELLS list) applied.
+
 ## Non-goals
 
 Other wrappers (`xargs`, `ssh`); other pnpm subcommands.
@@ -46,4 +48,3 @@ Other wrappers (`xargs`, `ssh`); other pnpm subcommands.
 ## Code review
 
 Declared code review for greenbelay: none — a one-rule matcher change covered by corpus cases.
-- implementation-review delta: approve-with-changes; four findings resolved; one wording fix (SHELLS list) applied.
