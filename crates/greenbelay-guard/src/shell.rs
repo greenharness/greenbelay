@@ -467,7 +467,7 @@ const INDIRECT_IN_PROCESS: &[&str] = &["eval", "source", "."];
 /// shell or touch its environment, so only their own pipeline is unreadable.
 const INDIRECT_FORKING: &[&str] = &["xargs"];
 /// These are only indirect when handed `-c`; `bash script.sh` is readable.
-const SHELLS: &[&str] = &["sh", "bash", "zsh", "fish", "dash", "ksh"];
+pub(crate) const SHELLS: &[&str] = &["sh", "bash", "zsh", "fish", "dash", "ksh"];
 
 struct Build {
     text: Vec<u8>,
@@ -503,6 +503,17 @@ impl Build {
 
 /// Read a shell command into clauses.
 pub fn lex(src: &str) -> Parsed {
+    lex_with(src, hide_forking_pipelines)
+}
+
+/// [`lex`] without hiding pipelines that run a command string or `xargs`: their
+/// clauses stay readable and carry no `opaque` mark. For a rule that reads such
+/// a string itself (`bash -c 'pnpm store prune'`); any other caller wants [`lex`].
+pub fn lex_unhidden(src: &str) -> Parsed {
+    lex_with(src, Parsed::Clear)
+}
+
+fn lex_with(src: &str, finish: fn(Vec<Simple>) -> Parsed) -> Parsed {
     if src.len() > MAX_SRC {
         return Parsed::Opaque(Opaque::TooLong);
     }
@@ -876,7 +887,7 @@ pub fn lex(src: &str) -> Parsed {
             return Parsed::Opaque(Opaque::IndirectExecution(why));
         }
     }
-    let mut parsed = hide_forking_pipelines(out);
+    let mut parsed = finish(out);
     if let Parsed::Clear(clauses) = &mut parsed {
         for (opener, inner) in subs {
             read_substitution(src, opener, inner, clauses);

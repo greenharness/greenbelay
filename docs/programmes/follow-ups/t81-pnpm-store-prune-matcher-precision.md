@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -25,3 +25,14 @@ Review findings left unfixed on t79 (PR #576). The rule `pnpm-store-prune` is co
 ## Answer looks like
 
 Each listed form has a corpus case with its expected verdict, and the matcher gives that verdict: `corepack pnpm@9 store prune` and the `store --store-dir X prune` form fire; a `-C`/`--dir` value named `run` or `exec` does not silence; `pnpm add store prune` stays silent; the wrappers are looked through. `cargo test --workspace` passes.
+
+## Resolution
+
+gist: `pnpm-store-prune` now reads pnpm's own command line (global options and their values skipped, `corepack pnpm@<v>`, `env`/`sudo` peeled, `bash -c` strings read), with a corpus case per listed form.
+
+The matcher takes the first command word after pnpm's global options (a valued
+option such as `-C`/`--dir`/`--store-dir` swallows its value) and fires when it
+is `store` followed by `prune`; `pnpm add store prune` is an `add`, and a
+directory named `run` or `exec` no longer silences. `bash|sh|zsh|dash -c` strings
+are read through the new `shell::lex_unhidden`, the rule being an
+`Examine::Analysis` so it sees the source.
