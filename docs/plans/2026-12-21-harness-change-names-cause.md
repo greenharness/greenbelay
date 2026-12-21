@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t86-harness-change-names-cause
 repos: [greenbelay]
 adrs: [ADR-0079]
@@ -82,7 +82,7 @@ names neither both lines nor an exemption.
      prints `verdict`, `missing`, `exempt_reason`, `paths`. A broken pipe ends
      quietly.
    - stderr on refusal, 80 columns, no colour: `change-cause: refused: a
-     fix touches the harness but names no Cause:/Target:`, the matched paths
+     fix touches the harness` then `and misses <the labels>`, the matched paths
      (at most 5, `+N more`), a paste-ready block (`Cause: <the cause, as its owner spells it: a rule name>`, `Target: <its count, and what it should fall to>`, or `Exempt: <reason>`) and the rerun
      command. A usage error prints the corrected example.
 3. Tests: unit tests, one per clause, so removing the type, path, Cause,
@@ -115,7 +115,12 @@ expected, actual):
 - `--base nosuchref`: exit 3; `--body-file -` on a TTY: exit 2.
 
 ## Outcome
-Observed before the push: the 112 fix PRs of 2026-11-21 to 2026-12-21 (greenbelay 53, greengate 59) give 31 refused, 81 not a harness change, 0 exempt by type; none names `Cause:`/`Target:`. A hand read of the 31 finds 2 false positives (a generated `AGENTS.md` text fix, a plugin version bump), 6%, under the one-fifth bar. `--body-file -` on a terminal is a usage error (a unit test passes the terminal flag; no pty in CI). Implementation review round 1 fixed: out_line errors (BrokenPipe only is quiet), exhaustive match, names, only listed types exempt, root-relative plan reads (a plan the change deleted is skipped), `--name=value` and `-h` as a value, `--base` starting with `-`, refusal text naming the missing label, tests that call `judge`.
+Observed before the push: the 112 fix PRs of 2026-11-21 to 2026-12-21 (greenbelay 53, greengate 59) give 31 refused, 81 not a harness change, 0 exempt by type; none names `Cause:`/`Target:`. A hand read of the 31 finds 2 false positives (a generated `AGENTS.md` text fix, a plugin version bump), 6%, under the one-fifth bar. `--body-file -` on a terminal is a usage error (a unit test passes `Stdin::Terminal`; no pty in CI). Implementation review round 1 fixed: out_line errors (BrokenPipe only is quiet), exhaustive match, names, only listed types exempt, root-relative plan reads (a plan the change deleted is skipped), `--name=value` and `-h` as a value, `--base` starting with `-`, refusal text naming the missing label, tests that call `judge`.
+
+## Implementation review
+- implementation-review (opus): round 1 approve-with-changes, 7 findings fixed; Delta and confirming Delta approve-with-changes, 4 cosmetic or test findings fixed.
+- backend, lang:rust, tui: round 1 approve-with-changes, fixed or deliberate (unbounded body read, typed error enum, `--` marker); Delta approve.
+- unix: round 1 approve-with-changes, fixed; Delta approve-with-changes (help via out_line, stderr failure) fixed; confirming Delta approve.
 
 ## Your steps
 none

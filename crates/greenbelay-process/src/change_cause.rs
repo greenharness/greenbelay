@@ -453,8 +453,8 @@ fn run_checked(args: &[OsString]) -> Result<ExitCode, String> {
             let _ = out_line(&mut stderr, &format!("  {path}")); // the refusal exits 1 even when stderr is closed
         }
         if matched.len() > 5 {
-            let _ = out_line(&mut stderr, &format!("  +{} more", matched.len() - 5));
-            // the refusal exits 1 even when stderr is closed
+            let more = format!("  +{} more", matched.len() - 5);
+            let _ = out_line(&mut stderr, &more); // the refusal exits 1 even when stderr is closed
         }
         let _ = out_line(
             &mut stderr,
@@ -608,6 +608,9 @@ mod tests {
     fn usage_errors() {
         for args in [
             &["--path", "a"][..],
+            // A flag that takes no value rejects one.
+            &["--title", "t", "--path", "a", "--json=x"],
+            &["--title", "t", "--path", "a", "--quiet=x"],
             &["--title", "t"],
             &["--title", "t", "--base", "-x"],
             &["--title", "t", "--base", "m", "--path", "a"],

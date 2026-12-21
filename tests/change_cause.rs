@@ -22,8 +22,8 @@ fn rows() -> Vec<Value> {
     serde_json::from_str(&text).expect("json")
 }
 
-fn strings(value: &Value) -> Vec<&str> {
-    value
+fn strings(array: &Value) -> Vec<&str> {
+    array
         .as_array()
         .expect("array")
         .iter()
