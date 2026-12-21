@@ -123,6 +123,10 @@ const EMBEDDED: &[(&str, &str)] = &[
         include_str!("../tests/corpus/bare-stash-pop.cases"),
     ),
     (
+        "pnpm-store-prune",
+        include_str!("../tests/corpus/pnpm-store-prune.cases"),
+    ),
+    (
         "cd-carries-over",
         include_str!("../tests/corpus/cd-carries-over.cases"),
     ),

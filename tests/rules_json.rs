@@ -210,6 +210,7 @@ fn exactly_the_named_ids_are_irreversible() {
         "kubectl-gitops",
         "no-verify",
         "pkill-option-after-pattern",
+        "pnpm-store-prune",
         "publish-without-skill",
         "release-tag-push",
         "tag-after-commit",

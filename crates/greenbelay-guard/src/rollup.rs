@@ -650,6 +650,7 @@ impl Tool {
 const RULE_TOOLS: &[(&str, Tool)] = &[
     ("pipe-to-tail", Tool::Bash),
     ("bare-stash-pop", Tool::Bash),
+    ("pnpm-store-prune", Tool::Bash),
     ("cd-carries-over", Tool::Bash),
     ("gh-pr-merge-auto", Tool::Bash),
     ("block-reinstate", Tool::Bash),

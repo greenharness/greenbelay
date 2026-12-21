@@ -4,6 +4,7 @@
 |---|---|---|
 | `pipe-to-tail` | `deny` | a mutating command whose status is swallowed by a pipe |
 | `bare-stash-pop` | `observe` | `git stash pop` with no ref, where `refs/stash` is shared across worktrees |
+| `pnpm-store-prune` | `observe` | a manual `pnpm store prune`, which deletes store files the lockfiles still pin and breaks `pnpm install --offline` in every repository sharing the store; the advice names greenrack's heal script |
 | `cd-carries-over` | `advise` | a Bash call that runs in a directory an earlier call of its own parallel batch moved the shell to with a top-level `cd` or `pushd` (the shell is no longer where the batch's first call ran, and the harness does not announce a carry between siblings); use `(cd X && …)`, `git -C X` or absolute paths |
 | `gh-pr-merge-auto` | `observe` | `--auto` on a repository with no required checks, which merges immediately |
 | `block-reinstate` | `deny` | an agent running `greenbelay block reinstate`, which lifts the revocation of a reviewed block and re-admits its copies; the person runs it in their own shell |

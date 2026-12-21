@@ -64,6 +64,7 @@ pub mod pkill_option_after_pattern;
 pub mod plan_names_no_paths;
 pub mod plan_phases_open;
 pub mod plan_review_panel;
+pub mod pnpm_store_prune;
 pub mod publish_without_skill;
 pub mod push_preflight;
 pub mod read_unbounded_large;

@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -19,3 +19,9 @@ repos = ["greenbelay"]
 ## Answer looks like
 
 A rule (for example `pnpm-store-prune`) fires on `pnpm store prune` wherever it sits in a compound command, with tests that it fires there and stays silent on `pnpm store add`, `pnpm store path`, `pnpm install` and `pnpm prune`. Its advice says why the prune breaks offline installs and names the heal script. It starts at `observe` like every new rule, with `max_stance` `deny` and `irreversible: true`; the graduation to `deny` follows the usual evidence path and is recorded in this ticket's Resolution.
+
+## Resolution
+
+gist: rule `pnpm-store-prune` (observe, max deny, irreversible) refuses a manual `pnpm store prune` on parsed operands.
+
+Matches the adjacent operands `store`, `prune` (so `-C`/`--dir` forms, `cd x &&`, `corepack pnpm` fire); silent on `store add|path|status`, `install`, `prune`, `run|exec|dlx|create` before it, `--help`/`-h`, echoed or quoted text. Advice names the safe commands and greenrack's heal script (`--check`, then repair). Plan: `docs/plans/2026-12-21-refuse-pnpm-store-prune.md`. Graduation to `deny` follows the usual evidence path (`greenbelay graduate pnpm-store-prune`) once the rollup shows no false positives; recorded here when it happens.
