@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -19,3 +19,9 @@ repos = ["greenbelay"]
 ## Answer looks like
 
 The test still checks that anything else in a git config is unexplained. It no longer depends on the order or kind of filesystem event macOS reports. The test run 200 times in a loop has no failure. `cargo test --workspace` passes.
+
+## Resolution
+
+gist: the flake was two parallel tests sharing one scratch dir; `Scratch::new` now names it from a counter, not the clock
+
+`Scratch::new` named its directory from the pid and a nanosecond clock; a coarse clock gave two parallel tests the same name and one test's Drop removed the other's file. A process-wide counter replaces the clock; no assertion changed. Plan: docs/plans/2026-12-21-steady-home-print-git-config-flake.md.

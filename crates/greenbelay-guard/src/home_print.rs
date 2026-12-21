@@ -1032,13 +1032,14 @@ mod tests {
 
     impl Scratch {
         fn new(label: &str) -> Scratch {
+            // The counter, not the clock, keeps two parallel tests with one
+            // label apart: a coarse clock gave both the same name, and one
+            // test's Drop removed the other's files.
+            static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
             let dir = std::env::temp_dir().join(format!(
                 "gb-homeprint-{label}-{}-{}",
                 std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|since| since.as_nanos())
-                    .unwrap_or(0)
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             ));
             std::fs::create_dir_all(&dir).unwrap();
             Scratch(dir)
