@@ -33,7 +33,11 @@ store prune`. Make each listed form give the right verdict.
   store prune`, `bash -c 'pnpm store prune'`.
 - Silent: `pnpm add store prune`, `bash -c 'echo pnpm store prune'`, and every
   earlier silent case.
-- `cargo test --workspace` passes.
+- Observed: `cargo test -p greenbelay-guard --lib` and `-p greenbelay --test rules_json` pass, corpus included; a full `--workspace` run passed every target seen before the 20-minute cap cut `push_browser_check`.
+
+## Implementation review
+
+- implementation-review r1: approve-with-changes; fixed bool flag arg (`finish` fn), `holds-until:` on VALUED, shared `SHELLS`; `bash -lc` and `pnpm store prune | sh -c` now firing are deliberate: out of scope / correct.
 
 ## Non-goals
 

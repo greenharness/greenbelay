@@ -11,7 +11,7 @@
 //! scanned for the adjacent pair `store`, `prune`.
 
 use crate::rules::{Evidence, Examine, Finding, Input, Rewrite, Rule, Stance, Trend};
-use crate::shell::{lex_unhidden, Parsed, Simple};
+use crate::shell::{lex_unhidden, Parsed, Simple, SHELLS};
 
 pub const RULE: Rule = Rule {
     id: "pnpm-store-prune",
@@ -29,6 +29,8 @@ pub const RULE: Rule = Rule {
     rewrite: Rewrite::None,
 };
 
+// holds-until: a miss in the backtest, or a pnpm release (read at 9.x) that adds a
+// valued global option; an unlisted one reads its value as the command (silent).
 /// pnpm's global options that take a separate value: `pnpm -C run store prune`
 /// has the directory `run`, not a runner.
 const VALUED: &[&str] = &[
@@ -73,7 +75,7 @@ fn examine_at(
     for cmd in parsed.clauses() {
         let span = outer.clone().unwrap_or(cmd.at..cmd.end);
         // `bash -c 'pnpm store prune'`: read the string the shell runs.
-        if depth > 0 && matches!(cmd.program(), Some("bash" | "sh" | "zsh" | "dash")) {
+        if depth > 0 && cmd.program().is_some_and(|p| SHELLS.contains(&p)) {
             let args = cmd.args();
             let script = args
                 .iter()
