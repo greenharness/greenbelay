@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t81-pnpm-store-prune-matcher-precision
 repos: [greenbelay]
 adrs: []
@@ -21,7 +21,7 @@ store prune`. Make each listed form give the right verdict.
   first word is the command, then `store` is its first argument and `prune`
   its second after skipping options (so `pnpm add store prune` is `add`).
   `corepack` accepts `pnpm` or `pnpm@<v>`. `env`/`sudo` are peeled by
-  `Simple::program()`. `bash|sh|zsh|dash -c '<string>'` is read as nested
+  `Simple::program()`. every shell in `shell::SHELLS` with `-c '<string>'` is read as nested
   clauses (depth 3) through a new `shell::lex_unhidden`, because `lex` marks
   such clauses opaque; the rule moves from `Examine::Legacy` to
   `Examine::Analysis` to see the source. Corpus cases for each form.
@@ -46,3 +46,4 @@ Other wrappers (`xargs`, `ssh`); other pnpm subcommands.
 ## Code review
 
 Declared code review for greenbelay: none — a one-rule matcher change covered by corpus cases.
+- implementation-review delta: approve-with-changes; four findings resolved; one wording fix (SHELLS list) applied.
