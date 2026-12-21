@@ -83,6 +83,8 @@ Reached when no ticket here is open.
   nothing, and a stalled release is [t47](t47-release-reruns-unacquired-macos.md) (#492).
 
 ## Handoff
+2026-12-21: t85 closed (#591): `pnpm-store-prune` reads the string after `-c` or a short-option cluster holding `c` (`bash -lc`, `zsh -ic`); a cluster without `c` reads none, with four corpus cases. Filed t90 (read `bash -cO <value> '…'` strings, where a value-taking option inside the cluster makes the next word the script, `afk`), the known miss t85 pinned. Nothing in Not yet specified or Out of scope changed.
+
 2026-12-21: t84 closed (#590): the beacon and lock wait tests release on a channel signal and wait up to a generous bound, with a per-test directory and an unlock by name before the retake; no test times the real 200 ms `LOCK_WAIT` any more, by plan. Filed t89 (steady the macOS flake in `home_print::tests::anything_else_in_a_git_config_is_unexplained`, seen on #590, `afk`). Nothing in Not yet specified or Out of scope changed.
 
 2026-12-21: t82 closed (#585): the `pnpm-store-prune` advice names the heal script of greenrack by its absolute path (`node <greenrack>/scripts/pnpm-store-heal.mjs --check`, then the apply line), resolved as plan review resolves `repos=` names and quoted; when the script is missing it names where it looked and the `git config` line to set. Filed t88 (quote that advice path for Windows, `afk`). The flaky `lock.rs` test on the macOS runner is already t84, which names `lock.rs:116`, so nothing new was filed for it. Nothing in Not yet specified or Out of scope changed.
