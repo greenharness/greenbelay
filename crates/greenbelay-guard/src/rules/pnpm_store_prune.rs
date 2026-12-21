@@ -302,7 +302,7 @@ mod tests {
         with_script(&root.join("greenrack"));
         let r = remedy_at(Some(&root.join("greenrack")));
         let script = root.join("greenrack").join(SCRIPT);
-        let script = script.to_str().unwrap();
+        let script = shell_word(script.to_str().unwrap());
         assert!(
             r.contains(&format!("(dry run) node {script} --check\n")),
             "{r}"
