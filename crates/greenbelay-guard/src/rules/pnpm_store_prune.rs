@@ -80,23 +80,22 @@ enum Shell {
     Windows,
 }
 
-/// `s` as one shell word. POSIX: bare when it holds only `[A-Za-z0-9_./-]`,
+/// `word` as one shell word. POSIX: bare when it holds only `[A-Za-z0-9_./-]`,
 /// else in single quotes with `'` written as `'\''`. Windows (cmd and
 /// PowerShell, which do not read single quotes): bare when it holds only
 /// `[A-Za-z0-9_./\\:-]`, else in double quotes with `"` doubled.
-fn quote_word(s: &str, shell: Shell) -> String {
-    let windows = matches!(shell, Shell::Windows);
-    let is_bare = |c: char| {
-        c.is_ascii_alphanumeric()
-            || matches!(c, '_' | '.' | '/' | '-')
-            || (windows && matches!(c, '\\' | ':'))
+fn quote_word(word: &str, shell: Shell) -> String {
+    let (extra_bare, quoted): (&[char], String) = match shell {
+        Shell::Posix => (&[], format!("'{}'", word.replace('\'', "'\\''"))),
+        Shell::Windows => (&['\\', ':'], format!("\"{}\"", word.replace('"', "\"\""))),
     };
-    if !s.is_empty() && s.chars().all(is_bare) {
-        s.to_string()
-    } else if windows {
-        format!("\"{}\"", s.replace('"', "\"\""))
+    let is_bare = |c: char| {
+        c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-') || extra_bare.contains(&c)
+    };
+    if !word.is_empty() && word.chars().all(is_bare) {
+        word.to_string()
     } else {
-        format!("'{}'", s.replace('\'', "'\\''"))
+        quoted
     }
 }
 
