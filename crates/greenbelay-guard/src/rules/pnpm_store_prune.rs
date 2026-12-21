@@ -10,9 +10,9 @@
 //! git-specific and returns `None` after `pnpm --dir x`, so the operands are
 //! scanned for the adjacent pair `store`, `prune`.
 
-use crate::rules::{Evidence, Examine, Finding, Input, Rewrite, Rule, Stance, Trend};
 use std::path::Path;
 
+use crate::rules::{Evidence, Examine, Finding, Input, Rewrite, Rule, Stance, Trend};
 use crate::shell::{lex_unhidden, Parsed, Simple, SHELLS};
 
 pub const RULE: Rule = Rule {
@@ -85,6 +85,9 @@ fn remedy_for(root: Option<&Path>) -> String {
     remedy_at(dir.as_deref())
 }
 
+// `remedy_for` reads `git config` (the per-name `.path` key), so the unit tests
+// call `remedy_at` with the directory itself and stay independent of the host.
+
 fn remedy_at(dir: Option<&Path>) -> String {
     let script = dir.map(|d| d.join(SCRIPT));
     let named = script
@@ -117,8 +120,10 @@ fn remedy_at(dir: Option<&Path>) -> String {
     }
 }
 
-/// Resolved only once the rule has matched, from the session's working
-/// directory; any failure gives the unresolved text.
+/// The rule's one effectful edge, run only once it has matched. `Input` carries
+/// no cwd, so the fallback root is the hook process's own working directory,
+/// which the harness starts in the session's; any failure gives the unresolved
+/// text.
 fn remedy() -> String {
     remedy_for(crate::plan_root::root().as_deref())
 }
@@ -287,6 +292,7 @@ mod tests {
         let f = run("pnpm store prune").unwrap();
         assert!(f.remedy.contains("pnpm store status"));
         assert!(f.remedy.contains("pnpm-store-heal.mjs"));
+        assert!(f.remedy.contains("--check"));
         assert!(f.reason.contains("--offline"));
     }
 
@@ -294,7 +300,7 @@ mod tests {
     fn a_resolved_greenrack_gives_an_absolute_path_for_both_commands() {
         let root = tmp("plain");
         with_script(&root.join("greenrack"));
-        let r = remedy_for(Some(&root));
+        let r = remedy_at(Some(&root.join("greenrack")));
         let script = root.join("greenrack").join(SCRIPT);
         let script = script.to_str().unwrap();
         assert!(
@@ -311,7 +317,7 @@ mod tests {
         let root = tmp("quote");
         let odd = root.join("my dir's");
         with_script(&odd.join("greenrack"));
-        let r = remedy_for(Some(&odd));
+        let r = remedy_at(Some(&odd.join("greenrack")));
         let script = odd.join("greenrack").join(SCRIPT);
         let word = shell_word(script.to_str().unwrap());
         assert!(word.starts_with('\'') && word.contains("'\\''"), "{word}");
@@ -324,16 +330,16 @@ mod tests {
     fn without_the_script_the_advice_says_where_it_looked_and_how_to_set_it() {
         let root = tmp("absent");
         std::fs::create_dir_all(root.join("greenrack")).unwrap();
-        for r in [remedy_for(Some(&root)), remedy_for(None)] {
+        for r in [remedy_at(Some(&root.join("greenrack"))), remedy_at(None)] {
             assert!(r.contains(CONFIG_LINE), "{r}");
             assert!(r.contains("pnpm-store-heal.mjs --check"), "{r}");
             assert!(!r.contains("(dry run)"), "{r}");
         }
-        assert!(remedy_for(Some(&root)).contains("looked in"));
+        assert!(remedy_at(Some(&root.join("greenrack"))).contains("looked in"));
         // A file where the root directory is expected.
         let file = root.join("afile");
         std::fs::write(&file, "").unwrap();
-        assert!(remedy_for(Some(&file)).contains(CONFIG_LINE));
+        assert!(remedy_at(Some(&file)).contains(CONFIG_LINE));
         let _ = std::fs::remove_dir_all(&root); // scratch under the temp dir
     }
 

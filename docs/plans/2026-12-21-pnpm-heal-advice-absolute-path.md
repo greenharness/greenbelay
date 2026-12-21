@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t82-pnpm-heal-advice-absolute-path
 repos: [greenbelay]
 adrs: []
@@ -60,9 +60,8 @@ cannot be resolved the advice keeps today's words plus how to set the path.
    call it directly (script present gives the absolute path; script absent, a
    root without `greenrack`, and a configured non-directory give the unresolved
    text; a directory with a space and one with a single quote are quoted; the
-   path line has no inserted break); one test shows `resolve()` failing to the
-   unresolved text; the resolved remedy lacks the bare phrase "from the
-   greenrack checkout"; a non-matching command never reaches the resolver; the
+   path line has no inserted break); the unit tests call `remedy_at` (no host git config); the resolved remedy lacks the bare phrase "from the
+   greenrack checkout"; a non-matching command does not fire; the
    existing `plan_review` tests pass unchanged.
 4. CHANGELOG note.
 
@@ -84,4 +83,13 @@ with the script removed it names the `git config --global` line. The pasted
 ## Code review
 - greenbelay: backend, lang:rust, unix, tui, architect
 
-<!-- panel: repos=greenbelay reviewers=backend,lang:rust,unix,tui,architect,po body-sha=5c394efc6614 -->
+## Observed
+- `cargo test -p greenbelay-guard pnpm_store_prune` and `cargo test --workspace`: ok.
+- End to end, built binary, hook payload `pnpm store prune` with cwd in an unrelated repository: with `GREENBELAY_PLAN_ROOT=/tmp/t82e/root` holding `greenrack/scripts/pnpm-store-heal.mjs`, the denial reads `(dry run) node /tmp/t82e/root/greenrack/scripts/pnpm-store-heal.mjs --check` and the `(apply)` line; with no plan root, it names the directory it looked in and the `git config --global greenbelay.plan-review.greenrack.path <absolute-path-to-greenrack>` line.
+- The hook uses its process cwd (`Input` carries none); deliberate: the harness starts hooks in the session cwd.
+
+## Implementation review
+- implementation-review: approve-with-changes; tests made host-independent, `root` re-exported once, `--check` asserted; Delta below.
+- backend, lang:rust, unix, tui, architect: approve-with-changes or approve; same fixes (hermetic tests, one `root`); the payload-cwd finding is deliberate: `Input` has no cwd.
+
+<!-- panel: repos=greenbelay reviewers=backend,lang:rust,unix,tui,architect,po body-sha=efff324c0714 -->

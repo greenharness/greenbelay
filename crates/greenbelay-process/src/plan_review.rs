@@ -63,7 +63,7 @@ const LARGE: usize = 500;
 /// Blobs read to classify one repository.
 const MAX_BLOBS: usize = 200;
 pub use greenbelay_guard::plan_root::{
-    explicit_root, fallback_root, locate, resolved_root, RootSource, ENV_ROOT, GIT_KEY_ROOT,
+    explicit_root, fallback_root, locate, resolved_root, root, RootSource, ENV_ROOT, GIT_KEY_ROOT,
     ROOT_REMEDY,
 };
 /// Whether a review or a baseline at `seen` is of this body.
@@ -296,11 +296,6 @@ pub fn remit(role: &str) -> BTreeSet<String> {
         _ => &[],
     };
     area.iter().map(|s| s.to_string()).collect()
-}
-
-/// The directory `repos=` names resolve under.
-pub fn root() -> Option<PathBuf> {
-    resolved_root().map(|(path, _)| path)
 }
 
 /// One repository's areas. `Ok(None)`: no repository there yet — a plan
