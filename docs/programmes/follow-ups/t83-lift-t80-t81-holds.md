@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -19,3 +19,7 @@ blue-factory t98 closed on 2026-12-21 (PR #126) with option A: the harness-chang
 ## Answer looks like
 
 Neither file has a `held:` line any more, and nothing else in either file changes. `relais programme` no longer reports either file as held. Docs only; no code changes.
+
+## Resolution
+
+gist: removed the `held: waits on blue-factory t98` line from the Handoff of t80-harness-change-names-cause.md and t81-output-audit-fingerprint.md; nothing else changed.
