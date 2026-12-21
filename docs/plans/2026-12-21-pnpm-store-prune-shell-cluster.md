@@ -27,4 +27,4 @@ without `c` (`bash -l script.sh`) reads no string.
   containing `c`. Add corpus cases.
 
 ## Verification
-`cargo test --workspace` passes. Rollback: revert the commit.
+`cargo test --workspace` passes (exit 0). Corpus replay: `bash -lc 'pnpm store prune'` match, `zsh -ic 'pnpm store prune'` match, `bash -l 'pnpm store prune'` nomatch (a cluster without `c`); the corpus test is rerun after the case edit. Rollback: revert the commit.
