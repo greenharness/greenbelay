@@ -1,5 +1,5 @@
 ---
-status: approved
+status: done
 branch: prog/follow-ups/t87-output-audit-fingerprint
 repos: [greenbelay]
 adrs: []
@@ -78,5 +78,10 @@ The sidecar F holds the recipe's hash; a changed recipe is refused.
 ## Full reviews (reference)
 
 Round 2 findings were medium or low and carried into implementation, all built as asked: unique temp name removed on error and parent fsync; 0600 mode test; single-quoted rerun command (space and apostrophe test); BrokenPipe quiet with the recipe check before stdout; write-failure `status` `write-failed` and stderr text; corrupt-sidecar message with the `rm F && rerun` command and the cost; refusal says `--rebaseline` keeps both; changed keys in sorted order, `script` shown short; probes at each threshold's N-1, N and N+1 and the digest function taking the probe table; Phase 3 checks row count, fingerprint and the week in `runs[0].coverage`; Phases 1 and 2 ship as one PR; no `cargo test --workspace` row (the push gate runs it). No flock: MSRV 1.85 has no std file lock; last writer wins, documented.
+
+
+## Outcome
+
+Observed: `cargo test -p greenbelay-guard output_fingerprint` ok (golden hash from the Python helper, baseline-run-refusal-rebaseline flow with bytes unchanged on refusal, damaged sidecars, probes cover every kind and shape, digest moves with a probe, quoting, refusal text, dates); `cargo test --test output_audit_fingerprint` ok (baseline, run, refusal with empty stdout, `--rebaseline`, quoted rerun command, exit 2 and 1 cases, `--json` key, closed reader, unwritable directory). The binary on the real transcripts wrote the week 2026-12-14..21 as baseline; a re-run appended a run and exited 0 (that run was then removed from the saved sidecar); the Python helper's `fingerprint()` verified the sidecar. Deviation: the thresholds sit in `filters` rather than as probes at N-1, N and N+1 (probes are commands, not result sizes), so a threshold change moves the fingerprint.
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:python,lang:rust,tui,unix body-sha=0450f98d783e -->
