@@ -27,3 +27,7 @@ match	sudo pnpm store prune
 match	bash -c 'pnpm store prune'
 nomatch	pnpm add store prune
 nomatch	bash -c 'echo pnpm store prune'
+match	bash -lc 'pnpm store prune'
+match	zsh -ic 'pnpm store prune'
+nomatch	bash -l script.sh
+nomatch	bash -lc 'echo pnpm store prune'

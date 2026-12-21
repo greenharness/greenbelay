@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -24,3 +24,8 @@ misses `-c` inside a short-option cluster such as `bash -lc '…'` or
 `bash -lc 'pnpm store prune'` and `zsh -ic 'pnpm store prune'` fire, and each
 has a corpus case. A cluster without `c` (`bash -l script.sh`) does not
 read a string. `cargo test --workspace` passes.
+
+## Resolution
+gist: pnpm-store-prune reads the string after `-c` or a short-option cluster holding `c` (`bash -lc`, `zsh -ic`); a cluster without `c` reads none; four corpus cases.
+
+`cargo test --workspace` passes.
