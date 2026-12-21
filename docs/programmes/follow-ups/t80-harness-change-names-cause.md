@@ -31,4 +31,3 @@ Not started.
 
 ## Handoff
 
-held: waits on blue-factory t98 (does the harness-change cause measure belong to G2)
