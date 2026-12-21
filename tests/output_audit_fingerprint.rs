@@ -226,7 +226,7 @@ fn a_closed_reader_is_quiet_and_the_run_is_recorded() {
     let fp = dir.sidecar();
     let status = Command::new("sh")
         .arg("-c")
-        .arg(r#""$1" output-audit --since 2026-12-14T00:00:00Z --until 2026-12-21T00:00:00Z --transcripts "$2" --fingerprint "$3" | head -c 0"#)
+        .arg(r#""$1" output-audit --since 2026-12-14T00:00:00Z --until 2026-12-21T00:00:00Z --transcripts "$2" --fingerprint "$3" | sed 1q >/dev/null"#)
         .arg("sh")
         .arg(env!("CARGO_BIN_EXE_greenbelay"))
         .arg(&transcripts)
