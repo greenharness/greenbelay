@@ -260,6 +260,11 @@ fn base_reads_the_diff_and_fails_closed() {
     std::fs::create_dir_all(dir.join("sub")).unwrap();
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-q", "-m", "work", "--no-verify"]);
+    // `/dev/null` does not exist on Windows: an empty body file does.
+    let empty_body = dir
+        .join("..")
+        .join(format!("greenbelay-cc-empty-{}", std::process::id()));
+    std::fs::write(&empty_body, "").unwrap();
     let out = isolated_binary()
         .current_dir(&dir)
         .args([
@@ -270,7 +275,7 @@ fn base_reads_the_diff_and_fails_closed() {
             "main",
             "--json",
             "--body-file",
-            "/dev/null",
+            empty_body.to_str().unwrap(),
         ])
         .output()
         .unwrap();
