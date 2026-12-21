@@ -104,16 +104,22 @@ mod tests {
 
     #[test]
     fn a_held_lock_times_out_and_a_released_one_is_taken() {
-        let dir = std::env::temp_dir().join(format!("gp-lock-{}", std::process::id()));
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("gp-lock-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("x.lock");
-        let held = lock_within(&path, Duration::ZERO).unwrap();
-        assert!(held.is_some());
+        let held = lock_within(&path, Duration::ZERO).unwrap().expect("free");
         assert!(lock_within(&path, Duration::from_millis(60))
             .unwrap()
             .is_none());
+        // Unlock by name: a sibling test that forks keeps a duplicate of the
+        // descriptor until its exec, and closing alone would not release.
+        unlock(&held).unwrap();
         drop(held);
-        assert!(lock_within(&path, Duration::ZERO).unwrap().is_some());
+        assert!(lock_within(&path, Duration::from_secs(30))
+            .unwrap()
+            .is_some());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

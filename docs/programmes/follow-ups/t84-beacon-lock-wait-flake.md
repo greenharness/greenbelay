@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -33,3 +33,13 @@ the macOS runner schedules sleeps or on a release being seen at once. One way
 is for the holder to release on a signal instead of after a timed sleep. Run
 each test 200 times in a loop with no failure.
 `cargo test --workspace` passes.
+
+## Resolution
+
+gist: both tests wait on a signal and a generous bound, not on a timed sleep.
+
+The beacon test's holder releases on a channel signal; the writer waits up to
+30 s and is asserted still blocked before the signal. The lock test names its
+directory by process id and a counter, and unlocks by name before the retake.
+Each ran 200 times with no failure; the guard crate's tests pass and CI runs the
+workspace. No production change.
