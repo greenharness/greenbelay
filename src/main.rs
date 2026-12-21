@@ -1947,6 +1947,10 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
             continue;
         }
         if flag == "--fingerprint" {
+            if fingerprint.is_some() {
+                // A recorder that writes a file never picks one silently.
+                return usage("--fingerprint is given once");
+            }
             fingerprint = Some(std::path::PathBuf::from(value));
             continue;
         }

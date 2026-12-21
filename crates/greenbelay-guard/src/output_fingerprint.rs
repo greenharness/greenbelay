@@ -325,7 +325,7 @@ impl Plan {
 
     /// Record one run (`coverage` is the run's own facts) and write the
     /// sidecar. The sidecar is read again first, and a write that finds it
-    /// changed since `plan` is refused, so a rebaseline made during a long
+    /// changed to another recipe since `plan` is refused, so a rebaseline made during a long
     /// scan is never overwritten from a stale read.
     // holds-until: two runs finish within the same instant — there is no lock
     // (MSRV 1.85 has no std file lock), so the later rename wins and may lose
@@ -336,8 +336,15 @@ impl Plan {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(format!("cannot read {} ({e})", self.path.display())),
         };
-        let seen = |doc: &Option<Value>| doc.as_ref().map(|d| d["fingerprint"].clone());
-        if seen(&current) != seen(&self.doc) {
+        let fingerprint_of = |doc: &Option<Value>| {
+            doc.as_ref()
+                .and_then(|d| d["fingerprint"].as_str().map(str::to_string))
+        };
+        // Expected: what `plan` saw, or what this run records (another run of
+        // the same build got there first). Anything else changed the recipe.
+        let found = fingerprint_of(&current);
+        if found != fingerprint_of(&self.doc) && found.as_deref() != Some(self.fingerprint.as_str())
+        {
             return Err(format!(
                 "{} changed during the run; run again",
                 self.path.display()
@@ -354,8 +361,8 @@ impl Plan {
             ),
             Some(mut doc) => {
                 let outcome = if doc["fingerprint"] == self.fingerprint.as_str() {
-                    if let Some(r) = doc["runs"].as_array_mut() {
-                        r.push(run);
+                    if let Some(runs) = doc["runs"].as_array_mut() {
+                        runs.push(run);
                     }
                     Outcome::Recorded(doc["runs"].as_array().map_or(0, Vec::len))
                 } else {
@@ -368,13 +375,13 @@ impl Plan {
                         "from": {"fingerprint": doc["fingerprint"], "recipe": doc["recipe"]},
                         "to": {"fingerprint": self.fingerprint, "recipe": self.recipe},
                     });
-                    if let Some(r) = doc["rebaselines"].as_array_mut() {
-                        r.push(entry);
+                    if let Some(rebaselines) = doc["rebaselines"].as_array_mut() {
+                        rebaselines.push(entry);
                     }
                     doc["fingerprint"] = json!(self.fingerprint);
                     doc["recipe"] = self.recipe;
-                    if let Some(r) = doc["runs"].as_array_mut() {
-                        r.push(run);
+                    if let Some(runs) = doc["runs"].as_array_mut() {
+                        runs.push(run);
                     }
                     Outcome::Rebaselined(doc["runs"].as_array().map_or(0, Vec::len), keys)
                 };
@@ -391,7 +398,13 @@ impl Plan {
 /// mode.
 fn write_atomic(path: &Path, doc: &Value) -> std::io::Result<()> {
     // A sidecar that is a symlink is written through, not replaced.
-    let path = &fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let resolved = match fs::canonicalize(path) {
+        Ok(target) => target,
+        // A sidecar not written yet: its own path.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => path.to_path_buf(),
+        Err(e) => return Err(e),
+    };
+    let path = &resolved;
     let directory = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -639,31 +652,67 @@ mod tests {
             .count()
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_failed_write_is_reported_and_leaves_no_temp_file() {
-        use std::os::unix::fs::PermissionsExt;
         let path = temp("failed");
         let dir = path.parent().unwrap().to_path_buf();
         let planned = plan(&path, fixed(), OnChange::Refuse).unwrap();
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
-        let outcome = planned.write(json!({}), "t");
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
-        if outcome.is_ok() {
-            return; // running as root: the directory was writable anyway
-        }
-        let failure = outcome.unwrap_err();
+        // A directory sits where the temp file goes: creating it fails, for
+        // any user.
+        let blocker = dir.join(format!("fp.json.{}.tmp", std::process::id()));
+        fs::create_dir(&blocker).unwrap();
+        let failure = planned.write(json!({}), "t").unwrap_err();
         assert!(failure.contains("cannot write"), "{failure}");
-        assert_eq!(leftovers(&dir), 0);
         assert!(!path.exists());
+        fs::remove_dir(&blocker).unwrap();
+        assert_eq!(leftovers(&dir), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_sidecar_is_written_through() {
+        let path = temp("link");
+        let target = path.parent().unwrap().join("real.json");
+        plan(&target, fixed(), OnChange::Refuse)
+            .unwrap()
+            .write(json!({}), "t1")
+            .unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        plan(&path, fixed(), OnChange::Refuse)
+            .unwrap()
+            .write(json!({}), "t2")
+            .unwrap();
+        assert!(fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        let doc: Value = serde_json::from_slice(&fs::read(&target).unwrap()).unwrap();
+        assert_eq!(doc["runs"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn two_first_runs_of_one_build_both_record() {
+        let path = temp("race");
+        let slow = plan(&path, fixed(), OnChange::Refuse).unwrap();
+        let fast = plan(&path, fixed(), OnChange::Refuse).unwrap();
+        fast.write(json!({}), "t1").unwrap();
+        assert_eq!(slow.write(json!({}), "t2").unwrap(), Outcome::Recorded(2));
     }
 
     #[test]
     fn a_sidecar_changed_during_the_run_is_not_overwritten() {
         let path = temp("stale");
+        plan(&path, fixed(), OnChange::Refuse)
+            .unwrap()
+            .write(json!({}), "t0")
+            .unwrap();
         let slow = plan(&path, fixed(), OnChange::Refuse).unwrap();
-        let fast = plan(&path, fixed(), OnChange::Refuse).unwrap();
-        fast.write(json!({}), "t1").unwrap();
+        let mut moved = fixed();
+        moved["window"] = json!("another rule");
+        plan(&path, moved, OnChange::Rebaseline)
+            .unwrap()
+            .write(json!({}), "t1")
+            .unwrap();
         let failure = slow.write(json!({}), "t2").unwrap_err();
         assert!(failure.contains("changed during the run"), "{failure}");
         assert_eq!(
@@ -671,7 +720,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            1
+            2
         );
     }
 

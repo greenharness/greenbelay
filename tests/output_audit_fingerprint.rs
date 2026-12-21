@@ -171,6 +171,7 @@ fn usage_and_sidecar_errors_have_their_own_codes() {
         vec!["--rebaseline"],
         vec!["--fingerprint", fp, "--rebaseline=x"],
         vec!["--fingerprint"],
+        vec!["--fingerprint", fp, "--fingerprint", "other.json"],
     ] {
         let out = dir.run(&transcripts, &extra);
         assert_eq!(out.status.code(), Some(2), "{extra:?}");
