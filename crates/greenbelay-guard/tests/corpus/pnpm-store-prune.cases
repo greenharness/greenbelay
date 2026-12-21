@@ -1,0 +1,20 @@
+# amont-agent-cases-v1
+# Reviewed judgements for pnpm-store-prune (hand written, no transcript yet).
+match	pnpm store prune
+match	cd x && pnpm store prune
+match	pnpm -C x store prune
+match	pnpm --dir x store prune
+match	pnpm store prune --force
+match	pnpm --dir=x store prune
+match	corepack pnpm store prune
+nomatch	pnpm store add left-pad
+nomatch	pnpm store path
+nomatch	pnpm store status
+nomatch	pnpm install
+nomatch	pnpm prune
+nomatch	echo pnpm store prune
+nomatch	pnpm run store prune
+nomatch	pnpm store prune --help
+nomatch	pnpm exec store prune
+nomatch	pnpm store add prune
+nomatch	pnpm store prune -h

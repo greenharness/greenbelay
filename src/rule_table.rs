@@ -8,6 +8,7 @@ use greenbelay_guard::rules::Rule;
 pub const RULES: &[Rule] = &[
     crate::rules::pipe_to_tail::RULE,
     crate::rules::bare_stash_pop::RULE,
+    crate::rules::pnpm_store_prune::RULE,
     crate::rules::cd_carries_over::RULE,
     crate::rules::gh_pr_merge_auto::RULE,
     crate::rules::block_reinstate::RULE,
@@ -242,7 +243,7 @@ mod tests {
     #[test]
     fn the_table_holds_every_rule_in_its_place() {
         let ids: Vec<&str> = RULES.iter().map(|r| r.id).collect();
-        assert_eq!(ids.len(), 63, "{ids:?}");
+        assert_eq!(ids.len(), 64, "{ids:?}");
         let at = |id: &str| {
             ids.iter()
                 .position(|x| *x == id)
