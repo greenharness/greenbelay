@@ -4439,7 +4439,7 @@ mod size_summary_tests {
     }
 
     #[test]
-    fn one_cut_line_is_marked_in_the_singular_count() {
+    fn one_cut_line_is_marked() {
         assert_eq!(
             summary_lines("1\n2\n3\n4\n5\n6\n").as_deref(),
             Some("1\n2\n3\n4\n5\n… 1 more line(s) not shown; run `greenspotter size summary`")

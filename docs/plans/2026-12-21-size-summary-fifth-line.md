@@ -27,4 +27,4 @@ says so, because the cap still guards against a broken greenspotter.
 ## Verification
 `cargo test size_summary` and `cargo test --test hook size`.
 
-Observed: `cargo test size_summary` ok; `cargo test --test hook size` ok (before the added single-cut test; rerun below).
+Observed after the last change: `cargo test size_summary` ok (unit tests incl. `five_lines_are_kept_and_a_cut_is_marked`, `one_cut_line_is_marked`); `cargo test --test hook size` ok (incl. the six-line `the_size_summary_is_cut_to_five_lines_of_at_most_200_characters`).
