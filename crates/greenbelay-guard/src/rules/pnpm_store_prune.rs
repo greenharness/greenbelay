@@ -170,6 +170,8 @@ fn examine_at(
     None
 }
 
+// holds-until: a miss in the backtest; an option that takes a value inside or after the
+// cluster (`bash -cO extglob '…'`) makes the next word read as the string (silent).
 /// `-c`, or a short-option cluster holding `c` (`-lc`, `-ic`).
 fn is_c_option(t: &str) -> bool {
     t.strip_prefix('-')
