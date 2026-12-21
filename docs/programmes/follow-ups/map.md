@@ -83,6 +83,7 @@ Reached when no ticket here is open.
   nothing, and a stalled release is [t47](t47-release-reruns-unacquired-macos.md) (#492).
 
 ## Handoff
+2026-12-21: t82 closed (#585): the `pnpm-store-prune` advice names the heal script of greenrack by its absolute path (`node <greenrack>/scripts/pnpm-store-heal.mjs --check`, then the apply line), resolved as plan review resolves `repos=` names and quoted; when the script is missing it names where it looked and the `git config` line to set. Filed t88 (quote that advice path for Windows, `afk`). The flaky `lock.rs` test on the macOS runner is already t84, which names `lock.rs:116`, so nothing new was filed for it. Nothing in Not yet specified or Out of scope changed.
 
 2026-12-21: t83 closed (#582): the `held: waits on blue-factory t98` lines are gone from the harness-change cause follow-ups, now t86 and t87, so the drive can pick them up. Filed nothing: the session reported no leftovers, and the id collisions it saw were fixed by the t81 fold (#584). Nothing in Not yet specified or Out of scope changed.
 
