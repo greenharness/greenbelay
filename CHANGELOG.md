@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+minor: `greenbelay change-cause` checks that a `fix` to a harness part (a hook or guard rule, a skill, an agent, a gate, always-on text) names `Cause:` and `Target:`, or `Exempt: <reason>`, in the PR body or a changed plan (ADR-0079); exit 1 refused, 3 on an I/O or git failure. Over the 112 fix PRs of 2026-11-21 to 2026-12-21 it refuses 31, two of them false positives; it is not wired into any gate (follow-ups t86).
+
 patch: the `pnpm-store-prune` advice names the heal script by absolute path (`node <greenrack>/scripts/pnpm-store-heal.mjs --check`, then without `--check`), resolved as plan review resolves `repos=` names (`greenbelay.plan-review.greenrack.path`, else `<plan root>/greenrack`), shell-quoted, and only when the script exists; otherwise it says where it looked and the `git config --global greenbelay.plan-review.greenrack.path` line to set (follow-ups t82). The plan-root resolver moved into `greenbelay-guard::plan_root`; `plan_review` re-exports it.
 
 patch: the session notice keeps five lines of `greenspotter size summary` (the shell line made it five) and ends with `… N more line(s) not shown` when it cut any (follow-ups f313).
