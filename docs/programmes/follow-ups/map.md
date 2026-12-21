@@ -84,6 +84,8 @@ Reached when no ticket here is open.
 
 ## Handoff
 
+2026-12-21: t79 closed (#576): rule `pnpm-store-prune` (observe, max deny, irreversible) refuses a manual `pnpm store prune`. Filed t80 (graduate it to `deny` after its observe period, `afk`), t81 (matcher precision for the five low review findings left unfixed, `afk`), and t82 (the advice names greenrack's heal script by a path that resolves from any repository, `afk`). Nothing in Not yet specified or Out of scope changed.
+
 2026-12-20: filed t79 (a rule that refuses `pnpm store prune`, `afk`), moved from greenrack f460, whose repos name only greenrack. Open and blocked by nothing.
 
 2026-12-19: t74 closed (#565): `heavy-build-unqueued` advises `slot run --detach -- <cmd>` after exit 75 and beside the queued form on a heavy `slot run --now`, to a gate at 6.16 or newer. Filed t78 (the recount of `now` rows and ceiling-then-`now` pairs after the install). Not filed: the release and install t74 names (the release is a person's call), and the skills that teach `slot run`, which live outside this repository. Nothing in Not yet specified or Out of scope changed.
