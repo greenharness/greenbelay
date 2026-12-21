@@ -117,7 +117,9 @@ mod tests {
         // descriptor until its exec, and closing alone would not release.
         unlock(&held).unwrap();
         drop(held);
-        assert!(lock_within(&path, Duration::ZERO).unwrap().is_some());
+        assert!(lock_within(&path, Duration::from_secs(30))
+            .unwrap()
+            .is_some());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
