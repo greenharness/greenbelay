@@ -101,8 +101,21 @@ fn the_same_fixes_with_both_lines_or_an_exemption_pass() {
     }
 }
 
-fn run(args: &[&str], stdin: Option<&str>) -> (i32, String, String) {
+/// The binary pointed at scratch config, state and git config, so no test
+/// touches the real home of whoever runs it (tests/spawn_isolation.rs).
+fn isolated_binary() -> Command {
+    let scratch = std::env::temp_dir().join(format!("greenbelay-cc-home-{}", std::process::id()));
     let mut command = Command::new(env!("CARGO_BIN_EXE_greenbelay"));
+    command
+        .env("CLAUDE_CONFIG_DIR", scratch.join("config"))
+        .env("XDG_STATE_HOME", scratch.join("state"))
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    command
+}
+
+fn run(args: &[&str], stdin: Option<&str>) -> (i32, String, String) {
+    let mut command = isolated_binary();
     command
         .arg("change-cause")
         .args(args)
@@ -246,18 +259,7 @@ fn base_reads_the_diff_and_fails_closed() {
     std::fs::create_dir_all(dir.join("sub")).unwrap();
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-q", "-m", "work", "--no-verify"]);
-    let bin = env!("CARGO_BIN_EXE_greenbelay");
-    let out = Command::new(bin)
-        .env(
-            "CLAUDE_CONFIG_DIR",
-            std::env::temp_dir().join("greenbelay-cc-config"),
-        )
-        .env(
-            "XDG_STATE_HOME",
-            std::env::temp_dir().join("greenbelay-cc-state"),
-        )
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
+    let out = isolated_binary()
         .current_dir(&dir)
         .args([
             "change-cause",
@@ -271,6 +273,12 @@ fn base_reads_the_diff_and_fails_closed() {
         ])
         .output()
         .unwrap();
+    if cfg!(unix) {
+        // Not refused-by-text: the harness path is reported, the odd path is
+        // one changed path (it is no harness part, so it is not listed).
+        let json: Value = serde_json::from_slice(&out.stdout).expect("json");
+        assert_eq!(json["paths"].as_array().map(Vec::len), Some(1), "{json}");
+    }
     assert_eq!(
         out.status.code(),
         Some(1),
@@ -286,17 +294,7 @@ fn base_reads_the_diff_and_fails_closed() {
     .unwrap();
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-q", "-m", "plan", "--no-verify"]);
-    let named = Command::new(bin)
-        .env(
-            "CLAUDE_CONFIG_DIR",
-            std::env::temp_dir().join("greenbelay-cc-config"),
-        )
-        .env(
-            "XDG_STATE_HOME",
-            std::env::temp_dir().join("greenbelay-cc-state"),
-        )
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
+    let named = isolated_binary()
         .current_dir(dir.join("sub"))
         .args(["change-cause", "--title", "fix: x", "--base", "main"])
         .output()
@@ -307,17 +305,7 @@ fn base_reads_the_diff_and_fails_closed() {
         "{}",
         String::from_utf8_lossy(&named.stderr)
     );
-    let missing = Command::new(bin)
-        .env(
-            "CLAUDE_CONFIG_DIR",
-            std::env::temp_dir().join("greenbelay-cc-config"),
-        )
-        .env(
-            "XDG_STATE_HOME",
-            std::env::temp_dir().join("greenbelay-cc-state"),
-        )
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
+    let missing = isolated_binary()
         .current_dir(&dir)
         .args(["change-cause", "--title", "fix: x", "--base", "nosuchref"])
         .output()
