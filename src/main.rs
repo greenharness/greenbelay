@@ -36,6 +36,7 @@ use greenbelay_guard::names::BIN;
 use greenbelay_process::attestations;
 use greenbelay_process::block_fingerprint;
 use greenbelay_process::block_registry;
+use greenbelay_process::change_cause;
 use greenbelay_process::content_id;
 mod hook;
 mod open;
@@ -134,6 +135,11 @@ usage: ",
                         model is not the one the last review was made for
   harness-review --reviewed [--json] [--out <dir>]
                         the past reviews and the models they covered, read only
+  change-cause --title <t> (--base <ref> | --path <p>...) [--body-file <f>|-]
+                        [--plan-file <f>]... [--json] [--quiet]
+                        a fix to a harness part names Cause: and Target: (or
+                        Exempt: <reason>) in the body or a changed plan; exit
+                        1 refused, 2 usage, 3 I/O or git failure (ADR-0079)
   explain <rule>        every match for one rule, for review
   check '<command>'     run the rules over one command, no stdin
                         [--dialect bash|zsh|unknown, default unknown]
@@ -264,6 +270,7 @@ enum Sub {
     Rollup,
     FlaggedSessions,
     HarnessReview,
+    ChangeCause,
     Explain,
     Mine,
     OutputAudit,
@@ -295,7 +302,7 @@ enum Sub {
     Migrate,
 }
 
-const SUBCOMMANDS: [(&str, Sub); 41] = [
+const SUBCOMMANDS: [(&str, Sub); 42] = [
     ("hook", Sub::Hook),
     ("install", Sub::Install),
     ("uninstall", Sub::Uninstall),
@@ -308,6 +315,7 @@ const SUBCOMMANDS: [(&str, Sub); 41] = [
     ("rollup", Sub::Rollup),
     ("flagged-sessions", Sub::FlaggedSessions),
     ("harness-review", Sub::HarnessReview),
+    ("change-cause", Sub::ChangeCause),
     ("explain", Sub::Explain),
     ("mine", Sub::Mine),
     ("output-audit", Sub::OutputAudit),
@@ -875,6 +883,7 @@ fn main() -> ExitCode {
             Sub::Rules => run_rules(&args),
             Sub::Preview => run_preview(&args),
             Sub::PlanSha => run_plan_sha(&args),
+            Sub::ChangeCause => change_cause::run(&args),
             Sub::Shipped => shipped::run(&args),
             Sub::Board => board::run(&args),
             Sub::Worktree => worktree::run(&args),

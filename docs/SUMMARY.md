@@ -12,6 +12,7 @@
 - [Measuring and graduating](measuring.md)
 - [Preview approval](preview.md)
 - [The review panel](plan-review.md)
+- [Change cause](change-cause.md)
 - [What shipped under a plan](shipped.md)
 - [The implementation review](implementation-review.md)
 - [The push browser check](push-browser-check.md)

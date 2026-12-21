@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -27,7 +27,9 @@ the set: how many it would have refused, and which exemptions it honours.
 
 ## Resolution
 
-Not started.
+gist: `greenbelay change-cause` refuses a `fix` to a harness part that names no `Cause:`/`Target:` (body or changed plan) and no `Exempt: <reason>`; over the 112 greenbelay and greengate fix PRs of 2026-11-21 to 2026-12-21 it refuses 31 (2 false positives, 6%), 81 touch no harness part.
+
+The check: `crates/greenbelay-process/src/change_cause.rs`, `docs/change-cause.md`, plan `docs/plans/2026-12-21-harness-change-names-cause.md`, test `tests/change_cause.rs` over `tests/fixtures/change-cause/fix-prs.json`. A harness part is a `rules/`, `hooks/`, `skills/`, `agents/` or `assertions/` directory, `plugin/`, `.claude/`, a `SKILL.md`, `greengate.conf` or `AGENTS.md`/`CLAUDE.md`/`GEMINI.md`. Exemptions: `Exempt: <reason>` (any title), or a conventional type of feat, refactor, docs, chore, test, build, ci, style, perf or revert. The blue-factory 84 were not reachable; the 112 PRs of these two repositories replace them, and none carries the lines. Not wired into any gate: the wiring bar is under a fifth false positives on a sampled read.
 
 ## Handoff
 
