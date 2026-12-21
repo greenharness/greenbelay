@@ -65,20 +65,33 @@ const CONFIG_LINE: &str =
 
 /// `s` as one shell word for the host's shell.
 fn shell_word(s: &str) -> String {
-    quote_word(s, cfg!(windows))
+    let shell = if cfg!(windows) {
+        Shell::Windows
+    } else {
+        Shell::Posix
+    };
+    quote_word(s, shell)
+}
+
+/// Which quoting form a word is written in.
+#[derive(Clone, Copy)]
+enum Shell {
+    Posix,
+    Windows,
 }
 
 /// `s` as one shell word. POSIX: bare when it holds only `[A-Za-z0-9_./-]`,
 /// else in single quotes with `'` written as `'\''`. Windows (cmd and
 /// PowerShell, which do not read single quotes): bare when it holds only
 /// `[A-Za-z0-9_./\\:-]`, else in double quotes with `"` doubled.
-fn quote_word(s: &str, windows: bool) -> String {
-    let plain = |c: char| {
+fn quote_word(s: &str, shell: Shell) -> String {
+    let windows = matches!(shell, Shell::Windows);
+    let is_bare = |c: char| {
         c.is_ascii_alphanumeric()
             || matches!(c, '_' | '.' | '/' | '-')
             || (windows && matches!(c, '\\' | ':'))
     };
-    if !s.is_empty() && s.chars().all(plain) {
+    if !s.is_empty() && s.chars().all(is_bare) {
         s.to_string()
     } else if windows {
         format!("\"{}\"", s.replace('"', "\"\""))
@@ -351,13 +364,19 @@ mod tests {
 
     #[test]
     fn a_windows_path_is_double_quoted_and_a_posix_one_single_quoted() {
-        let p = r#"C:\my dir\it's "x"\heal.mjs"#;
-        assert_eq!(quote_word(p, true), r#""C:\my dir\it's ""x""\heal.mjs""#);
-        assert_eq!(quote_word(p, false), r#"'C:\my dir\it'\''s "x"\heal.mjs'"#);
-        assert_eq!(quote_word(r"C:\a\b-c.mjs", true), r"C:\a\b-c.mjs");
-        assert_eq!(quote_word("/a/b-c_d.mjs", true), "/a/b-c_d.mjs");
-        assert_eq!(quote_word("/a b", false), "'/a b'");
-        assert_eq!(quote_word("", true), "\"\"");
+        let path = r#"C:\my dir\it's "x"\heal.mjs"#;
+        assert_eq!(
+            quote_word(path, Shell::Windows),
+            r#""C:\my dir\it's ""x""\heal.mjs""#
+        );
+        assert_eq!(
+            quote_word(path, Shell::Posix),
+            r#"'C:\my dir\it'\''s "x"\heal.mjs'"#
+        );
+        assert_eq!(quote_word(r"C:\a\b-c.mjs", Shell::Windows), r"C:\a\b-c.mjs");
+        assert_eq!(quote_word("/a/b-c_d.mjs", Shell::Windows), "/a/b-c_d.mjs");
+        assert_eq!(quote_word("/a b", Shell::Posix), "'/a b'");
+        assert_eq!(quote_word("", Shell::Windows), "\"\"");
     }
 
     #[test]
