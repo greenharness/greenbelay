@@ -30,6 +30,7 @@ impl Dir {
             .env("CLAUDE_CONFIG_DIR", self.0.join("claude"))
             .env("GIT_CONFIG_GLOBAL", self.0.join("global"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("XDG_STATE_HOME", self.0.join("state"))
             .output()
             .expect("the binary runs")
     }
