@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit 63050e198983efbbb12b667d1474752c7b8e4855
+tree b430d4690f253abd717412140453f79a985af29f
+canon 92cc0cde476a628fb7c6bca2914d18cf5c50968b
+patch 5512bb94e8d08f4df13f4851b006380e971bca39
+plan docs/plans/2026-12-21-shell-oracle-yanked-crates.md a86bd08dc781888ac43d4400d5ba96c4896798144e24e5cacc4c10fdea4ea5ca
+review reviewed e9c40c99748e033e00f56e50aa1861076c48da32244d1c88d86ee87e42d66e92
+preview not-required
+producer greenbelay 6.35.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAEYrxDfxWjV34LvSDAuD3n+LhXt0Elg2ugiAZTctSxh
+MyLao1LHq9r02tU3lv6hws9xBif1dkhZD8zRfetjdDAg==
+-----END SSH SIGNATURE-----
