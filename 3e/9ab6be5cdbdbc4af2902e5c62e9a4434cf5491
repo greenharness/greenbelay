@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit 716bb51896ec992ea92f0e3ca61a686bb7f17d0a
+tree 3e9ab6be5cdbdbc4af2902e5c62e9a4434cf5491
+canon d3edb09b21e41785c5aa5f5fb1fb4604437f5305
+patch 839d4c6b5544460100e3d731635f1296ee5147a0
+plan docs/plans/2026-12-21-pnpm-store-prune-shell-cluster.md cc18f579f23e6c895c793d9a08216d39f5d3cc0e52c3f13b395e49f8a9a8b88c
+review reviewed c67e4a0af41909ef0f462f56a7cfc148630138fb8985be7835ce94d32e83f82f
+preview not-required
+producer greenbelay 6.35.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAqbFQOUjNkc91NFkE4oS3ei68JjPjqyfMJXiWfOMRs9
+1eZq3DBm2bYftz4I7VycjEPAjk+0W1CQOdsGPJ1vr+Bw==
+-----END SSH SIGNATURE-----
