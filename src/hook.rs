@@ -651,7 +651,7 @@ fn on_session_start(session: &Session) -> Decision {
 }
 
 /// Most lines of `greenspotter size summary` that join the session context.
-const SIZE_SUMMARY_MAX_LINES: usize = 4;
+const SIZE_SUMMARY_MAX_LINES: usize = 5;
 /// Longest a summary line may be, in characters, before it is cut.
 const SIZE_SUMMARY_MAX_CHARS: usize = 200;
 /// How long `greenspotter size summary` gets at a session start.
@@ -718,12 +718,16 @@ fn is_size_header(line: &str) -> bool {
 
 /// The lines of a size summary that join the session context: control
 /// characters dropped, blank lines skipped, at most `SIZE_SUMMARY_MAX_LINES`
-/// lines, each cut to `SIZE_SUMMARY_MAX_CHARS` characters with an ellipsis.
+/// lines (a last line says how many were cut), each cut to `SIZE_SUMMARY_MAX_CHARS` characters with an ellipsis.
 fn summary_lines(stdout: &str) -> Option<String> {
-    let lines: Vec<String> = stdout
+    let all: Vec<String> = stdout
         .lines()
         .map(|line| line.chars().filter(|c| !c.is_control()).collect::<String>())
         .filter(|line| !line.trim().is_empty())
+        .collect();
+    let cut = all.len().saturating_sub(SIZE_SUMMARY_MAX_LINES);
+    let mut lines: Vec<String> = all
+        .into_iter()
         .take(SIZE_SUMMARY_MAX_LINES)
         .map(|line| {
             if line.chars().count() > SIZE_SUMMARY_MAX_CHARS {
@@ -735,10 +739,14 @@ fn summary_lines(stdout: &str) -> Option<String> {
         })
         .collect();
     if lines.is_empty() {
-        None
-    } else {
-        Some(lines.join("\n"))
+        return None;
     }
+    if cut > 0 {
+        lines.push(format!(
+            "… {cut} more line(s) not shown; run `greenspotter size summary`"
+        ));
+    }
+    Some(lines.join("\n"))
 }
 
 /// The unfiled inbox lines, at a `startup` or `clear` only, governed by the
@@ -4419,10 +4427,14 @@ mod size_summary_tests {
     }
 
     #[test]
-    fn at_most_four_lines_are_kept() {
+    fn five_lines_are_kept_and_a_cut_is_marked() {
         assert_eq!(
             summary_lines("1\n2\n3\n4\n5\n").as_deref(),
-            Some("1\n2\n3\n4")
+            Some("1\n2\n3\n4\n5")
+        );
+        assert_eq!(
+            summary_lines("1\n2\n3\n4\n5\n6\n7\n").as_deref(),
+            Some("1\n2\n3\n4\n5\n… 2 more line(s) not shown; run `greenspotter size summary`")
         );
     }
 
