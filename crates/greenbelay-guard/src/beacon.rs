@@ -967,8 +967,10 @@ mod tests {
             Err(Dropped::Contended)
         );
         assert!(!dir.join(SPOOL_FILE).exists());
+        crate::lock::unlock(&lock).unwrap();
         drop(lock);
-        assert_eq!(append_line(&dir, "x\n", LIMITS), Ok(()));
+        let long = std::time::Duration::from_secs(30);
+        assert_eq!(append_line_within(&dir, "x\n", LIMITS, long), Ok(()));
         let _ = fs::remove_dir_all(&dir); // scratch cleanup
     }
 
@@ -978,11 +980,25 @@ mod tests {
         let lock = crate::lock::lock_within(&dir.join(LOCK_FILE), std::time::Duration::ZERO)
             .unwrap()
             .expect("the lock is free");
+        // The holder releases on a signal, not after a timed sleep, and the
+        // writer's wait is far longer than any scheduling delay: the test
+        // does not depend on how the runner schedules sleeps.
+        let (release, released) = std::sync::mpsc::channel::<()>();
         let holder = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(80));
-            drop(lock);
+            released.recv().unwrap();
+            crate::lock::unlock(&lock).unwrap();
         });
-        assert_eq!(append_line(&dir, "x\n", LIMITS), Ok(()));
+        let writer = {
+            let dir = dir.clone();
+            std::thread::spawn(move || {
+                append_line_within(&dir, "x\n", LIMITS, std::time::Duration::from_secs(30))
+            })
+        };
+        // The writer is blocked on the held lock until the signal arrives.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(!writer.is_finished());
+        release.send(()).unwrap();
+        assert_eq!(writer.join().unwrap(), Ok(()));
         holder.join().unwrap();
         assert_eq!(fs::read_to_string(dir.join(SPOOL_FILE)).unwrap(), "x\n");
         let _ = fs::remove_dir_all(&dir); // scratch cleanup
