@@ -10,7 +10,7 @@
 //! git-specific and returns `None` after `pnpm --dir x`, so the operands are
 //! scanned for the adjacent pair `store`, `prune`.
 
-use crate::rules::{Evidence, Examine, Finding, Rule, Stance, Trend};
+use crate::rules::{Evidence, Examine, Finding, Rewrite, Rule, Stance, Trend};
 use crate::shell::Parsed;
 
 pub const RULE: Rule = Rule {
@@ -26,14 +26,14 @@ pub const RULE: Rule = Rule {
     },
     examine: Examine::Legacy(examine),
     confirm: None,
-    rewrite: crate::rules::Rewrite::None,
+    rewrite: Rewrite::None,
 };
 
 /// Operands that make what follows an argument of another program, not a pnpm
 /// subcommand: `pnpm run store prune` runs a script named `store`.
 const RUNNERS: &[&str] = &["run", "exec", "dlx", "create"];
 
-pub(crate) const REMEDY: &str = "`pnpm store status` and `pnpm store path` are safe. \
+const REMEDY: &str = "`pnpm store status` and `pnpm store path` are safe. \
     For a store already damaged, from the greenrack checkout run \
     `node scripts/pnpm-store-heal.mjs --check` to report it, then the same \
     command without `--check` to repair it.";
