@@ -238,7 +238,10 @@ fn base_reads_the_diff_and_fails_closed() {
     // A rename out of hooks/ is still a changed harness path (--no-renames),
     // and a newline in a path does not split it.
     std::fs::rename(dir.join("hooks/pre.sh"), dir.join("moved.sh")).unwrap();
-    std::fs::write(dir.join("odd\nname"), "x").unwrap();
+    // Windows forbids a newline in a file name.
+    if cfg!(unix) {
+        std::fs::write(dir.join("odd\nname"), "x").unwrap();
+    }
     std::fs::remove_file(dir.join("docs/plans/gone.md")).unwrap();
     std::fs::create_dir_all(dir.join("sub")).unwrap();
     git(&dir, &["add", "-A"]);
