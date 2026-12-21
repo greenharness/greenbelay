@@ -245,6 +245,16 @@ fn base_reads_the_diff_and_fails_closed() {
     git(&dir, &["commit", "-q", "-m", "work", "--no-verify"]);
     let bin = env!("CARGO_BIN_EXE_greenbelay");
     let out = Command::new(bin)
+        .env(
+            "CLAUDE_CONFIG_DIR",
+            std::env::temp_dir().join("greenbelay-cc-config"),
+        )
+        .env(
+            "XDG_STATE_HOME",
+            std::env::temp_dir().join("greenbelay-cc-state"),
+        )
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .current_dir(&dir)
         .args([
             "change-cause",
@@ -274,6 +284,16 @@ fn base_reads_the_diff_and_fails_closed() {
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-q", "-m", "plan", "--no-verify"]);
     let named = Command::new(bin)
+        .env(
+            "CLAUDE_CONFIG_DIR",
+            std::env::temp_dir().join("greenbelay-cc-config"),
+        )
+        .env(
+            "XDG_STATE_HOME",
+            std::env::temp_dir().join("greenbelay-cc-state"),
+        )
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .current_dir(dir.join("sub"))
         .args(["change-cause", "--title", "fix: x", "--base", "main"])
         .output()
@@ -285,6 +305,16 @@ fn base_reads_the_diff_and_fails_closed() {
         String::from_utf8_lossy(&named.stderr)
     );
     let missing = Command::new(bin)
+        .env(
+            "CLAUDE_CONFIG_DIR",
+            std::env::temp_dir().join("greenbelay-cc-config"),
+        )
+        .env(
+            "XDG_STATE_HOME",
+            std::env::temp_dir().join("greenbelay-cc-state"),
+        )
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .current_dir(&dir)
         .args(["change-cause", "--title", "fix: x", "--base", "nosuchref"])
         .output()
