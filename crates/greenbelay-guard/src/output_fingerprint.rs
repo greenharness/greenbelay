@@ -24,6 +24,8 @@ use crate::sha256::{hex, sha256};
 /// Bumped when the recipe's layout changes, never for a release.
 const LAYOUT: &str = "output-audit-recipe/1";
 
+// holds-until: the classifier changes in a branch no probe reaches — the
+// table is a sample of commands, so such a change goes unseen.
 /// Commands the classifier is run on; the digest of its answers is the
 /// recipe's `script`. A sample: it moves when a probe's class moves, and only
 /// then. Every `Kind` and every `DumpShape` is covered (tested).
@@ -132,9 +134,9 @@ pub fn fingerprint(recipe: &Value) -> String {
 }
 
 /// The first twelve hex digits, for a message.
-pub fn short(fingerprint: &str) -> &str {
+pub fn short(fingerprint: &str) -> String {
     let bare = fingerprint.strip_prefix("sha256:").unwrap_or(fingerprint);
-    &bare[..bare.len().min(12)]
+    bare.chars().take(12).collect()
 }
 
 /// One changed key: dotted name, old value, new value (as text).
@@ -178,14 +180,14 @@ pub fn changes(old: &Value, new: &Value, prefix: &str) -> Vec<Change> {
     keys.extend(rest);
     let mut found = Vec::new();
     for key in keys {
-        let (a, b) = (old.get(&key), new.get(&key));
-        if a == b {
+        let (was, now) = (old.get(&key), new.get(&key));
+        if was == now {
             continue;
         }
-        if let (Some(a @ Value::Object(_)), Some(b @ Value::Object(_))) = (a, b) {
-            found.extend(changes(a, b, &format!("{prefix}{key}.")));
+        if let (Some(was @ Value::Object(_)), Some(now @ Value::Object(_))) = (was, now) {
+            found.extend(changes(was, now, &format!("{prefix}{key}.")));
         } else {
-            found.push((format!("{prefix}{key}"), show(a), show(b)));
+            found.push((format!("{prefix}{key}"), show(was), show(now)));
         }
     }
     found
@@ -200,12 +202,25 @@ pub enum Error {
         old: String,
         new: String,
     },
-    /// Unreadable, not JSON, a key missing, or its fingerprint does not match
-    /// its recipe.
-    Sidecar(String),
-    /// The sidecar could not be written.
-    Write(String),
+    /// Not JSON, a key missing, or its fingerprint does not match its
+    /// recipe: removing it starts a new baseline.
+    Damaged(String),
+    /// The sidecar exists but could not be read (permissions, a directory).
+    Unreadable(String),
 }
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Refused { old, new, .. } => {
+                write!(out, "recipe differs ({} -> {})", short(old), short(new))
+            }
+            Error::Damaged(why) | Error::Unreadable(why) => out.write_str(why),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
 
 /// What recording did.
 #[derive(Debug, PartialEq, Eq)]
@@ -225,6 +240,13 @@ impl Outcome {
     }
 }
 
+/// What a changed recipe does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnChange {
+    Refuse,
+    Rebaseline,
+}
+
 /// A sidecar read and judged, not yet written.
 pub struct Plan {
     path: PathBuf,
@@ -232,16 +254,10 @@ pub struct Plan {
     fingerprint: String,
     /// The sidecar's document, `None` when the file is absent.
     doc: Option<Value>,
-    rebaseline: bool,
 }
 
 fn verified(path: &Path, text: &str) -> Result<Value, Error> {
-    let bad = |why: String| {
-        Error::Sidecar(format!(
-            "{} {why}; remove it to start a new baseline",
-            path.display()
-        ))
-    };
+    let bad = |why: String| Error::Damaged(format!("{} {why}", path.display()));
     let doc: Value = serde_json::from_str(text).map_err(|e| bad(format!("is not JSON ({e})")))?;
     let Some(object) = doc.as_object() else {
         return Err(bad("is not a JSON object".to_string()));
@@ -266,14 +282,15 @@ fn verified(path: &Path, text: &str) -> Result<Value, Error> {
 }
 
 /// Read the sidecar and judge `recipe` against it. A changed recipe is
-/// `Error::Refused` unless `rebaseline`; nothing is written here.
-pub fn plan(path: &Path, recipe: Value, rebaseline: bool) -> Result<Plan, Error> {
+/// `Error::Refused` unless `on_change` is `Rebaseline`; nothing is written
+/// here.
+pub fn plan(path: &Path, recipe: Value, on_change: OnChange) -> Result<Plan, Error> {
     let fingerprint = fingerprint(&recipe);
     let doc = match fs::read_to_string(path) {
         Ok(text) => Some(verified(path, &text)?),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => {
-            return Err(Error::Sidecar(format!(
+            return Err(Error::Unreadable(format!(
                 "{} cannot be read ({e})",
                 path.display()
             )))
@@ -281,7 +298,7 @@ pub fn plan(path: &Path, recipe: Value, rebaseline: bool) -> Result<Plan, Error>
     };
     if let Some(doc) = &doc {
         let old = doc["fingerprint"].as_str().unwrap_or_default().to_string();
-        if old != fingerprint && !rebaseline {
+        if old != fingerprint && on_change == OnChange::Refuse {
             return Err(Error::Refused {
                 changes: changes(&doc["recipe"], &recipe, ""),
                 old,
@@ -294,7 +311,6 @@ pub fn plan(path: &Path, recipe: Value, rebaseline: bool) -> Result<Plan, Error>
         recipe,
         fingerprint,
         doc,
-        rebaseline,
     })
 }
 
@@ -308,10 +324,27 @@ impl Plan {
     }
 
     /// Record one run (`coverage` is the run's own facts) and write the
-    /// sidecar. Last writer wins: there is no lock.
-    pub fn write(self, coverage: Value, now: &str) -> Result<Outcome, Error> {
+    /// sidecar. The sidecar is read again first, and a write that finds it
+    /// changed since `plan` is refused, so a rebaseline made during a long
+    /// scan is never overwritten from a stale read.
+    // holds-until: two runs finish within the same instant — there is no lock
+    // (MSRV 1.85 has no std file lock), so the later rename wins and may lose
+    // the other's run entry; a weekly recount does not meet it.
+    pub fn write(self, coverage: Value, now: &str) -> Result<Outcome, String> {
+        let current = match fs::read_to_string(&self.path) {
+            Ok(text) => Some(verified(&self.path, &text).map_err(|e| e.to_string())?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("cannot read {} ({e})", self.path.display())),
+        };
+        let seen = |doc: &Option<Value>| doc.as_ref().map(|d| d["fingerprint"].clone());
+        if seen(&current) != seen(&self.doc) {
+            return Err(format!(
+                "{} changed during the run; run again",
+                self.path.display()
+            ));
+        }
         let run = json!({"at": now, "coverage": coverage});
-        let (doc, outcome) = match self.doc {
+        let (doc, outcome) = match current {
             None => (
                 json!({
                     "fingerprint": self.fingerprint, "recipe": self.recipe,
@@ -339,7 +372,7 @@ impl Plan {
                         r.push(entry);
                     }
                     doc["fingerprint"] = json!(self.fingerprint);
-                    doc["recipe"] = self.recipe.clone();
+                    doc["recipe"] = self.recipe;
                     if let Some(r) = doc["runs"].as_array_mut() {
                         r.push(run);
                     }
@@ -348,11 +381,8 @@ impl Plan {
                 (doc, outcome)
             }
         };
-        debug_assert!(
-            self.rebaseline || matches!(outcome, Outcome::Baseline | Outcome::Recorded(_))
-        );
         write_atomic(&self.path, &sorted(&doc))
-            .map_err(|e| Error::Write(format!("cannot write {} ({e})", self.path.display())))?;
+            .map_err(|e| format!("cannot write {} ({e})", self.path.display()))?;
         Ok(outcome)
     }
 }
@@ -360,6 +390,8 @@ impl Plan {
 /// Temp file in the same directory, fsync, rename; an existing file keeps its
 /// mode.
 fn write_atomic(path: &Path, doc: &Value) -> std::io::Result<()> {
+    // A sidecar that is a symlink is written through, not replaced.
+    let path = &fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let directory = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -370,7 +402,7 @@ fn write_atomic(path: &Path, doc: &Value) -> std::io::Result<()> {
         |n| n.to_string_lossy().into_owned(),
     );
     let temp = directory.join(format!("{name}.{}.tmp", std::process::id()));
-    let result = (|| {
+    let written = (|| {
         let mut text = serde_json::to_string_pretty(doc).map_err(std::io::Error::other)?;
         text.push('\n');
         let mut file = fs::File::create(&temp)?;
@@ -381,14 +413,14 @@ fn write_atomic(path: &Path, doc: &Value) -> std::io::Result<()> {
         }
         fs::rename(&temp, path)?;
         if let Ok(dir) = fs::File::open(directory) {
-            let _ = dir.sync_all();
+            let _ = dir.sync_all(); // best effort: the rename already happened
         }
         Ok(())
     })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
+    if written.is_err() {
+        let _ = fs::remove_file(&temp); // cleanup; the write error is returned
     }
-    result
+    written
 }
 
 /// One argument quoted for a POSIX shell: bare when it is safe, else in
@@ -417,7 +449,10 @@ pub fn refusal_text(path: &Path, changes: &[Change], old: &str, new: &str, rerun
     );
     for (key, was, now) in changes {
         let shown = |v: &str| match v.strip_prefix("classifier:sha256:") {
-            Some(digest) => format!("classifier:sha256:{}", &digest[..digest.len().min(12)]),
+            Some(digest) => format!(
+                "classifier:sha256:{}",
+                digest.chars().take(12).collect::<String>()
+            ),
             None => v.to_string(),
         };
         out.push_str(&format!("  {key}: {} -> {}\n", shown(was), shown(now)));
@@ -457,7 +492,7 @@ mod tests {
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("gb-ofp-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&dir); // a fresh directory; absent is fine
         fs::create_dir_all(&dir).unwrap();
         dir.join("fp.json")
     }
@@ -522,21 +557,22 @@ mod tests {
     }
 
     #[test]
-    fn the_recipe_carries_no_date_or_path() {
+    fn the_recipe_holds_no_path_date_or_session() {
         let text = canonical(&recipe());
-        assert!(!text.contains("/") || text.contains("tool_use/tool_result"));
-        assert_eq!(fingerprint(&recipe()), fingerprint(&recipe()));
+        for forbidden in ["/Users", "/home", "2026", "T00:", "since\":"] {
+            assert!(!text.contains(forbidden), "{forbidden} in {text}");
+        }
     }
 
     #[test]
     fn baseline_then_runs_then_refusal_then_rebaseline() {
         let path = temp("flow");
-        let first = plan(&path, fixed(), false).unwrap();
+        let first = plan(&path, fixed(), OnChange::Refuse).unwrap();
         assert_eq!(
             first.write(json!({"n": 1}), "t1").unwrap(),
             Outcome::Baseline
         );
-        let second = plan(&path, fixed(), false).unwrap();
+        let second = plan(&path, fixed(), OnChange::Refuse).unwrap();
         assert_eq!(
             second.write(json!({"n": 2}), "t2").unwrap(),
             Outcome::Recorded(2)
@@ -545,7 +581,7 @@ mod tests {
         let before = fs::read(&path).unwrap();
         let mut moved = fixed();
         moved["filters"]["b"] = json!(3);
-        match plan(&path, moved.clone(), false) {
+        match plan(&path, moved.clone(), OnChange::Refuse) {
             Err(Error::Refused { changes, .. }) => {
                 assert_eq!(changes, vec![("filters.b".into(), "2".into(), "3".into())]);
             }
@@ -553,7 +589,7 @@ mod tests {
         }
         assert_eq!(fs::read(&path).unwrap(), before);
 
-        let accepted = plan(&path, moved.clone(), true).unwrap();
+        let accepted = plan(&path, moved.clone(), OnChange::Rebaseline).unwrap();
         assert_eq!(
             accepted.write(json!({}), "t3").unwrap(),
             Outcome::Rebaselined(3, vec!["filters.b".into()])
@@ -566,9 +602,9 @@ mod tests {
     #[test]
     fn rebaseline_on_an_absent_or_identical_sidecar_is_a_plain_run() {
         let path = temp("plain");
-        let first = plan(&path, fixed(), true).unwrap();
+        let first = plan(&path, fixed(), OnChange::Rebaseline).unwrap();
         assert_eq!(first.write(json!({}), "t").unwrap(), Outcome::Baseline);
-        let again = plan(&path, fixed(), true).unwrap();
+        let again = plan(&path, fixed(), OnChange::Rebaseline).unwrap();
         assert_eq!(again.write(json!({}), "t").unwrap(), Outcome::Recorded(2));
     }
 
@@ -584,26 +620,108 @@ mod tests {
         ] {
             fs::write(&path, text).unwrap();
             assert!(
-                matches!(plan(&path, fixed(), true), Err(Error::Sidecar(_))),
+                matches!(
+                    plan(&path, fixed(), OnChange::Rebaseline),
+                    Err(Error::Damaged(_))
+                ),
                 "{text}"
             );
         }
     }
 
+    fn leftovers(dir: &Path) -> usize {
+        fs::read_dir(dir)
+            .unwrap()
+            .filter(|e| {
+                let name = e.as_ref().unwrap().file_name();
+                name.to_string_lossy().ends_with(".tmp")
+            })
+            .count()
+    }
+
+    #[cfg(unix)]
     #[test]
     fn a_failed_write_is_reported_and_leaves_no_temp_file() {
-        let path = temp("ro");
+        use std::os::unix::fs::PermissionsExt;
+        let path = temp("failed");
         let dir = path.parent().unwrap().to_path_buf();
-        let target = dir.join("is-a-dir");
-        fs::create_dir(&target).unwrap();
-        let blocked = plan(&target, fixed(), false);
-        // A directory in the sidecar's place cannot be read as a file.
-        assert!(matches!(blocked, Err(Error::Sidecar(_))));
-        assert!(fs::read_dir(&dir).unwrap().all(|e| !e
+        let planned = plan(&path, fixed(), OnChange::Refuse).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+        let outcome = planned.write(json!({}), "t");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        if outcome.is_ok() {
+            return; // running as root: the directory was writable anyway
+        }
+        let failure = outcome.unwrap_err();
+        assert!(failure.contains("cannot write"), "{failure}");
+        assert_eq!(leftovers(&dir), 0);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_sidecar_changed_during_the_run_is_not_overwritten() {
+        let path = temp("stale");
+        let slow = plan(&path, fixed(), OnChange::Refuse).unwrap();
+        let fast = plan(&path, fixed(), OnChange::Refuse).unwrap();
+        fast.write(json!({}), "t1").unwrap();
+        let failure = slow.write(json!({}), "t2").unwrap_err();
+        assert!(failure.contains("changed during the run"), "{failure}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap()["runs"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_unreadable_sidecar_is_not_called_damaged() {
+        let path = temp("dir");
+        fs::create_dir(&path).unwrap();
+        assert!(matches!(
+            plan(&path, fixed(), OnChange::Refuse),
+            Err(Error::Unreadable(_))
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_existing_sidecar_keeps_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = temp("mode");
+        plan(&path, fixed(), OnChange::Refuse)
             .unwrap()
-            .file_name()
-            .to_string_lossy()
-            .ends_with(".tmp")));
+            .write(json!({}), "t1")
+            .unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        plan(&path, fixed(), OnChange::Refuse)
+            .unwrap()
+            .write(json!({}), "t2")
+            .unwrap();
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    #[test]
+    fn a_non_ascii_script_value_is_cut_on_a_character_boundary() {
+        let text = refusal_text(
+            Path::new("fp.json"),
+            &[(
+                "script".into(),
+                "classifier:sha256:éééééééééééééé".into(),
+                "x".into(),
+            )],
+            "sha256:é",
+            "sha256:ééééééééééééééé",
+            "cmd",
+        );
+        assert!(
+            text.contains("classifier:sha256:éééééééééééé -> x"),
+            "{text}"
+        );
     }
 
     #[test]

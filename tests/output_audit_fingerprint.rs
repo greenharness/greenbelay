@@ -10,7 +10,7 @@ struct Dir(PathBuf);
 impl Dir {
     fn new(name: &str) -> Dir {
         let dir = std::env::temp_dir().join(format!("gb-oaf-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir); // a fresh directory; absent is fine
         std::fs::create_dir_all(dir.join("transcripts")).unwrap();
         Dir(dir)
     }
@@ -82,15 +82,56 @@ fn baseline_then_run_then_a_changed_recipe_is_refused() {
     assert!(text.contains("--rebaseline"));
     assert_eq!(std::fs::read(dir.sidecar()).unwrap(), before);
 
-    let accepted = dir.run(&transcripts, &["--fingerprint", fp, "--rebaseline"]);
-    assert_eq!(accepted.status.code(), Some(0), "{}", stderr(&accepted));
-    assert!(stderr(&accepted).contains("rebaselined"));
-    let doc = dir.doc();
-    assert_eq!(doc["rebaselines"].as_array().unwrap().len(), 1);
-    assert_eq!(
-        dir.run(&transcripts, &["--fingerprint", fp]).status.code(),
-        Some(0)
+    // The printed command, pasted into a shell, is accepted.
+    let line = text
+        .lines()
+        .skip_while(|l| !l.starts_with("to accept"))
+        .nth(1)
+        .expect("the rerun command")
+        .trim()
+        .replacen("greenbelay", env!("CARGO_BIN_EXE_greenbelay"), 1);
+    let pasted = Command::new("sh").arg("-c").arg(&line).output().unwrap();
+    assert_eq!(pasted.status.code(), Some(0), "{line}: {}", stderr(&pasted));
+    assert!(
+        stderr(&pasted).contains("rebaselined"),
+        "{}",
+        stderr(&pasted)
     );
+    assert_eq!(dir.doc()["rebaselines"].as_array().unwrap().len(), 1);
+
+    // Another week on the same build shares the fingerprint.
+    let other_week = Command::new(env!("CARGO_BIN_EXE_greenbelay"))
+        .args([
+            "output-audit",
+            "--since",
+            "2026-11-02T00:00:00Z",
+            "--until",
+            "2026-11-09T00:00:00Z",
+            "--transcripts",
+        ])
+        .arg(&transcripts)
+        .args(["--fingerprint", fp])
+        .output()
+        .unwrap();
+    assert_eq!(other_week.status.code(), Some(0), "{}", stderr(&other_week));
+    assert!(
+        stderr(&other_week).contains("recorded run 4"),
+        "{}",
+        stderr(&other_week)
+    );
+}
+
+#[test]
+fn the_usage_text_fits_80_columns() {
+    let out = Command::new(env!("CARGO_BIN_EXE_greenbelay"))
+        .args(["output-audit", "--help"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("--fingerprint FILE"));
+    for line in text.lines() {
+        assert!(line.chars().count() <= 80, "{line}");
+    }
 }
 
 #[test]
@@ -109,7 +150,15 @@ fn the_rerun_command_survives_a_path_with_a_space_and_an_apostrophe() {
     std::fs::write(dir.sidecar(), doc.to_string()).unwrap();
     let refused = dir.run(&odd, &["--fingerprint", fp]);
     assert_eq!(refused.status.code(), Some(3));
-    assert!(stderr(&refused).contains(&format!("{}", odd.display()).replace('\'', "'\\''")));
+    let line = stderr(&refused)
+        .lines()
+        .skip_while(|l| !l.starts_with("to accept"))
+        .nth(1)
+        .expect("the rerun command")
+        .trim()
+        .replacen("greenbelay", env!("CARGO_BIN_EXE_greenbelay"), 1);
+    let pasted = Command::new("sh").arg("-c").arg(&line).output().unwrap();
+    assert_eq!(pasted.status.code(), Some(0), "{line}: {}", stderr(&pasted));
 }
 
 #[test]

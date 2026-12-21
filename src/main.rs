@@ -1947,9 +1947,6 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
             continue;
         }
         if flag == "--fingerprint" {
-            if fingerprint.is_some() {
-                return usage("--fingerprint is given once");
-            }
             fingerprint = Some(std::path::PathBuf::from(value));
             continue;
         }
@@ -1990,13 +1987,20 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
                 .filter(|a| a.as_str() != "--rebaseline")
                 .map(|a| output_fingerprint::shell_quote(a)),
         );
-        words.push(extra.to_string());
+        if !extra.is_empty() {
+            words.push(extra.to_string());
+        }
         words.join(" ")
+    };
+    let on_change = if rebaseline {
+        output_fingerprint::OnChange::Rebaseline
+    } else {
+        output_fingerprint::OnChange::Refuse
     };
     let planned = match &fingerprint {
         None => None,
         Some(path) => {
-            match output_fingerprint::plan(path, output_fingerprint::recipe(), rebaseline) {
+            match output_fingerprint::plan(path, output_fingerprint::recipe(), on_change) {
                 Ok(plan) => Some(plan),
                 Err(output_fingerprint::Error::Refused { changes, old, new }) => {
                     eprint!(
@@ -2011,17 +2015,17 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
                     );
                     return ExitCode::from(3);
                 }
-                Err(output_fingerprint::Error::Sidecar(why)) => {
+                Err(output_fingerprint::Error::Damaged(why)) => {
                     eprintln!(
-                    "{BIN}: output-audit: fingerprint {}: {why}; to start a new baseline (this \
-                     discards the recorded runs): rm {} && {}",
-                    path.display(),
-                    output_fingerprint::shell_quote(&path.to_string_lossy()),
-                    rerun("")
-                );
+                        "{BIN}: output-audit: fingerprint {}: {why}; to start a new baseline \
+                         (this discards the recorded runs): rm {} && {}",
+                        path.display(),
+                        output_fingerprint::shell_quote(&path.to_string_lossy()),
+                        rerun("")
+                    );
                     return ExitCode::from(1);
                 }
-                Err(output_fingerprint::Error::Write(why)) => {
+                Err(output_fingerprint::Error::Unreadable(why)) => {
                     eprintln!("{BIN}: output-audit: fingerprint {}: {why}", path.display());
                     return ExitCode::from(1);
                 }
@@ -2059,14 +2063,8 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
                     keys.join(", ")
                 ),
             ),
-            Err(e) => {
+            Err(why) => {
                 failed = true;
-                let why = match e {
-                    output_fingerprint::Error::Write(w) | output_fingerprint::Error::Sidecar(w) => {
-                        w
-                    }
-                    output_fingerprint::Error::Refused { .. } => "refused".to_string(),
-                };
                 (
                     "write-failed",
                     format!("not recorded ({why}); the audit above is complete"),
@@ -2081,8 +2079,6 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
             "path": path.to_string_lossy(), "status": status, "fingerprint": fp,
         }));
     }
-    use std::io::Write as _;
-    let mut stdout = std::io::stdout().lock();
     let text = if as_json {
         let mut json = audit.to_json(&window);
         if let (Some(extra), Some(map)) = (recorded, json.as_object_mut()) {
@@ -2092,9 +2088,18 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
     } else {
         output_audit_text(&audit, &window)
     };
-    // A closed reader (`| head`) is not an error.
-    let _ = stdout.write_all(text.as_bytes());
-    let _ = stdout.flush();
+    use std::io::Write as _;
+    let mut stdout = std::io::stdout().lock();
+    // A closed reader (`| head`) is not an error; any other failure is.
+    if let Err(e) = stdout
+        .write_all(text.as_bytes())
+        .and_then(|()| stdout.flush())
+    {
+        if e.kind() != std::io::ErrorKind::BrokenPipe {
+            eprintln!("{BIN}: output-audit: cannot write the audit: {e}");
+            return ExitCode::from(1);
+        }
+    }
     if failed {
         ExitCode::from(1)
     } else {
