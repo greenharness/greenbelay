@@ -83,8 +83,7 @@ names neither both lines nor an exemption.
      quietly.
    - stderr on refusal, 80 columns, no colour: `change-cause: refused: a
      fix touches the harness but names no Cause:/Target:`, the matched paths
-     (at most 5, `+N more`), a paste-ready block (`Cause: <what led to the
-     mistake>`, `Target: <harness part>`, or `Exempt: <reason>`) and the rerun
+     (at most 5, `+N more`), a paste-ready block (`Cause: <the cause, as its owner spells it: a rule name>`, `Target: <its count, and what it should fall to>`, or `Exempt: <reason>`) and the rerun
      command. A usage error prints the corrected example.
 3. Tests: unit tests, one per clause, so removing the type, path, Cause,
    Target or Exempt check fails one; negatives for an empty value, a label

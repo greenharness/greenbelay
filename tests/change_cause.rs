@@ -22,8 +22,9 @@ fn rows() -> Vec<Value> {
     serde_json::from_str(&text).expect("json")
 }
 
-fn strings(v: &Value) -> Vec<&str> {
-    v.as_array()
+fn strings(value: &Value) -> Vec<&str> {
+    value
+        .as_array()
         .expect("array")
         .iter()
         .map(|s| s.as_str().expect("str"))
@@ -33,24 +34,24 @@ fn strings(v: &Value) -> Vec<&str> {
 #[test]
 fn every_row_gets_its_hand_labelled_verdict() {
     let mut counts = std::collections::BTreeMap::<&str, usize>::new();
-    for r in rows() {
+    for row in rows() {
         let lines =
-            strings(&r["body_lines"]).join("\n") + "\n" + &strings(&r["plan_lines"]).join("\n");
-        let v = judge(
-            r["title"].as_str().unwrap(),
+            strings(&row["body_lines"]).join("\n") + "\n" + &strings(&row["plan_lines"]).join("\n");
+        let verdict = judge(
+            row["title"].as_str().unwrap(),
             &lines,
             &[],
-            &strings(&r["paths"]),
+            &strings(&row["paths"]),
         );
         assert_eq!(
-            v.word(),
-            r["expected"].as_str().unwrap(),
+            verdict.word(),
+            row["expected"].as_str().unwrap(),
             "{} #{}: {}",
-            r["repo"],
-            r["number"],
-            r["title"]
+            row["repo"],
+            row["number"],
+            row["title"]
         );
-        *counts.entry(v.word()).or_default() += 1;
+        *counts.entry(verdict.word()).or_default() += 1;
     }
     // 112 fix PRs: 31 touch a harness part and none names a cause.
     assert_eq!(counts.get("refused"), Some(&31));
@@ -67,11 +68,19 @@ fn every_row_gets_its_hand_labelled_verdict() {
 fn a_hand_read_of_the_refusals_finds_two_false_positives() {
     let refused: Vec<Value> = rows()
         .into_iter()
-        .filter(|r| r["expected"] == "refused")
+        .filter(|row| {
+            judge(
+                row["title"].as_str().unwrap(),
+                "",
+                &[],
+                &strings(&row["paths"]),
+            )
+            .refused()
+        })
         .collect();
     let fp = refused
         .iter()
-        .filter(|r| r["false_positive"] == true)
+        .filter(|row| row["false_positive"] == true)
         .count();
     // A generated-block text fix and a plugin version bump: 2 of 31, under the
     // one-fifth bar before the check is wired anywhere.
@@ -80,37 +89,39 @@ fn a_hand_read_of_the_refusals_finds_two_false_positives() {
 
 #[test]
 fn the_same_fixes_with_both_lines_or_an_exemption_pass() {
-    for r in rows().iter().filter(|r| r["expected"] == "refused") {
-        let (t, p) = (r["title"].as_str().unwrap(), strings(&r["paths"]));
-        assert_eq!(judge(t, "Cause: c\nTarget: t", &[], &p), Verdict::Named);
-        assert_eq!(judge(t, "", &["Cause: c\nTarget: t"], &p), Verdict::Named);
+    for row in rows().iter().filter(|row| row["expected"] == "refused") {
+        let (title, paths) = (row["title"].as_str().unwrap(), strings(&row["paths"]));
+        let both = "Cause: c\nTarget: t";
+        assert_eq!(judge(title, both, &[], &paths), Verdict::Named);
+        assert_eq!(judge(title, "", &[both], &paths), Verdict::Named);
         assert!(matches!(
-            judge(t, "Exempt: guidance", &[], &p),
+            judge(title, "Exempt: guidance", &[], &paths),
             Verdict::Exempt(_)
         ));
     }
 }
 
 fn run(args: &[&str], stdin: Option<&str>) -> (i32, String, String) {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_greenbelay"));
-    c.arg("change-cause")
+    let mut command = Command::new(env!("CARGO_BIN_EXE_greenbelay"));
+    command
+        .arg("change-cause")
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    c.stdin(if stdin.is_some() {
+    command.stdin(if stdin.is_some() {
         Stdio::piped()
     } else {
         Stdio::null()
     });
-    let mut child = c.spawn().expect("spawn");
+    let mut child = command.spawn().expect("spawn");
     if let Some(s) = stdin {
         child.stdin.take().unwrap().write_all(s.as_bytes()).unwrap();
     }
-    let o = child.wait_with_output().expect("wait");
+    let output = child.wait_with_output().expect("wait");
     (
-        o.status.code().expect("exit code"),
-        String::from_utf8_lossy(&o.stdout).into_owned(),
-        String::from_utf8_lossy(&o.stderr).into_owned(),
+        output.status.code().expect("exit code"),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
     )
 }
 
@@ -118,8 +129,8 @@ const HOOK: &str = "crates/greenbelay-guard/src/rules/pipe_to_tail.rs";
 
 #[test]
 fn exit_codes_through_the_binary() {
-    let (c, out, err) = run(&["--title", "fix: x", "--path", HOOK], None);
-    assert_eq!(c, 1);
+    let (code, out, err) = run(&["--title", "fix: x", "--path", HOOK], None);
+    assert_eq!(code, 1);
     assert!(out.is_empty());
     assert!(
         err.contains("Cause:") && err.contains("Target:") && err.contains(HOOK),
@@ -127,13 +138,16 @@ fn exit_codes_through_the_binary() {
     );
     assert!(err.contains("Then rerun:"), "{err}");
 
-    let (c, out, _) = run(
+    let (code, out, _) = run(
         &["--title", "fix: x", "--path", HOOK, "--body-file", "-"],
         Some("Cause: a\nTarget: b\n"),
     );
-    assert_eq!((c, out.trim()), (0, "greenbelay: change-cause: ok (named)"));
+    assert_eq!(
+        (code, out.trim()),
+        (0, "greenbelay: change-cause: ok (named)")
+    );
 
-    let (c, out, _) = run(
+    let (code, out, _) = run(
         &[
             "--title",
             "fix: x",
@@ -145,18 +159,18 @@ fn exit_codes_through_the_binary() {
         ],
         Some("Exempt: a rename"),
     );
-    assert_eq!(c, 0);
-    let v: Value = serde_json::from_str(&out).expect("json on stdout");
+    assert_eq!(code, 0);
+    let json: Value = serde_json::from_str(&out).expect("json on stdout");
     assert_eq!(
-        (v["verdict"].as_str(), v["exempt_reason"].as_str()),
+        (json["verdict"].as_str(), json["exempt_reason"].as_str()),
         (Some("exempt"), Some("a rename"))
     );
 
-    let (c, out, _) = run(
+    let (code, out, _) = run(
         &["--title", "fix: x", "--path", "src/main.rs", "--quiet"],
         None,
     );
-    assert_eq!((c, out.as_str()), (0, ""));
+    assert_eq!((code, out.as_str()), (0, ""));
 
     // Usage: no title; --base with --path; no paths.
     for args in [
@@ -175,7 +189,7 @@ fn exit_codes_through_the_binary() {
         assert_eq!(run(args, None).0, 2, "{args:?}");
     }
     // An unreadable body is an I/O failure, never 0.
-    let (c, _, err) = run(
+    let (code, _, err) = run(
         &[
             "--title",
             "fix: x",
@@ -186,7 +200,7 @@ fn exit_codes_through_the_binary() {
         ],
         None,
     );
-    assert_eq!(c, 3);
+    assert_eq!(code, 3);
     assert!(err.contains("error:"), "{err}");
 }
 

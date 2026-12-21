@@ -205,13 +205,30 @@ struct Opts {
     quiet: bool,
 }
 
+/// Where standard input comes from: a terminal cannot supply a body.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stdin {
+    Terminal,
+    Piped,
+}
+
+impl Stdin {
+    fn of_process() -> Stdin {
+        if std::io::stdin().is_terminal() {
+            Stdin::Terminal
+        } else {
+            Stdin::Piped
+        }
+    }
+}
+
 /// What the arguments ask for.
 enum Parsed {
     Help,
     Run(Opts),
 }
 
-fn parse(args: &[OsString], stdin_is_terminal: bool) -> Result<Parsed, String> {
+fn parse(args: &[OsString], stdin: Stdin) -> Result<Parsed, String> {
     let mut title = None;
     let mut opts = Opts {
         title: String::new(),
@@ -251,6 +268,9 @@ fn parse(args: &[OsString], stdin_is_terminal: bool) -> Result<Parsed, String> {
             "--base" => opts.base = Some(value("--base")?),
             "--path" => opts.paths.push(value("--path")?),
             "--plan-file" => opts.plan_files.push(value("--plan-file")?),
+            "--json" | "--quiet" if inline.is_some() => {
+                return Err(format!("{name} takes no value"));
+            }
             "--json" => opts.json = true,
             "--quiet" => opts.quiet = true,
             other => return Err(format!("unknown argument `{other}`")),
@@ -270,7 +290,7 @@ fn parse(args: &[OsString], stdin_is_terminal: bool) -> Result<Parsed, String> {
     if opts.base.is_none() && opts.paths.is_empty() {
         return Err("name the changed paths: --base <ref> or --path <path>".into());
     }
-    if opts.body_file.as_deref() == Some("-") && stdin_is_terminal {
+    if opts.body_file.as_deref() == Some("-") && stdin == Stdin::Terminal {
         return Err(
             "--body-file - needs a piped body; give --body-file <file> or pipe it in".into(),
         );
@@ -357,9 +377,9 @@ pub fn run(args: &[OsString]) -> ExitCode {
 
 fn run_checked(args: &[OsString]) -> Result<ExitCode, String> {
     let bin = greenbelay_guard::bin!();
-    let opts = match parse(args, std::io::stdin().is_terminal()) {
+    let opts = match parse(args, Stdin::of_process()) {
         Ok(Parsed::Help) => {
-            print!("{USAGE}");
+            out_line(&mut std::io::stdout(), USAGE.trim_end())?;
             return Ok(ExitCode::SUCCESS);
         }
         Ok(Parsed::Run(opts)) => opts,
@@ -422,24 +442,25 @@ fn run_checked(args: &[OsString]) -> Result<ExitCode, String> {
         }
     }
     if let Verdict::Refused(missing) = &verdict {
-        out_line(
+        let _ = out_line(
             &mut stderr,
             &format!(
-                "{bin}: change-cause: refused: a fix touches the harness; missing {}\n(ADR-0079, docs/change-cause.md)",
+                "{bin}: change-cause: refused: a fix touches the harness\nand misses {} (ADR-0079, docs/change-cause.md)",
                 missing.join(" ")
             ),
-        )?;
+        ); // the refusal exits 1 even when stderr is closed
         for path in matched.iter().take(5) {
-            out_line(&mut stderr, &format!("  {path}"))?;
+            let _ = out_line(&mut stderr, &format!("  {path}")); // the refusal exits 1 even when stderr is closed
         }
         if matched.len() > 5 {
-            out_line(&mut stderr, &format!("  +{} more", matched.len() - 5))?;
+            let _ = out_line(&mut stderr, &format!("  +{} more", matched.len() - 5));
+            // the refusal exits 1 even when stderr is closed
         }
-        out_line(
+        let _ = out_line(
             &mut stderr,
             "Add to the PR body or the plan:\n  Cause: <the cause, as its owner spells it: a rule name>\n  Target: <its count, and what it should fall to>\nor, for another reason:\n  Exempt: <reason>",
-        )?;
-        out_line(&mut stderr, &format!("Then rerun: {}", rerun(&opts)))?;
+        ); // the refusal exits 1 even when stderr is closed
+        let _ = out_line(&mut stderr, &format!("Then rerun: {}", rerun(&opts))); // the refusal exits 1 even when stderr is closed
         return Ok(ExitCode::from(1));
     }
     Ok(ExitCode::SUCCESS)
@@ -567,15 +588,20 @@ mod tests {
 
     #[test]
     fn long_options_take_an_equals_and_help_is_not_a_value() {
-        let Ok(Parsed::Run(opts)) = parse(&words(&["--title=fix: x", "--path=a"]), false) else {
+        let Ok(Parsed::Run(opts)) = parse(&words(&["--title=fix: x", "--path=a"]), Stdin::Piped)
+        else {
             panic!("--name=value parses");
         };
         assert_eq!((opts.title.as_str(), opts.paths.len()), ("fix: x", 1));
-        let Ok(Parsed::Run(opts)) = parse(&words(&["--title", "-h", "--path", "a"]), false) else {
+        let Ok(Parsed::Run(opts)) = parse(&words(&["--title", "-h", "--path", "a"]), Stdin::Piped)
+        else {
             panic!("-h after --title is its value");
         };
         assert_eq!(opts.title, "-h");
-        assert!(matches!(parse(&words(&["-h"]), false), Ok(Parsed::Help)));
+        assert!(matches!(
+            parse(&words(&["-h"]), Stdin::Piped),
+            Ok(Parsed::Help)
+        ));
     }
 
     #[test]
@@ -588,7 +614,7 @@ mod tests {
             &["--title", "t", "--path", "a", "--body-file", "-"],
         ] {
             // A terminal stdin makes `--body-file -` a usage error.
-            assert!(parse(&words(args), true).is_err(), "{args:?}");
+            assert!(parse(&words(args), Stdin::Terminal).is_err(), "{args:?}");
         }
     }
 
