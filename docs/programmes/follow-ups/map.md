@@ -83,6 +83,8 @@ Reached when no ticket here is open.
   nothing, and a stalled release is [t47](t47-release-reruns-unacquired-macos.md) (#492).
 
 ## Handoff
+2026-12-21: t86 closed (#594): `greenbelay change-cause` refuses a harness `fix` naming no `Cause:`/`Target:` and no `Exempt:`; over 112 fix PRs it refuses 31, 2 false positives (6%). Not wired into a gate yet. Filed t91 (confirm the false-positive share on a fresh sample, then wire the check into a gate or CI with a monthly recount, `afk`) and t92 (share one harness-path matcher with `implementation_review` and `agent_guidance_written`, `afk`). Nothing in Not yet specified or Out of scope changed.
+
 2026-12-21: t85 closed (#591): `pnpm-store-prune` reads the string after `-c` or a short-option cluster holding `c` (`bash -lc`, `zsh -ic`); a cluster without `c` reads none, with four corpus cases. Filed t90 (read `bash -cO <value> '…'` strings, where a value-taking option inside the cluster makes the next word the script, `afk`), the known miss t85 pinned. Nothing in Not yet specified or Out of scope changed.
 
 2026-12-21: t84 closed (#590): the beacon and lock wait tests release on a channel signal and wait up to a generous bound, with a per-test directory and an unlock by name before the retake; no test times the real 200 ms `LOCK_WAIT` any more, by plan. Filed t89 (steady the macOS flake in `home_print::tests::anything_else_in_a_git_config_is_unexplained`, seen on #590, `afk`). Nothing in Not yet specified or Out of scope changed.
