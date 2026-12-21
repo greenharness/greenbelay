@@ -43,6 +43,7 @@ pub mod output_audit;
 pub mod owner;
 pub mod page_open;
 pub mod payload;
+pub mod plan_root;
 pub mod publish_cmd;
 pub mod push_record;
 pub mod push_target;

@@ -11,6 +11,8 @@
 //! scanned for the adjacent pair `store`, `prune`.
 
 use crate::rules::{Evidence, Examine, Finding, Input, Rewrite, Rule, Stance, Trend};
+use std::path::Path;
+
 use crate::shell::{lex_unhidden, Parsed, Simple, SHELLS};
 
 pub const RULE: Rule = Rule {
@@ -56,10 +58,70 @@ const VALUED: &[&str] = &[
 /// How deep a `bash -c '…'` string is read for a nested command.
 const NESTING: usize = 3;
 
-const REMEDY: &str = "`pnpm store status` and `pnpm store path` are safe. \
-    For a store already damaged, from the greenrack checkout run \
-    `node scripts/pnpm-store-heal.mjs --check` to report it, then the same \
-    command without `--check` to repair it.";
+const SAFE: &str = "`pnpm store status` and `pnpm store path` are safe.";
+const SCRIPT: &str = "scripts/pnpm-store-heal.mjs";
+const CONFIG_LINE: &str =
+    "git config --global greenbelay.plan-review.greenrack.path <absolute-path-to-greenrack>";
+
+/// `s` as one shell word: bare when it holds only `[A-Za-z0-9_./-]`, else in
+/// single quotes with `'` written as `'\''`.
+fn shell_word(s: &str) -> String {
+    if !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-'))
+    {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+/// The advice, given the directory the plan root puts `greenrack` in. The
+/// heal script is named by absolute path only when it exists there and the
+/// path is valid UTF-8 without a newline; any other case gives the
+/// unresolved text, which names the directory tried and how to set it.
+fn remedy_for(root: Option<&Path>) -> String {
+    let dir = root.map(|r| crate::plan_root::locate(r, "greenrack"));
+    remedy_at(dir.as_deref())
+}
+
+fn remedy_at(dir: Option<&Path>) -> String {
+    let script = dir.map(|d| d.join(SCRIPT));
+    let named = script
+        .as_deref()
+        .filter(|s| s.is_file())
+        .and_then(Path::to_str)
+        .filter(|s| !s.contains('\n'));
+    match named {
+        Some(path) => {
+            let path = shell_word(path);
+            format!(
+                "{SAFE} For a store already damaged, run:\n  \
+                 (dry run) node {path} --check\n  \
+                 (apply)   node {path}"
+            )
+        }
+        None => {
+            let tried = dir
+                .and_then(Path::to_str)
+                .filter(|d| !d.contains('\n'))
+                .map(|d| format!(" (looked in {d}, no {SCRIPT})"))
+                .unwrap_or_default();
+            format!(
+                "{SAFE} For a store already damaged, run the greenrack checkout's \
+                 `{SCRIPT} --check` to report it, then the same without `--check` \
+                 to repair it. The greenrack checkout was not found{tried}; set its \
+                 location with:\n  {CONFIG_LINE}"
+            )
+        }
+    }
+}
+
+/// Resolved only once the rule has matched, from the session's working
+/// directory; any failure gives the unresolved text.
+fn remedy() -> String {
+    remedy_for(crate::plan_root::root().as_deref())
+}
 
 fn examine(input: &Input) -> Option<Finding> {
     // The legacy reading hides a `bash -c` pipeline; this rule reads the string.
@@ -95,7 +157,7 @@ fn examine_at(
                          store copy that way, so `pnpm install --offline` then fails \
                          for every repository sharing the store."
                     .to_string(),
-                remedy: REMEDY.to_string(),
+                remedy: remedy(),
                 span,
             });
         }
@@ -208,11 +270,75 @@ mod tests {
         }
     }
 
+    fn tmp(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("gb-pnpm-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d); // a leftover of an earlier run, or none
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn with_script(dir: &std::path::Path) {
+        std::fs::create_dir_all(dir.join("scripts")).unwrap();
+        std::fs::write(dir.join(SCRIPT), "").unwrap();
+    }
+
     #[test]
     fn the_advice_names_the_safe_commands_and_the_heal_script() {
         let f = run("pnpm store prune").unwrap();
         assert!(f.remedy.contains("pnpm store status"));
-        assert!(f.remedy.contains("pnpm-store-heal.mjs --check"));
+        assert!(f.remedy.contains("pnpm-store-heal.mjs"));
         assert!(f.reason.contains("--offline"));
+    }
+
+    #[test]
+    fn a_resolved_greenrack_gives_an_absolute_path_for_both_commands() {
+        let root = tmp("plain");
+        with_script(&root.join("greenrack"));
+        let r = remedy_for(Some(&root));
+        let script = root.join("greenrack").join(SCRIPT);
+        let script = script.to_str().unwrap();
+        assert!(
+            r.contains(&format!("(dry run) node {script} --check\n")),
+            "{r}"
+        );
+        assert!(r.contains(&format!("(apply)   node {script}")), "{r}");
+        assert!(!r.contains("from the greenrack checkout"), "{r}");
+        let _ = std::fs::remove_dir_all(&root); // scratch under the temp dir
+    }
+
+    #[test]
+    fn a_path_with_a_space_or_a_quote_is_quoted_for_the_shell() {
+        let root = tmp("quote");
+        let odd = root.join("my dir's");
+        with_script(&odd.join("greenrack"));
+        let r = remedy_for(Some(&odd));
+        let script = odd.join("greenrack").join(SCRIPT);
+        let word = shell_word(script.to_str().unwrap());
+        assert!(word.starts_with('\'') && word.contains("'\\''"), "{word}");
+        assert!(r.contains(&format!("node {word} --check")), "{r}");
+        assert_eq!(shell_word("/a/b-c_d.mjs"), "/a/b-c_d.mjs");
+        let _ = std::fs::remove_dir_all(&root); // scratch under the temp dir
+    }
+
+    #[test]
+    fn without_the_script_the_advice_says_where_it_looked_and_how_to_set_it() {
+        let root = tmp("absent");
+        std::fs::create_dir_all(root.join("greenrack")).unwrap();
+        for r in [remedy_for(Some(&root)), remedy_for(None)] {
+            assert!(r.contains(CONFIG_LINE), "{r}");
+            assert!(r.contains("pnpm-store-heal.mjs --check"), "{r}");
+            assert!(!r.contains("(dry run)"), "{r}");
+        }
+        assert!(remedy_for(Some(&root)).contains("looked in"));
+        // A file where the root directory is expected.
+        let file = root.join("afile");
+        std::fs::write(&file, "").unwrap();
+        assert!(remedy_for(Some(&file)).contains(CONFIG_LINE));
+        let _ = std::fs::remove_dir_all(&root); // scratch under the temp dir
+    }
+
+    #[test]
+    fn a_command_that_is_not_a_prune_does_not_fire() {
+        assert!(run("pnpm store status").is_none());
     }
 }
