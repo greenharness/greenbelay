@@ -63,14 +63,25 @@ const SCRIPT: &str = "scripts/pnpm-store-heal.mjs";
 const CONFIG_LINE: &str =
     "git config --global greenbelay.plan-review.greenrack.path <absolute-path-to-greenrack>";
 
-/// `s` as one shell word: bare when it holds only `[A-Za-z0-9_./-]`, else in
-/// single quotes with `'` written as `'\''`.
+/// `s` as one shell word for the host's shell.
 fn shell_word(s: &str) -> String {
-    if !s.is_empty()
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-'))
-    {
+    quote_word(s, cfg!(windows))
+}
+
+/// `s` as one shell word. POSIX: bare when it holds only `[A-Za-z0-9_./-]`,
+/// else in single quotes with `'` written as `'\''`. Windows (cmd and
+/// PowerShell, which do not read single quotes): bare when it holds only
+/// `[A-Za-z0-9_./\\:-]`, else in double quotes with `"` doubled.
+fn quote_word(s: &str, windows: bool) -> String {
+    let plain = |c: char| {
+        c.is_ascii_alphanumeric()
+            || matches!(c, '_' | '.' | '/' | '-')
+            || (windows && matches!(c, '\\' | ':'))
+    };
+    if !s.is_empty() && s.chars().all(plain) {
         s.to_string()
+    } else if windows {
+        format!("\"{}\"", s.replace('"', "\"\""))
     } else {
         format!("'{}'", s.replace('\'', "'\\''"))
     }
@@ -328,10 +339,25 @@ mod tests {
         let r = remedy_at(Some(&odd.join("greenrack")));
         let script = odd.join("greenrack").join(SCRIPT);
         let word = shell_word(script.to_str().unwrap());
-        assert!(word.starts_with('\'') && word.contains("'\\''"), "{word}");
+        if cfg!(windows) {
+            assert!(word.starts_with('"'), "{word}");
+        } else {
+            assert!(word.starts_with('\'') && word.contains("'\\''"), "{word}");
+        }
         assert!(r.contains(&format!("node {word} --check")), "{r}");
         assert_eq!(shell_word("/a/b-c_d.mjs"), "/a/b-c_d.mjs");
         let _ = std::fs::remove_dir_all(&root); // scratch under the temp dir
+    }
+
+    #[test]
+    fn a_windows_path_is_double_quoted_and_a_posix_one_single_quoted() {
+        let p = r#"C:\my dir\it's "x"\heal.mjs"#;
+        assert_eq!(quote_word(p, true), r#""C:\my dir\it's ""x""\heal.mjs""#);
+        assert_eq!(quote_word(p, false), r#"'C:\my dir\it'\''s "x"\heal.mjs'"#);
+        assert_eq!(quote_word(r"C:\a\b-c.mjs", true), r"C:\a\b-c.mjs");
+        assert_eq!(quote_word("/a/b-c_d.mjs", true), "/a/b-c_d.mjs");
+        assert_eq!(quote_word("/a b", false), "'/a b'");
+        assert_eq!(quote_word("", true), "\"\"");
     }
 
     #[test]

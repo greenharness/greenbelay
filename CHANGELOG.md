@@ -7,6 +7,8 @@ minor: `greenbelay output-audit --fingerprint FILE [--rebaseline]` records the c
 
 patch: the `pnpm-store-prune` advice names the heal script by absolute path (`node <greenrack>/scripts/pnpm-store-heal.mjs --check`, then without `--check`), resolved as plan review resolves `repos=` names (`greenbelay.plan-review.greenrack.path`, else `<plan root>/greenrack`), shell-quoted, and only when the script exists; otherwise it says where it looked and the `git config --global greenbelay.plan-review.greenrack.path` line to set (follow-ups t82). The plan-root resolver moved into `greenbelay-guard::plan_root`; `plan_review` re-exports it.
 
+patch: on Windows the `pnpm-store-prune` advice quotes the heal-script path in double quotes (`"` doubled), which cmd and PowerShell read; macOS and Linux keep the single-quote form (follow-ups t88).
+
 patch: the session notice keeps five lines of `greenspotter size summary` (the shell line made it five) and ends with `… N more line(s) not shown` when it cut any (follow-ups f313).
 
 patch: the push check takes a branch's code-review requirements from the plans whose front-matter `branch:` names it, not from every plan it edits, so a front-matter rename in an unrelated plan owes none of that plan's reviews (follow-ups f298); with no plan naming the branch, or a destination outside `refs/heads/`, every changed plan still counts. Skipped plans are journalled as `push-plans-narrowed`. A digest carried from before this change fails to match once.
