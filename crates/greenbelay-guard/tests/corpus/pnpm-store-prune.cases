@@ -18,3 +18,12 @@ nomatch	pnpm store prune --help
 nomatch	pnpm exec store prune
 nomatch	pnpm store add prune
 nomatch	pnpm store prune -h
+match	corepack pnpm@9 store prune
+match	pnpm store --store-dir X prune
+match	pnpm -C run store prune
+match	pnpm --dir exec store prune
+match	env pnpm store prune
+match	sudo pnpm store prune
+match	bash -c 'pnpm store prune'
+nomatch	pnpm add store prune
+nomatch	bash -c 'echo pnpm store prune'

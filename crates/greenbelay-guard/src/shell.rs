@@ -503,6 +503,17 @@ impl Build {
 
 /// Read a shell command into clauses.
 pub fn lex(src: &str) -> Parsed {
+    lex_with(src, true)
+}
+
+/// [`lex`] without hiding pipelines that run a command string or `xargs`: their
+/// clauses stay readable and carry no `opaque` mark. For a rule that reads such
+/// a string itself (`bash -c 'pnpm store prune'`); any other caller wants [`lex`].
+pub fn lex_unhidden(src: &str) -> Parsed {
+    lex_with(src, false)
+}
+
+fn lex_with(src: &str, hide: bool) -> Parsed {
     if src.len() > MAX_SRC {
         return Parsed::Opaque(Opaque::TooLong);
     }
@@ -876,7 +887,11 @@ pub fn lex(src: &str) -> Parsed {
             return Parsed::Opaque(Opaque::IndirectExecution(why));
         }
     }
-    let mut parsed = hide_forking_pipelines(out);
+    let mut parsed = if hide {
+        hide_forking_pipelines(out)
+    } else {
+        Parsed::Clear(out)
+    };
     if let Parsed::Clear(clauses) = &mut parsed {
         for (opener, inner) in subs {
             read_substitution(src, opener, inner, clauses);
