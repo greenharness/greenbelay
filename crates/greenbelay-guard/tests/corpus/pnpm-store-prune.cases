@@ -31,4 +31,5 @@ match	bash -lc 'pnpm store prune'
 match	zsh -ic 'pnpm store prune'
 nomatch	bash -l 'pnpm store prune'
 nomatch	bash -lc 'echo pnpm store prune'
+# known miss, pinned: see holds-until on is_c_option; a fix flips this to match
 nomatch	bash -cO extglob 'pnpm store prune'
