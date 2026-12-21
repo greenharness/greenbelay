@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit 39899b2e3db26ae3d37b0b72d85ef05fed1c046a
+tree 37f1cd3cb3140a70aa03704f51f05cec5f98089d
+canon 9b044ff89c61cda46e6d4cecc9e48ff385fef07b
+patch 2300d91e5ee5af26a22ad0181373edce0dabc77c
+plan docs/plans/2026-12-21-steady-home-print-git-config-flake.md 99b5c7798805f4158d1f7b2a38c641d3f3fb9331c7c657e266ffbc02f5c6ad9b
+review reviewed c6eb6d0b3d1cd9c79d7dc53cae378530df57e5b63a9f2e9662b1e87662340483
+preview not-required
+producer greenbelay 6.35.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAU1/avl7dKVZSVQP39aqQmScuJ1+oOuRDNE1pjubm5a
+TbJc/GGx99gLkd3lAWwGFA381IUvNHkypT3qtga6ZHBg==
+-----END SSH SIGNATURE-----
