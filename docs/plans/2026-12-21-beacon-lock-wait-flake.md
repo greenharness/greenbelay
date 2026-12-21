@@ -26,5 +26,7 @@ independent of scheduler timing without weakening what they check.
 3. Run each test 200 times; `cargo test --workspace`.
 
 ## Verification
-Observed: 200 runs of both lock tests, 0 failures; `cargo test -p
+Observed: 200 runs of the three changed tests (`a_lock_released_within…`,
+`a_held_lock_drops_the_beacon…`, `a_held_lock_times_out…`; the filter `a_held_lock_`
+also matched two others), 0 failures; `cargo test -p
 greenbelay-guard` ok. The workspace run exceeds the local 10-minute cap; CI runs it.

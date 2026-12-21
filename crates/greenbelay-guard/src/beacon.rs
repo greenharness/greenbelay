@@ -958,6 +958,8 @@ mod tests {
     #[test]
     fn a_held_lock_drops_the_beacon_and_a_released_one_does_not() {
         let dir = scratch("lock");
+        // Calls `append_line_within`, not `append_line`: no test times the real
+        // `LOCK_WAIT` any more (plan t84, a deliberate trade).
         let lock = crate::lock::lock_within(&dir.join(LOCK_FILE), std::time::Duration::ZERO)
             .unwrap()
             .expect("the lock is free");
