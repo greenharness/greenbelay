@@ -4439,6 +4439,14 @@ mod size_summary_tests {
     }
 
     #[test]
+    fn one_cut_line_is_marked_in_the_singular_count() {
+        assert_eq!(
+            summary_lines("1\n2\n3\n4\n5\n6\n").as_deref(),
+            Some("1\n2\n3\n4\n5\n… 1 more line(s) not shown; run `greenspotter size summary`")
+        );
+    }
+
+    #[test]
     fn a_long_line_is_cut_with_an_ellipsis() {
         let cut = summary_lines(&"y".repeat(201)).expect("a line");
         assert_eq!(cut, format!("{}…", "y".repeat(200)));
