@@ -108,6 +108,7 @@ usage: ",
   demote <rule>         back to observing, no questions asked
   mine [flags]          shapes the model got wrong that no rule names yet
   output-audit --since <UTC> --until <UTC> [--json]
+                        [--fingerprint FILE [--rebaseline]]
                         where tool output went in a window, by kind of call
   size-evidence [--days <n>] [--relay-dir <dir>]
                         clear-at-boundary size decisions of the last n days
@@ -1704,6 +1705,7 @@ usage: ",
     greenbelay_guard::bin!(),
     " output-audit --since <UTC> --until <UTC>
                                 [--transcripts <dir>]... [--json]
+                                [--fingerprint FILE [--rebaseline]]
 
 Where tool output went: the bytes tool results put into session context in
 the window [since, until), by kind of call (ci-log-failed, ci-log,
@@ -1732,10 +1734,20 @@ result text beyond program names.
   --transcripts     a transcript root (repeatable; default: the Claude
                     config directory's projects/)
   --json            the aggregate as JSON, exact integers
+  --fingerprint FILE
+                    record the counting recipe (the classifier's answers,
+                    the thresholds, the window rule) in FILE and refuse a
+                    run whose recipe differs: weeks counted by different
+                    builds are not comparable. One line on stderr says
+                    what was recorded; the JSON gains a `fingerprint` key
+  --rebaseline      with --fingerprint: accept a changed recipe, keeping
+                    both on record
 
 Exit 0, also when some files could not be read (the coverage line and the
-JSON `coverage.complete` say so); 1 when the transcripts cannot be found;
-2 on a usage error.
+JSON `coverage.complete` say so); 1 when the transcripts cannot be found,
+FILE is damaged or cannot be written (the audit is still printed in the
+last case); 2 on a usage error; 3 when the recipe differs from FILE's
+(nothing printed on stdout, nothing written).
 "
 );
 
@@ -1879,6 +1891,7 @@ fn run_size_replay(args: &[OsString]) -> ExitCode {
 
 fn run_output_audit(args: &[OsString]) -> ExitCode {
     use greenbelay_guard::output_audit::{self, Instant, Window};
+    use greenbelay_guard::output_fingerprint;
     let args: Vec<String> = args
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
@@ -1892,6 +1905,7 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
         ExitCode::from(2)
     };
     let (mut since, mut until, mut roots, mut as_json) = (None, None, Vec::new(), false);
+    let (mut fingerprint, mut rebaseline) = (None::<std::path::PathBuf>, false);
     let mut words = args.iter();
     while let Some(word) = words.next() {
         if word == "--" {
@@ -1912,7 +1926,17 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
             as_json = true;
             continue;
         }
-        if !matches!(flag, "--since" | "--until" | "--transcripts") {
+        if flag == "--rebaseline" {
+            if attached.is_some() {
+                return usage("--rebaseline takes no value");
+            }
+            rebaseline = true;
+            continue;
+        }
+        if !matches!(
+            flag,
+            "--since" | "--until" | "--transcripts" | "--fingerprint"
+        ) {
             return usage(&format!("unknown argument `{word}`"));
         }
         let Some(value) = attached.or_else(|| words.next().cloned()) else {
@@ -1920,6 +1944,14 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
         };
         if flag == "--transcripts" {
             roots.push(std::path::PathBuf::from(value));
+            continue;
+        }
+        if flag == "--fingerprint" {
+            if fingerprint.is_some() {
+                // A recorder that writes a file never picks one silently.
+                return usage("--fingerprint is given once");
+            }
+            fingerprint = Some(std::path::PathBuf::from(value));
             continue;
         }
         let Some(at) = Instant::parse(&value) else {
@@ -1939,6 +1971,9 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
     if since >= until {
         return usage("--since must be before --until");
     }
+    if rebaseline && fingerprint.is_none() {
+        return usage("--rebaseline needs --fingerprint FILE");
+    }
     let roots = match transcript::roots(&roots) {
         Ok(r) => r,
         Err(e) => {
@@ -1947,13 +1982,133 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
         }
     };
     let window = Window { since, until };
-    let audit = output_audit::audit(&roots, &window);
-    if as_json {
-        println!("{}", audit.to_json(&window));
+    // The recipe is judged before the audit runs: a refusal prints nothing
+    // on stdout and writes nothing.
+    let rerun = |extra: &str| {
+        let mut words = vec![format!("{BIN} output-audit")];
+        words.extend(
+            args.iter()
+                .filter(|a| a.as_str() != "--rebaseline")
+                .map(|a| output_fingerprint::shell_quote(a)),
+        );
+        if !extra.is_empty() {
+            words.push(extra.to_string());
+        }
+        words.join(" ")
+    };
+    let on_change = if rebaseline {
+        output_fingerprint::OnChange::Rebaseline
     } else {
-        print!("{}", output_audit_text(&audit, &window));
+        output_fingerprint::OnChange::Refuse
+    };
+    let planned = match &fingerprint {
+        None => None,
+        Some(path) => {
+            match output_fingerprint::plan(path, output_fingerprint::recipe(), on_change) {
+                Ok(plan) => Some(plan),
+                Err(output_fingerprint::Error::Refused { changes, old, new }) => {
+                    eprint!(
+                        "{BIN}: output-audit: {}",
+                        output_fingerprint::refusal_text(
+                            path,
+                            &changes,
+                            &old,
+                            &new,
+                            &rerun("--rebaseline")
+                        )
+                    );
+                    return ExitCode::from(3);
+                }
+                Err(output_fingerprint::Error::Damaged(why)) => {
+                    eprintln!(
+                        "{BIN}: output-audit: fingerprint {}: {why}; to start a new baseline \
+                         (this discards the recorded runs): rm {} && {}",
+                        path.display(),
+                        output_fingerprint::shell_quote(&path.to_string_lossy()),
+                        rerun("")
+                    );
+                    return ExitCode::from(1);
+                }
+                Err(output_fingerprint::Error::Unreadable(why)) => {
+                    eprintln!("{BIN}: output-audit: fingerprint {}: {why}", path.display());
+                    return ExitCode::from(1);
+                }
+            }
+        }
+    };
+    let audit = output_audit::audit(&roots, &window);
+    // Recorded before printing, so the JSON can say what happened; the audit
+    // itself is printed whatever the write did.
+    let mut recorded = None;
+    let mut failed = false;
+    if let Some(plan) = planned {
+        let path = plan.path().to_path_buf();
+        let fp = plan.fingerprint().to_string();
+        let coverage = serde_json::json!({
+            "since": window.since.as_str(), "until": window.until.as_str(),
+            "complete": audit.coverage.complete(),
+            "files_scanned": audit.coverage.files_scanned,
+            "sessions": audit.sessions,
+        });
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let (status, note) = match plan.write(coverage, &output_fingerprint::iso(now)) {
+            Ok(output_fingerprint::Outcome::Baseline) => {
+                ("baseline", "baseline written".to_string())
+            }
+            Ok(output_fingerprint::Outcome::Recorded(n)) => {
+                ("recorded", format!("recorded run {n}"))
+            }
+            Ok(output_fingerprint::Outcome::Rebaselined(n, keys)) => (
+                "rebaselined",
+                format!(
+                    "rebaselined (run {n}; changed: {}); both recipes kept",
+                    keys.join(", ")
+                ),
+            ),
+            Err(why) => {
+                failed = true;
+                (
+                    "write-failed",
+                    format!("not recorded ({why}); the audit above is complete"),
+                )
+            }
+        };
+        eprintln!(
+            "{BIN}: output-audit: fingerprint {}: {note}",
+            path.display()
+        );
+        recorded = Some(serde_json::json!({
+            "path": path.to_string_lossy(), "status": status, "fingerprint": fp,
+        }));
     }
-    ExitCode::SUCCESS
+    let text = if as_json {
+        let mut json = audit.to_json(&window);
+        if let (Some(extra), Some(map)) = (recorded, json.as_object_mut()) {
+            map.insert("fingerprint".to_string(), extra);
+        }
+        format!("{json}\n")
+    } else {
+        output_audit_text(&audit, &window)
+    };
+    use std::io::Write as _;
+    let mut stdout = std::io::stdout().lock();
+    // A closed reader (`| head`) is not an error; any other failure is.
+    if let Err(e) = stdout
+        .write_all(text.as_bytes())
+        .and_then(|()| stdout.flush())
+    {
+        if e.kind() != std::io::ErrorKind::BrokenPipe {
+            eprintln!("{BIN}: output-audit: cannot write the audit: {e}");
+            return ExitCode::from(1);
+        }
+    }
+    if failed {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
 /// A count a person reads at a glance: 812, 4.5K, 27.4M, 12.3G.
