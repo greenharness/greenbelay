@@ -84,6 +84,8 @@ Reached when no ticket here is open.
 
 ## Handoff
 
+2026-12-21: t81 closed (#580): `pnpm-store-prune` reads pnpm's own command line (global options and their values skipped, `corepack pnpm@<v>`, `env`/`sudo` peeled, `bash -c` strings read), with a corpus case per listed form. Filed t84 (the macOS flake in the beacon lock-wait test, seen on #569 and #580, `afk`) and t85 (read `bash -lc`/`-ic` strings in the rule, `afk`). Renumbered the colliding harness-change tickets t80 and t81 to t86 and t87, as `relais programme check` asked, and pointed t83 at the new names. Nothing in Not yet specified or Out of scope changed.
+
 2026-12-21: t79 closed (#576): rule `pnpm-store-prune` (observe, max deny, irreversible) refuses a manual `pnpm store prune`. Filed t80 (graduate it to `deny` after its observe period, `afk`), t81 (matcher precision for the five low review findings left unfixed, `afk`), and t82 (the advice names greenrack's heal script by a path that resolves from any repository, `afk`). Nothing in Not yet specified or Out of scope changed.
 
 2026-12-20: filed t79 (a rule that refuses `pnpm store prune`, `afk`), moved from greenrack f460, whose repos name only greenrack. Open and blocked by nothing.
