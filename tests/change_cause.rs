@@ -55,6 +55,11 @@ fn every_row_gets_its_hand_labelled_verdict() {
     // 112 fix PRs: 31 touch a harness part and none names a cause.
     assert_eq!(counts.get("refused"), Some(&31));
     assert_eq!(counts.get("not-harness"), Some(&81));
+    assert_eq!(
+        counts.get("exempt-by-type"),
+        None,
+        "the fixture holds fixes only"
+    );
     assert_eq!(counts.values().sum::<usize>(), 112);
 }
 
@@ -200,7 +205,7 @@ fn git(dir: &std::path::Path, args: &[&str]) {
 #[test]
 fn base_reads_the_diff_and_fails_closed() {
     let dir = std::env::temp_dir().join(format!("greenbelay-cc-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir); // absent on a first run
     std::fs::create_dir_all(dir.join("hooks")).unwrap();
     git(&dir, &["init", "-q", "-b", "main"]);
     for a in [
@@ -211,6 +216,8 @@ fn base_reads_the_diff_and_fails_closed() {
         git(&dir, &a);
     }
     std::fs::write(dir.join("hooks/pre.sh"), "echo 1\n").unwrap();
+    std::fs::create_dir_all(dir.join("docs/plans")).unwrap();
+    std::fs::write(dir.join("docs/plans/gone.md"), "old\n").unwrap();
     git(&dir, &["add", "."]);
     git(&dir, &["commit", "-q", "-m", "init", "--no-verify"]);
     git(&dir, &["checkout", "-q", "-b", "work"]);
@@ -218,6 +225,8 @@ fn base_reads_the_diff_and_fails_closed() {
     // and a newline in a path does not split it.
     std::fs::rename(dir.join("hooks/pre.sh"), dir.join("moved.sh")).unwrap();
     std::fs::write(dir.join("odd\nname"), "x").unwrap();
+    std::fs::remove_file(dir.join("docs/plans/gone.md")).unwrap();
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-q", "-m", "work", "--no-verify"]);
     let bin = env!("CARGO_BIN_EXE_greenbelay");
@@ -241,6 +250,26 @@ fn base_reads_the_diff_and_fails_closed() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    // A plan landed by the change names the labels: read from a subdirectory
+    // (git lists root-relative paths), and the deleted plan is not read.
+    std::fs::write(
+        dir.join("docs/plans/new.md"),
+        "Cause: pipe-to-tail\nTarget: 5 to 2\n",
+    )
+    .unwrap();
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "plan", "--no-verify"]);
+    let named = Command::new(bin)
+        .current_dir(dir.join("sub"))
+        .args(["change-cause", "--title", "fix: x", "--base", "main"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        named.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&named.stderr)
+    );
     let missing = Command::new(bin)
         .current_dir(&dir)
         .args(["change-cause", "--title", "fix: x", "--base", "nosuchref"])
@@ -248,5 +277,5 @@ fn base_reads_the_diff_and_fails_closed() {
         .unwrap();
     assert_eq!(missing.status.code(), Some(3));
     assert!(String::from_utf8_lossy(&missing.stderr).contains("git fetch"));
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir); // a leftover directory is harmless
 }

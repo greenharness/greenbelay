@@ -9,7 +9,7 @@
 
 use std::ffi::OsString;
 use std::io::{IsTerminal as _, Read as _};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 /// The verdict on one change.
@@ -47,6 +47,11 @@ impl Verdict {
 /// Directories that hold a harness part: hook and guard rules, hooks,
 /// skills, agent definitions, assertions.
 const DIRS: [&str; 5] = ["rules", "hooks", "skills", "agents", "assertions"];
+/// The conventional types that are another reason (ADR-0079): a feature, a
+/// rename, a fix to the guidance itself. Any other type is judged as a fix.
+const EXEMPT_TYPES: [&str; 10] = [
+    "feat", "refactor", "docs", "chore", "test", "build", "ci", "style", "perf", "revert",
+];
 const ALWAYS_ON: [&str; 3] = ["AGENTS.md", "CLAUDE.md", "GEMINI.md"];
 
 /// Whether a changed path is a harness part: a hook or guard rule, a skill,
@@ -98,8 +103,8 @@ fn labelled(text: &str, label: &str) -> Vec<String> {
     let mut fence: Option<&str> = None;
     let mut out = Vec::new();
     for line in text.lines() {
-        let t = line.trim_start();
-        let mark = ["```", "~~~"].into_iter().find(|m| t.starts_with(m));
+        let trimmed = line.trim_start();
+        let mark = ["```", "~~~"].into_iter().find(|m| trimmed.starts_with(m));
         match (fence, mark) {
             (None, Some(m)) => {
                 fence = Some(m);
@@ -112,19 +117,19 @@ fn labelled(text: &str, label: &str) -> Vec<String> {
             (Some(_), _) => continue,
             _ => {}
         }
-        let t = t.trim_start_matches(['>', '-', '*', '+', ' ', '\t']);
-        let t = t
+        let trimmed = trimmed.trim_start_matches(['>', '-', '*', '+', ' ', '\t']);
+        let trimmed = trimmed
             .strip_prefix("[ ]")
-            .or_else(|| t.strip_prefix("[x]"))
-            .unwrap_or(t)
+            .or_else(|| trimmed.strip_prefix("[x]"))
+            .unwrap_or(trimmed)
             .trim_start_matches(['*', ' ']);
-        let Some(head) = t
+        let Some(head) = trimmed
             .get(..label.len())
             .filter(|h| h.eq_ignore_ascii_case(label))
         else {
             continue;
         };
-        let rest = t[head.len()..].trim_start_matches('*');
+        let rest = trimmed[head.len()..].trim_start_matches('*');
         let Some(value) = rest.strip_prefix(':') else {
             continue;
         };
@@ -162,7 +167,7 @@ pub fn judge(title: &str, body: &str, plans: &[&str], paths: &[&str]) -> Verdict
         return Verdict::Exempt(reason);
     }
     if let Some(ty) = title_type(title) {
-        if !matches!(ty, "fix" | "hotfix") {
+        if EXEMPT_TYPES.contains(&ty) {
             return Verdict::ExemptByType(ty.to_string());
         }
     }
@@ -183,16 +188,15 @@ const USAGE: &str = concat!(
     "usage: ",
     greenbelay_guard::bin!(),
     " change-cause --title <title> [--body-file <file>|-] [--quiet] [--json]\n",
-    "                     (--base <ref> | [--path <path>]... [--plan-file <file>]...)\n",
+    "                     (--base <ref> | --path <path>... [--plan-file <file>]...)\n",
     "\n",
     "A fix to a harness part names `Cause:` and `Target:`, or `Exempt: <reason>`,\n",
-    "in the body or a changed plan (decisions ADR-0079).\n",
+    "in the body or a changed plan (decisions ADR-0079; docs/change-cause.md).\n",
     "exit: 0 not refused, 1 refused, 2 usage, 3 an I/O or git failure (never 0)\n"
 );
 
-#[derive(Default)]
 struct Opts {
-    title: Option<String>,
+    title: String,
     body_file: Option<String>,
     base: Option<String>,
     paths: Vec<String>,
@@ -201,188 +205,244 @@ struct Opts {
     quiet: bool,
 }
 
-fn parse(args: &[OsString]) -> Result<Opts, String> {
-    let mut o = Opts::default();
-    let mut it = args.iter().map(|a| a.to_string_lossy().into_owned());
-    while let Some(a) = it.next() {
-        let mut value = |what: &str| it.next().ok_or_else(|| format!("{what} needs a value"));
-        match a.as_str() {
-            "--title" => o.title = Some(value("--title")?),
-            "--body-file" => o.body_file = Some(value("--body-file")?),
-            "--base" => o.base = Some(value("--base")?),
-            "--path" => o.paths.push(value("--path")?),
-            "--plan-file" => o.plan_files.push(value("--plan-file")?),
-            "--json" => o.json = true,
-            "--quiet" => o.quiet = true,
+/// What the arguments ask for.
+enum Parsed {
+    Help,
+    Run(Opts),
+}
+
+fn parse(args: &[OsString], stdin_is_terminal: bool) -> Result<Parsed, String> {
+    let mut title = None;
+    let mut opts = Opts {
+        title: String::new(),
+        body_file: None,
+        base: None,
+        paths: Vec::new(),
+        plan_files: Vec::new(),
+        json: false,
+        quiet: false,
+    };
+    let mut words = Vec::new();
+    for arg in args {
+        let word = arg
+            .to_str()
+            .ok_or_else(|| format!("argument {arg:?} is not UTF-8"))?;
+        words.push(word.to_string());
+    }
+    let mut remaining = words.into_iter();
+    while let Some(word) = remaining.next() {
+        // `--name=value` is `--name value`.
+        let (name, inline) = match word.split_once('=') {
+            Some((name, value)) if name.starts_with("--") => {
+                (name.to_string(), Some(value.to_string()))
+            }
+            _ => (word.clone(), None),
+        };
+        let mut value = |what: &str| {
+            inline
+                .clone()
+                .or_else(|| remaining.next())
+                .ok_or_else(|| format!("{what} needs a value"))
+        };
+        match name.as_str() {
+            "--help" | "-h" => return Ok(Parsed::Help),
+            "--title" => title = Some(value("--title")?),
+            "--body-file" => opts.body_file = Some(value("--body-file")?),
+            "--base" => opts.base = Some(value("--base")?),
+            "--path" => opts.paths.push(value("--path")?),
+            "--plan-file" => opts.plan_files.push(value("--plan-file")?),
+            "--json" => opts.json = true,
+            "--quiet" => opts.quiet = true,
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
-    if o.title.is_none() {
-        return Err("--title is required".into());
+    opts.title = title.ok_or("--title is required")?;
+    if opts
+        .base
+        .as_deref()
+        .is_some_and(|base| base.starts_with('-'))
+    {
+        return Err("--base takes a ref, not an option".into());
     }
-    if o.base.is_some() && (!o.paths.is_empty() || !o.plan_files.is_empty()) {
+    if opts.base.is_some() && (!opts.paths.is_empty() || !opts.plan_files.is_empty()) {
         return Err("--base cannot be combined with --path or --plan-file".into());
     }
-    if o.base.is_none() && o.paths.is_empty() {
+    if opts.base.is_none() && opts.paths.is_empty() {
         return Err("name the changed paths: --base <ref> or --path <path>".into());
     }
-    if o.body_file.as_deref() == Some("-") && std::io::stdin().is_terminal() {
-        return Err("--body-file - needs a piped body; give --body-file FILE or pipe it in".into());
+    if opts.body_file.as_deref() == Some("-") && stdin_is_terminal {
+        return Err(
+            "--body-file - needs a piped body; give --body-file <file> or pipe it in".into(),
+        );
     }
-    Ok(o)
+    Ok(Parsed::Run(opts))
 }
 
-fn read(path: &str) -> Result<String, String> {
-    if path == "-" {
-        let mut s = String::new();
+fn read(path: &Path) -> Result<String, String> {
+    if path == Path::new("-") {
+        let mut text = String::new();
         std::io::stdin()
-            .read_to_string(&mut s)
+            .read_to_string(&mut text)
             .map_err(|e| format!("cannot read the body from stdin: {e}"))?;
-        return Ok(s);
+        return Ok(text);
     }
-    std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))
+    std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
 }
 
-/// `git diff -z --name-only --no-renames <base>...HEAD`, split on NUL.
-fn changed_paths(base: &str) -> Result<Vec<String>, String> {
-    let out = Command::new("git")
-        .args(["diff", "-z", "--name-only", "--no-renames"])
-        .arg(format!("{base}...HEAD"))
-        .output()
-        .map_err(|e| format!("cannot run git: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "git diff {base}...HEAD failed: {}\n  fix: git fetch --unshallow, or git fetch origin {base}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
+/// The repository root and the paths `git diff -z --name-only --no-renames
+/// <base>...HEAD` lists, split on NUL. A deleted file is a changed path: removing
+/// a hook is a harness change.
+fn changed_paths(base: &str) -> Result<(PathBuf, Vec<String>), String> {
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .output()
+            .map_err(|e| format!("cannot run git: {e}"))?;
+        if out.status.success() {
+            Ok(out.stdout)
+        } else {
+            Err(format!(
+                "git {} failed: {}\n  fix: check the ref name; in a shallow clone run git fetch --unshallow",
+                args.join(" "),
+                String::from_utf8_lossy(&out.stderr).trim()
+            ))
+        }
+    };
+    let top = git(&["rev-parse", "--show-toplevel"])?;
+    let top = PathBuf::from(String::from_utf8_lossy(&top).trim());
+    let range = format!("{base}...HEAD");
+    let listed = git(&["diff", "-z", "--name-only", "--no-renames", &range])?;
+    let paths = listed
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .collect();
+    Ok((top, paths))
+}
+
+/// Writes one line. A broken pipe ends quietly (the exit code is the
+/// verdict); any other write error is reported by the caller as exit 3.
+fn out_line(stream: &mut impl std::io::Write, text: &str) -> Result<(), String> {
+    match writeln!(stream, "{text}") {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(format!("cannot write: {e}")),
+        _ => Ok(()),
     }
-    Ok(out
-        .stdout
-        .split(|b| *b == 0)
-        .filter(|p| !p.is_empty())
-        .map(|p| String::from_utf8_lossy(p).into_owned())
-        .collect())
 }
 
-fn out_line(stream: &mut impl std::io::Write, text: &str) {
-    // A write error, a broken pipe included, ends quietly: the exit code is the verdict.
-    let _ = writeln!(stream, "{text}");
-}
-
-fn rerun(o: &Opts) -> String {
-    let mut s = format!(
+fn rerun(opts: &Opts) -> String {
+    let mut line = format!(
         "{} change-cause --title '<title>'",
         greenbelay_guard::bin!()
     );
-    if o.body_file.is_some() {
-        s.push_str(" --body-file FILE");
+    if opts.body_file.is_some() {
+        line.push_str(" --body-file <file>");
     }
-    match &o.base {
-        Some(b) => s.push_str(&format!(" --base {b}")),
-        None => s.push_str(" --path … --plan-file …"),
+    match &opts.base {
+        Some(base) => line.push_str(&format!(" --base {base}")),
+        None => line.push_str(" --path <path> --plan-file <file>"),
     }
-    s
+    line
 }
 
 /// The command: exit 0 not refused, 1 refused, 2 usage, 3 I/O or git failure.
 pub fn run(args: &[OsString]) -> ExitCode {
-    let bin = greenbelay_guard::bin!();
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        print!("{USAGE}");
-        return ExitCode::SUCCESS;
+    match run_checked(args) {
+        Ok(code) => code,
+        Err(why) => {
+            eprintln!("{}: change-cause: error: {why}", greenbelay_guard::bin!());
+            ExitCode::from(3)
+        }
     }
-    let o = match parse(args) {
-        Ok(o) => o,
+}
+
+fn run_checked(args: &[OsString]) -> Result<ExitCode, String> {
+    let bin = greenbelay_guard::bin!();
+    let opts = match parse(args, std::io::stdin().is_terminal()) {
+        Ok(Parsed::Help) => {
+            print!("{USAGE}");
+            return Ok(ExitCode::SUCCESS);
+        }
+        Ok(Parsed::Run(opts)) => opts,
         Err(why) => {
             eprintln!("{bin}: change-cause: {why}\n\n{USAGE}");
-            return ExitCode::from(2);
+            return Ok(ExitCode::from(2));
         }
     };
-    let fail = |why: String| {
-        eprintln!("{bin}: change-cause: error: {why}");
-        ExitCode::from(3)
+    let body = match &opts.body_file {
+        Some(file) => read(Path::new(file))?,
+        None => String::new(),
     };
-    let body = match o.body_file.as_deref().map(read).transpose() {
-        Ok(b) => b.unwrap_or_default(),
-        Err(why) => return fail(why),
-    };
-    let paths = match &o.base {
-        Some(base) => match changed_paths(base) {
-            Ok(p) => p,
-            Err(why) => return fail(why),
-        },
-        None => o.paths.clone(),
-    };
-    let plan_files: Vec<String> = match &o.base {
-        Some(_) => plan_paths(&paths.iter().map(String::as_str).collect::<Vec<_>>())
-            .into_iter()
-            .map(String::from)
-            .collect(),
-        None => o.plan_files.clone(),
+    let (root, paths, plan_files) = match &opts.base {
+        Some(base) => {
+            let (root, paths) = changed_paths(base)?;
+            let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+            let plans = plan_paths(&refs).into_iter().map(String::from).collect();
+            (root, paths, plans)
+        }
+        None => (PathBuf::new(), opts.paths.clone(), opts.plan_files.clone()),
     };
     let mut plans = Vec::new();
-    for f in &plan_files {
-        match read(f) {
-            Ok(t) => plans.push(t),
-            // A plan deleted by the change is not an error.
-            Err(_) if o.base.is_some() && !Path::new(f).exists() => {}
-            Err(why) => return fail(why),
+    for file in &plan_files {
+        let full = root.join(file);
+        // Under --base a plan the change deleted is gone from the tree.
+        if opts.base.is_some() && !full.exists() {
+            continue;
         }
+        plans.push(read(&full)?);
     }
-    let title = o.title.as_deref().unwrap_or_default();
-    let verdict = judge(
-        title,
-        &body,
-        &plans.iter().map(String::as_str).collect::<Vec<_>>(),
-        &paths.iter().map(String::as_str).collect::<Vec<_>>(),
-    );
-    let matched: Vec<&String> = paths.iter().filter(|p| is_harness_path(p)).collect();
+    let path_refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let plan_refs: Vec<&str> = plans.iter().map(String::as_str).collect();
+    let verdict = judge(&opts.title, &body, &plan_refs, &path_refs);
+    let matched: Vec<&String> = paths.iter().filter(|path| is_harness_path(path)).collect();
     let mut stdout = std::io::stdout();
-    if o.json {
+    let mut stderr = std::io::stderr();
+    if opts.json {
         let (missing, reason) = match &verdict {
-            Verdict::Refused(m) => (m.clone(), None),
-            Verdict::Exempt(r) | Verdict::ExemptByType(r) => (vec![], Some(r.clone())),
-            _ => (vec![], None),
+            Verdict::Refused(missing) => (missing.clone(), None),
+            Verdict::Exempt(reason) | Verdict::ExemptByType(reason) => {
+                (Vec::new(), Some(reason.as_str()))
+            }
+            Verdict::NotHarness | Verdict::Named => (Vec::new(), None),
         };
-        let v = serde_json::json!({
+        let json = serde_json::json!({
             "verdict": verdict.word(), "missing": missing,
             "exempt_reason": reason, "paths": matched,
         });
-        out_line(&mut stdout, &v.to_string());
-    } else if !o.quiet {
+        out_line(&mut stdout, &json.to_string())?;
+    } else if !opts.quiet {
         let line = match &verdict {
-            Verdict::Named => "ok (named)".to_string(),
-            Verdict::NotHarness => "ok (not a harness change)".to_string(),
-            Verdict::Exempt(r) => format!("ok (exempt: {r})"),
-            Verdict::ExemptByType(t) => format!("ok (exempt: type {t})"),
-            Verdict::Refused(m) => format!("refused (missing {})", m.join(" ")),
+            Verdict::Named => Some("ok (named)".to_string()),
+            Verdict::NotHarness => Some("ok (not a harness change)".to_string()),
+            Verdict::Exempt(reason) => Some(format!("ok (exempt: {reason})")),
+            Verdict::ExemptByType(ty) => Some(format!("ok (exempt: type {ty})")),
+            Verdict::Refused(_) => None,
         };
-        if !verdict.refused() {
-            out_line(&mut stdout, &format!("{bin}: change-cause: {line}"));
+        if let Some(line) = line {
+            out_line(&mut stdout, &format!("{bin}: change-cause: {line}"))?;
         }
     }
-    if verdict.refused() {
-        let mut e = std::io::stderr();
+    if let Verdict::Refused(missing) = &verdict {
         out_line(
-            &mut e,
+            &mut stderr,
             &format!(
-                "{bin}: change-cause: refused: a fix touches the harness but names no\nCause:/Target: (ADR-0079)."
+                "{bin}: change-cause: refused: a fix touches the harness; missing {}\n(ADR-0079, docs/change-cause.md)",
+                missing.join(" ")
             ),
-        );
-        for p in matched.iter().take(5) {
-            out_line(&mut e, &format!("  {p}"));
+        )?;
+        for path in matched.iter().take(5) {
+            out_line(&mut stderr, &format!("  {path}"))?;
         }
         if matched.len() > 5 {
-            out_line(&mut e, &format!("  +{} more", matched.len() - 5));
+            out_line(&mut stderr, &format!("  +{} more", matched.len() - 5))?;
         }
         out_line(
-            &mut e,
-            "Add to the PR body or the plan:\n  Cause: <what led to the mistake>\n  Target: <harness part>\nor, for another reason:\n  Exempt: <reason>",
-        );
-        out_line(&mut e, &format!("Then rerun: {}", rerun(&o)));
-        return ExitCode::from(1);
+            &mut stderr,
+            "Add to the PR body or the plan:\n  Cause: <the cause, as its owner spells it: a rule name>\n  Target: <its count, and what it should fall to>\nor, for another reason:\n  Exempt: <reason>",
+        )?;
+        out_line(&mut stderr, &format!("Then rerun: {}", rerun(&opts)))?;
+        return Ok(ExitCode::from(1));
     }
-    ExitCode::SUCCESS
+    Ok(ExitCode::SUCCESS)
 }
 
 #[cfg(test)]
@@ -489,10 +549,47 @@ mod tests {
 
     #[test]
     fn an_unconventional_title_fails_closed() {
-        for t in ["Update the hook", "Fix: x", "fix : x"] {
-            assert!(judge(t, "", &[], &[HOOK]).refused(), "{t}");
+        for title in [
+            "Update the hook",
+            "Fix: x",
+            "fix : x",
+            "bugfix: x",
+            "fixup: x",
+        ] {
+            assert!(judge(title, "", &[], &[HOOK]).refused(), "{title}");
         }
         assert!(judge("hotfix!: x", "", &[], &[HOOK]).refused());
+    }
+
+    fn words(list: &[&str]) -> Vec<OsString> {
+        list.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn long_options_take_an_equals_and_help_is_not_a_value() {
+        let Ok(Parsed::Run(opts)) = parse(&words(&["--title=fix: x", "--path=a"]), false) else {
+            panic!("--name=value parses");
+        };
+        assert_eq!((opts.title.as_str(), opts.paths.len()), ("fix: x", 1));
+        let Ok(Parsed::Run(opts)) = parse(&words(&["--title", "-h", "--path", "a"]), false) else {
+            panic!("-h after --title is its value");
+        };
+        assert_eq!(opts.title, "-h");
+        assert!(matches!(parse(&words(&["-h"]), false), Ok(Parsed::Help)));
+    }
+
+    #[test]
+    fn usage_errors() {
+        for args in [
+            &["--path", "a"][..],
+            &["--title", "t"],
+            &["--title", "t", "--base", "-x"],
+            &["--title", "t", "--base", "m", "--path", "a"],
+            &["--title", "t", "--path", "a", "--body-file", "-"],
+        ] {
+            // A terminal stdin makes `--body-file -` a usage error.
+            assert!(parse(&words(args), true).is_err(), "{args:?}");
+        }
     }
 
     #[test]

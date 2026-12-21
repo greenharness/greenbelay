@@ -115,6 +115,9 @@ expected, actual):
 - the same with both lines: exit 0; with `Exempt: reason`: exit 0;
 - `--base nosuchref`: exit 3; `--body-file -` on a TTY: exit 2.
 
+## Outcome
+Observed before the push: the 112 fix PRs of 2026-11-21 to 2026-12-21 (greenbelay 53, greengate 59) give 31 refused, 81 not a harness change, 0 exempt by type; none names `Cause:`/`Target:`. A hand read of the 31 finds 2 false positives (a generated `AGENTS.md` text fix, a plugin version bump), 6%, under the one-fifth bar. `--body-file -` on a terminal is a usage error (a unit test passes the terminal flag; no pty in CI). Implementation review round 1 fixed: out_line errors (BrokenPipe only is quiet), exhaustive match, names, only listed types exempt, root-relative plan reads (a plan the change deleted is skipped), `--name=value` and `-h` as a value, `--base` starting with `-`, refusal text naming the missing label, tests that call `judge`.
+
 ## Your steps
 none
 
