@@ -177,7 +177,11 @@ session. It relays at most once per 2 minutes and never retries: a refused
 step shows a toast with the prompt, for pasting. Each arm, disarm, clear,
 submit and failure goes as one JSON line to
 `<state dir>/greenbelay/clear-relay/<session>.jsonl`, the plugin's
-`stateDir` setting, which `install` sets. A `submit` line carries `named`:
+`stateDir` setting, which `install` sets. An answer that ends with a handoff the
+relay cannot read arms nothing: a toast says why, and a `near-miss` line carries
+the same `reason` (no single backticked prompt, an empty one, one over 2,000
+characters, or a handoff that runs over several lines). A handoff followed by
+other text, or inside a code fence, says nothing. A `submit` line carries `named`:
 the ticket a `resume <repo> <programme> <ticket>: …` prompt names, as
 `{repo, programme, ticket}` (the ticket as relais prints it, the stem of its
 file); a driver's `resume <repo> <programme> drive: <id>,<id>` prompt (ADR-0092)
