@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 plan-id: p-01MAEFC7T77N71PGK7PD3BGVF6
 branch: prog/follow-ups/t90-pnpm-store-prune-cluster-value-option
 repos: [greenbelay]
@@ -27,6 +27,10 @@ ticket: greenbelay:follow-ups/t90-pnpm-store-prune-cluster-value-option
 ## Verification
 
 `cargo test --workspace` passes; the corpus cases above give `match` for each listed form and `nomatch` for the echo control.
+
+## Observed
+
+- `cargo test -p greenbelay-guard pnpm` (macOS): passes; the corpus gives `match` for `bash -cO extglob`, `-cOO`, `bash -co pipefail`, `zsh -cO`, `zsh -co errexit`, and `nomatch` for the echo control.
 
 ## Non-goals
 
