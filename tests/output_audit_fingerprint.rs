@@ -3,6 +3,8 @@
 //! accepts it (ticket t87).
 
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::process::Stdio;
 use std::process::{Command, Output};
 
 struct Dir(PathBuf);
@@ -16,23 +18,28 @@ impl Dir {
     }
 
     fn run(&self, transcripts: &Path, extra: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_greenbelay"))
-            .args([
-                "output-audit",
-                "--since",
-                "2026-12-14T00:00:00Z",
-                "--until",
-                "2026-12-21T00:00:00Z",
-                "--transcripts",
-            ])
-            .arg(transcripts)
-            .args(extra)
-            .env("CLAUDE_CONFIG_DIR", self.0.join("claude"))
-            .env("GIT_CONFIG_GLOBAL", self.0.join("global"))
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("XDG_STATE_HOME", self.0.join("state"))
+        self.command(transcripts, extra)
             .output()
             .expect("the binary runs")
+    }
+
+    fn command(&self, transcripts: &Path, extra: &[&str]) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_greenbelay"));
+        cmd.args([
+            "output-audit",
+            "--since",
+            "2026-12-14T00:00:00Z",
+            "--until",
+            "2026-12-21T00:00:00Z",
+            "--transcripts",
+        ])
+        .arg(transcripts)
+        .args(extra)
+        .env("CLAUDE_CONFIG_DIR", self.0.join("claude"))
+        .env("GIT_CONFIG_GLOBAL", self.0.join("global"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("XDG_STATE_HOME", self.0.join("state"));
+        cmd
     }
 
     fn sidecar(&self) -> PathBuf {
@@ -218,23 +225,129 @@ fn json_gains_a_fingerprint_key_only_with_the_flag() {
         .starts_with("sha256:"));
 }
 
+/// A pipe whose read end is closed before the child starts, so its first
+/// write fails with EPIPE (or kills the child, with SIGPIPE at its default).
+#[cfg(unix)]
+fn closed_pipe() -> Stdio {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    extern "C" {
+        fn pipe(fds: *mut i32) -> i32;
+        fn close(fd: i32) -> i32;
+    }
+    let mut fds = [0i32; 2];
+    assert_eq!(unsafe { pipe(fds.as_mut_ptr()) }, 0);
+    assert_eq!(unsafe { close(fds[0]) }, 0);
+    Stdio::from(unsafe { OwnedFd::from_raw_fd(fds[1]) })
+}
+
 #[cfg(unix)]
 #[test]
-fn a_closed_reader_is_quiet_and_the_run_is_recorded() {
+fn a_closed_reader_exits_zero_and_the_run_is_recorded() {
     let dir = Dir::new("pipe");
     let transcripts = dir.0.join("transcripts");
     let fp = dir.sidecar();
-    let status = Command::new("sh")
-        .arg("-c")
-        .arg(r#""$1" output-audit --since 2026-12-14T00:00:00Z --until 2026-12-21T00:00:00Z --transcripts "$2" --fingerprint "$3" | sed 1q >/dev/null"#)
-        .arg("sh")
-        .arg(env!("CARGO_BIN_EXE_greenbelay"))
-        .arg(&transcripts)
-        .arg(&fp)
+    let fp = fp.to_str().unwrap();
+    let out = dir
+        .command(&transcripts, &["--fingerprint", fp])
+        .stdout(closed_pipe())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    // Not killed by SIGPIPE (`code()` would be None), not a panic (101).
+    assert_eq!(out.status.code(), Some(0), "{:?}", out.status);
+    let err = stderr(&out);
+    assert!(err.contains("baseline written"), "{err}");
+    assert!(!err.contains("panicked"), "{err}");
+    assert_eq!(dir.doc()["runs"].as_array().unwrap().len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_closed_stdout_and_stderr_still_exit_zero_and_record_the_run() {
+    let dir = Dir::new("pipe-both");
+    let transcripts = dir.0.join("transcripts");
+    let fp = dir.sidecar();
+    let fp = fp.to_str().unwrap();
+    let status = dir
+        .command(&transcripts, &["--fingerprint", fp])
+        .stdout(closed_pipe())
+        .stderr(closed_pipe())
         .status()
         .unwrap();
-    assert!(status.success());
+    assert_eq!(status.code(), Some(0), "{status:?}");
     assert_eq!(dir.doc()["runs"].as_array().unwrap().len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn help_into_a_closed_reader_exits_zero() {
+    let dir = Dir::new("pipe-help");
+    let transcripts = dir.0.join("transcripts");
+    let out = dir
+        .command(&transcripts, &["--help"])
+        .stdout(closed_pipe())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{:?}", out.status);
+    assert_eq!(stderr(&out), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_closed_stderr_keeps_the_usage_and_refusal_exit_codes() {
+    let dir = Dir::new("pipe-codes");
+    let transcripts = dir.0.join("transcripts");
+    let fp = dir.sidecar();
+    let fp = fp.to_str().unwrap();
+    let usage = dir
+        .command(&transcripts, &["--rebaseline"])
+        .stdout(Stdio::null())
+        .stderr(closed_pipe())
+        .status()
+        .unwrap();
+    assert_eq!(usage.code(), Some(2), "{usage:?}");
+
+    let first = dir
+        .command(&transcripts, &["--fingerprint", fp])
+        .output()
+        .unwrap();
+    assert_eq!(first.status.code(), Some(0), "{}", stderr(&first));
+    let mut doc = dir.doc();
+    doc["recipe"]["filters"]["summary_bytes"] = serde_json::json!(100);
+    let canonical = greenbelay_guard::output_fingerprint::fingerprint(&doc["recipe"]);
+    doc["fingerprint"] = serde_json::json!(canonical);
+    std::fs::write(dir.sidecar(), doc.to_string()).unwrap();
+    let refused = dir
+        .command(&transcripts, &["--fingerprint", fp])
+        .stdout(Stdio::null())
+        .stderr(closed_pipe())
+        .status()
+        .unwrap();
+    assert_eq!(refused.code(), Some(3), "{refused:?}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn help_that_cannot_be_written_for_another_reason_exits_1() {
+    let dir = Dir::new("full");
+    let transcripts = dir.0.join("transcripts");
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let out = dir
+        .command(&transcripts, &["--help"])
+        .stdout(full)
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("cannot write the help"),
+        "{}",
+        stderr(&out)
+    );
 }
 
 #[cfg(unix)]

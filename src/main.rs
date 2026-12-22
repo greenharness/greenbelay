@@ -461,6 +461,27 @@ fn migration_mode(name: &Sub, args: &[OsString]) -> MigrationMode {
     }
 }
 
+/// Write to stderr without panicking. `eprintln!` panics when stderr is
+/// closed, which a command that keeps SIGPIPE ignored (see `main`) can meet.
+fn stderr_quietly(message: std::fmt::Arguments<'_>) {
+    use std::io::Write as _;
+    let _ = std::io::stderr().lock().write_fmt(message); // stderr is the last channel: nowhere left to report
+}
+
+/// `eprintln!` that ignores a closed stderr (`stderr_quietly`).
+macro_rules! say_err {
+    ($($arg:tt)*) => {
+        stderr_quietly(format_args!("{}\n", format_args!($($arg)*)))
+    };
+}
+
+/// `eprint!` that ignores a closed stderr (`stderr_quietly`).
+macro_rules! say_err_raw {
+    ($($arg:tt)*) => {
+        stderr_quietly(format_args!($($arg)*))
+    };
+}
+
 /// Run the one-time migration before a command. Only a `Capped` command can
 /// be refused; for every other mode the command goes on whatever happens,
 /// and a command that may talk says once that the migration failed.
@@ -470,7 +491,7 @@ fn preflight_migration(name: &Sub, args: &[OsString]) -> Result<(), String> {
         MigrationMode::Zero => {
             let failed = greenbelay_guard::migrate::preflight();
             if failed && !matches!(name, Sub::Hook) {
-                eprintln!("{BIN}: migration failed (see {BIN} doctor); run {BIN} migrate");
+                say_err!("{BIN}: migration failed (see {BIN} doctor); run {BIN} migrate");
             }
             Ok(())
         }
@@ -774,10 +795,18 @@ fn main() -> ExitCode {
     // it ignored so that `plan-review stats … | head` ends on EPIPE with the
     // command's own exit code, not by the signal (141). `rollup` keeps it
     // ignored so that `rollup | head` ends on EPIPE after its state writes.
+    // `output-audit` keeps it ignored because it records the fingerprint
+    // sidecar before it prints: death by the signal would report a recorded
+    // run as failed (141), and a retry would record it twice.
     if !matches!(
         invocation,
         Invocation::Sub {
-            name: Sub::Hook | Sub::Board | Sub::Suppressions | Sub::PlanReview | Sub::Rollup,
+            name: Sub::Hook
+                | Sub::Board
+                | Sub::Suppressions
+                | Sub::PlanReview
+                | Sub::Rollup
+                | Sub::OutputAudit,
             ..
         }
     ) {
@@ -1897,11 +1926,23 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        print!("{OUTPUT_AUDIT_USAGE}");
-        return ExitCode::SUCCESS;
+        // A closed reader is not an error: SIGPIPE is ignored for this
+        // command, so the write fails instead of killing the process.
+        use std::io::Write as _;
+        let mut stdout = std::io::stdout().lock();
+        return match stdout
+            .write_all(OUTPUT_AUDIT_USAGE.as_bytes())
+            .and_then(|()| stdout.flush())
+        {
+            Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+                say_err!("{BIN}: output-audit: cannot write the help: {e}");
+                ExitCode::from(1)
+            }
+            _ => ExitCode::SUCCESS,
+        };
     }
     let usage = |why: &str| {
-        eprintln!("{BIN}: output-audit: {why}; try `{BIN} output-audit --help`");
+        say_err!("{BIN}: output-audit: {why}; try `{BIN} output-audit --help`");
         ExitCode::from(2)
     };
     let (mut since, mut until, mut roots, mut as_json) = (None, None, Vec::new(), false);
@@ -1977,7 +2018,7 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
     let roots = match transcript::roots(&roots) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!(concat!(greenbelay_guard::bin!(), ": {}"), e.explain());
+            say_err!(concat!(greenbelay_guard::bin!(), ": {}"), e.explain());
             return ExitCode::from(1);
         }
     };
@@ -2007,7 +2048,7 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
             match output_fingerprint::plan(path, output_fingerprint::recipe(), on_change) {
                 Ok(plan) => Some(plan),
                 Err(output_fingerprint::Error::Refused { changes, old, new }) => {
-                    eprint!(
+                    say_err_raw!(
                         "{BIN}: output-audit: {}",
                         output_fingerprint::refusal_text(
                             path,
@@ -2020,7 +2061,7 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
                     return ExitCode::from(3);
                 }
                 Err(output_fingerprint::Error::Damaged(why)) => {
-                    eprintln!(
+                    say_err!(
                         "{BIN}: output-audit: fingerprint {}: {why}; to start a new baseline \
                          (this discards the recorded runs): rm {} && {}",
                         path.display(),
@@ -2030,7 +2071,7 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
                     return ExitCode::from(1);
                 }
                 Err(output_fingerprint::Error::Unreadable(why)) => {
-                    eprintln!("{BIN}: output-audit: fingerprint {}: {why}", path.display());
+                    say_err!("{BIN}: output-audit: fingerprint {}: {why}", path.display());
                     return ExitCode::from(1);
                 }
             }
@@ -2075,7 +2116,7 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
                 )
             }
         };
-        eprintln!(
+        say_err!(
             "{BIN}: output-audit: fingerprint {}: {note}",
             path.display()
         );
@@ -2100,7 +2141,7 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
         .and_then(|()| stdout.flush())
     {
         if e.kind() != std::io::ErrorKind::BrokenPipe {
-            eprintln!("{BIN}: output-audit: cannot write the audit: {e}");
+            say_err!("{BIN}: output-audit: cannot write the audit: {e}");
             return ExitCode::from(1);
         }
     }
