@@ -83,6 +83,8 @@ Reached when no ticket here is open.
   nothing, and a stalled release is [t47](t47-release-reruns-unacquired-macos.md) (#492).
 
 ## Handoff
+2026-12-21: t88 closed (#597): on Windows the `pnpm-store-prune` advice quotes the heal-script path in double quotes, with any `"` doubled; macOS and Linux keep the POSIX single-quote form. Filed nothing: the session reported no leftovers. Its Resolution notes that double quotes still let PowerShell expand `$` and backtick and cmd expand `%VAR%`; the plan puts that out of scope. Nothing in Not yet specified or Out of scope changed.
+
 2026-12-21: t86 closed (#594): `greenbelay change-cause` refuses a harness `fix` naming no `Cause:`/`Target:` and no `Exempt:`; over 112 fix PRs it refuses 31, 2 false positives (6%). Not wired into a gate yet. Filed t91 (confirm the false-positive share on a fresh sample, then wire the check into a gate or CI with a monthly recount, `afk`) and t92 (share one harness-path matcher with `implementation_review` and `agent_guidance_written`, `afk`). Nothing in Not yet specified or Out of scope changed.
 
 2026-12-21: t85 closed (#591): `pnpm-store-prune` reads the string after `-c` or a short-option cluster holding `c` (`bash -lc`, `zsh -ic`); a cluster without `c` reads none, with four corpus cases. Filed t90 (read `bash -cO <value> '…'` strings, where a value-taking option inside the cluster makes the next word the script, `afk`), the known miss t85 pinned. Nothing in Not yet specified or Out of scope changed.
