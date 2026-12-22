@@ -9,6 +9,10 @@
 //!
 //! Recipe values are strings, integers and string lists only: no floats.
 //! `serde_json` runs with `preserve_order` here, hence the explicit sort.
+//!
+//! The file I/O stays in this crate, not in the binary: re-read, judge and
+//! rename are one invariant of [`Plan::write`], and splitting them would let
+//! a caller write a sidecar it never judged.
 
 use std::fs;
 use std::io::Write;
@@ -222,6 +226,51 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// Why a run was not recorded. The sidecar is left as it was.
+#[derive(Debug)]
+pub enum WriteError {
+    /// Another recipe landed, or the sidecar was removed, since [`plan`].
+    Changed(PathBuf),
+    /// The sidecar read again no longer passes the checks.
+    Damaged(String),
+    /// The sidecar could not be read again.
+    Read {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    /// The new sidecar could not be written.
+    Write {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+}
+
+impl std::fmt::Display for WriteError {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WriteError::Changed(path) => {
+                write!(out, "{} changed during the run; run again", path.display())
+            }
+            WriteError::Damaged(why) => out.write_str(why),
+            WriteError::Read { path, source } => {
+                write!(out, "cannot read {} ({source})", path.display())
+            }
+            WriteError::Write { path, source } => {
+                write!(out, "cannot write {} ({source})", path.display())
+            }
+        }
+    }
+}
+
+impl std::error::Error for WriteError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            WriteError::Read { source, .. } | WriteError::Write { source, .. } => Some(source),
+            WriteError::Changed(_) | WriteError::Damaged(_) => None,
+        }
+    }
+}
+
 /// What recording did.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -330,11 +379,18 @@ impl Plan {
     // holds-until: two runs finish within the same instant — there is no lock
     // (MSRV 1.85 has no std file lock), so the later rename wins and may lose
     // the other's run entry; a weekly recount does not meet it.
-    pub fn write(self, coverage: Value, now: &str) -> Result<Outcome, String> {
+    pub fn write(self, coverage: Value, now: &str) -> Result<Outcome, WriteError> {
         let current = match fs::read_to_string(&self.path) {
-            Ok(text) => Some(verified(&self.path, &text).map_err(|e| e.to_string())?),
+            Ok(text) => {
+                Some(verified(&self.path, &text).map_err(|e| WriteError::Damaged(e.to_string()))?)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(format!("cannot read {} ({e})", self.path.display())),
+            Err(source) => {
+                return Err(WriteError::Read {
+                    path: self.path,
+                    source,
+                })
+            }
         };
         let fingerprint_of = |doc: &Option<Value>| {
             doc.as_ref()
@@ -345,10 +401,7 @@ impl Plan {
         let found = fingerprint_of(&current);
         if found != fingerprint_of(&self.doc) && found.as_deref() != Some(self.fingerprint.as_str())
         {
-            return Err(format!(
-                "{} changed during the run; run again",
-                self.path.display()
-            ));
+            return Err(WriteError::Changed(self.path));
         }
         let run = json!({"at": now, "coverage": coverage});
         let (doc, outcome) = match current {
@@ -388,19 +441,25 @@ impl Plan {
                 (doc, outcome)
             }
         };
-        write_atomic(&self.path, &sorted(&doc))
-            .map_err(|e| format!("cannot write {} ({e})", self.path.display()))?;
-        Ok(outcome)
+        match write_atomic(&self.path, &sorted(&doc)) {
+            Ok(()) => Ok(outcome),
+            Err(source) => Err(WriteError::Write {
+                path: self.path,
+                source,
+            }),
+        }
     }
 }
 
 /// Temp file in the same directory, fsync, rename; an existing file keeps its
 /// mode.
 fn write_atomic(path: &Path, doc: &Value) -> std::io::Result<()> {
-    // A sidecar that is a symlink is written through, not replaced.
+    // A sidecar that is a symlink is written through, not replaced. A
+    // dangling one has no target to resolve: the rename replaces the link
+    // with a regular file, and nothing is created where it pointed.
     let resolved = match fs::canonicalize(path) {
         Ok(target) => target,
-        // A sidecar not written yet: its own path.
+        // A sidecar not written yet, or a dangling symlink: its own path.
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => path.to_path_buf(),
         Err(e) => return Err(e),
     };
@@ -662,7 +721,14 @@ mod tests {
         let blocker = dir.join(format!("fp.json.{}.tmp", std::process::id()));
         fs::create_dir(&blocker).unwrap();
         let failure = planned.write(json!({}), "t").unwrap_err();
-        assert!(failure.contains("cannot write"), "{failure}");
+        let WriteError::Write { source, .. } = &failure else {
+            panic!("not a write failure: {failure:?}");
+        };
+        assert_eq!(
+            failure.to_string(),
+            format!("cannot write {} ({source})", path.display())
+        );
+        assert!(std::error::Error::source(&failure).is_some());
         assert!(!path.exists());
         fs::remove_dir(&blocker).unwrap();
         assert_eq!(leftovers(&dir), 0);
@@ -714,7 +780,11 @@ mod tests {
             .write(json!({}), "t1")
             .unwrap();
         let failure = slow.write(json!({}), "t2").unwrap_err();
-        assert!(failure.contains("changed during the run"), "{failure}");
+        assert!(matches!(failure, WriteError::Changed(_)), "{failure:?}");
+        assert_eq!(
+            failure.to_string(),
+            format!("{} changed during the run; run again", path.display())
+        );
         assert_eq!(
             serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap()["runs"]
                 .as_array()
@@ -722,6 +792,66 @@ mod tests {
                 .len(),
             2
         );
+    }
+
+    #[test]
+    fn a_sidecar_removed_during_the_run_is_not_written_again() {
+        let path = temp("removed");
+        plan(&path, fixed(), OnChange::Refuse)
+            .unwrap()
+            .write(json!({}), "t0")
+            .unwrap();
+        let planned = plan(&path, fixed(), OnChange::Refuse).unwrap();
+        fs::remove_file(&path).unwrap();
+        let failure = planned.write(json!({}), "t1").unwrap_err();
+        assert!(matches!(failure, WriteError::Changed(_)), "{failure:?}");
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_sidecar_damaged_during_the_run_is_left_alone() {
+        let path = temp("damaged-late");
+        let planned = plan(&path, fixed(), OnChange::Refuse).unwrap();
+        fs::write(&path, "[]").unwrap();
+        let failure = planned.write(json!({}), "t").unwrap_err();
+        assert!(matches!(failure, WriteError::Damaged(_)), "{failure:?}");
+        assert_eq!(
+            failure.to_string(),
+            format!("{} is not a JSON object", path.display())
+        );
+        assert!(std::error::Error::source(&failure).is_none());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "[]");
+    }
+
+    #[test]
+    fn a_sidecar_unreadable_at_write_time_is_a_read_failure() {
+        let path = temp("unreadable-late");
+        let planned = plan(&path, fixed(), OnChange::Refuse).unwrap();
+        fs::create_dir(&path).unwrap();
+        let failure = planned.write(json!({}), "t").unwrap_err();
+        let WriteError::Read { source, .. } = &failure else {
+            panic!("not a read failure: {failure:?}");
+        };
+        assert_eq!(
+            failure.to_string(),
+            format!("cannot read {} ({source})", path.display())
+        );
+        assert!(std::error::Error::source(&failure).is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_symlink_is_replaced_and_its_target_not_created() {
+        let path = temp("dangling");
+        let target = path.parent().unwrap().join("gone.json");
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        let outcome = plan(&path, fixed(), OnChange::Refuse)
+            .unwrap()
+            .write(json!({}), "t")
+            .unwrap();
+        assert_eq!(outcome, Outcome::Baseline);
+        assert!(fs::symlink_metadata(&path).unwrap().file_type().is_file());
+        assert!(fs::symlink_metadata(&target).is_err());
     }
 
     #[test]
