@@ -112,52 +112,50 @@ pub struct Window {
     pub until: Instant,
 }
 
-/// The kind of call a tool use is, for the report.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Kind {
-    /// The log of a failed CI job (`--log-failed`): diagnostics.
-    CiLogFailed,
-    /// Any other CI log or artifact download.
-    CiLog,
-    CiStatus,
-    Check,
-    CheckQuiet,
-    CheckGitHook,
-    Git,
-    Shell,
-    Read,
-    Search,
-    Edit,
-    Agent,
-    Lsp,
-    Web,
-    Mcp,
-    OtherTool,
-    /// A result whose call is not in its file.
-    Unmatched,
+/// Declares a fieldless enum and its `ALL`, every variant in order: written
+/// once, so a new variant cannot be missing from `ALL`.
+macro_rules! listed {
+    (
+        $(#[$meta:meta])*
+        pub enum $name:ident { $($(#[$note:meta])* $variant:ident,)+ }
+    ) => {
+        $(#[$meta])*
+        pub enum $name { $($(#[$note])* $variant,)+ }
+
+        impl $name {
+            pub const ALL: [$name; [$($name::$variant),+].len()] = [$($name::$variant),+];
+        }
+    };
+}
+
+listed! {
+    /// The kind of call a tool use is, for the report.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    pub enum Kind {
+        /// The log of a failed CI job (`--log-failed`): diagnostics.
+        CiLogFailed,
+        /// Any other CI log or artifact download.
+        CiLog,
+        CiStatus,
+        Check,
+        CheckQuiet,
+        CheckGitHook,
+        Git,
+        Shell,
+        Read,
+        Search,
+        Edit,
+        Agent,
+        Lsp,
+        Web,
+        Mcp,
+        OtherTool,
+        /// A result whose call is not in its file.
+        Unmatched,
+    }
 }
 
 impl Kind {
-    pub const ALL: [Kind; 17] = [
-        Kind::CiLogFailed,
-        Kind::CiLog,
-        Kind::CiStatus,
-        Kind::Check,
-        Kind::CheckQuiet,
-        Kind::CheckGitHook,
-        Kind::Git,
-        Kind::Shell,
-        Kind::Read,
-        Kind::Search,
-        Kind::Edit,
-        Kind::Agent,
-        Kind::Lsp,
-        Kind::Web,
-        Kind::Mcp,
-        Kind::OtherTool,
-        Kind::Unmatched,
-    ];
-
     pub fn as_str(self) -> &'static str {
         match self {
             Kind::CiLogFailed => "ci-log-failed",
@@ -738,15 +736,17 @@ fn quiet(clause: &crate::shell::Simple) -> bool {
     }
 }
 
-/// What a dumping command reads: one whole file, several, one window,
-/// several windows, or both kinds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum DumpShape {
-    WholeOne,
-    WholeMany,
-    Window,
-    WindowMany,
-    Mixed,
+listed! {
+    /// What a dumping command reads: one whole file, several, one window,
+    /// several windows, or both kinds.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    pub enum DumpShape {
+        WholeOne,
+        WholeMany,
+        Window,
+        WindowMany,
+        Mixed,
+    }
 }
 
 impl std::fmt::Display for DumpShape {
@@ -761,13 +761,15 @@ impl std::fmt::Display for DumpShape {
     }
 }
 
-/// Whether the result is the dumps' alone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum DumpOutput {
-    Alone,
-    /// Another clause prints, a `||` joins them, or part of the command could
-    /// not be read.
-    Mixed,
+listed! {
+    /// Whether the result is the dumps' alone.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    pub enum DumpOutput {
+        Alone,
+        /// Another clause prints, a `||` joins them, or part of the command could
+        /// not be read.
+        Mixed,
+    }
 }
 
 /// The class of a Bash command that dumps a file.
