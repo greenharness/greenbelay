@@ -22,6 +22,7 @@ lint:
 	@python3 scripts/test_bump_tap.py
 	@python3 -I scripts/test_release_expectations.py
 	@python3 -I scripts/test_release_rerun.py
+	@python3 -I scripts/test_change_cause_recount.py
 
 test:
 	@cargo test --workspace --locked

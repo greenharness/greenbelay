@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -22,3 +22,18 @@ Confirm the share on a fresh sample, then wire the check into a push gate or CI,
 ## Answer looks like
 
 The false-positive share on a fresh sample of harness `fix` PRs, stated. When it is under a fifth: the check runs in a named push gate or CI job and refuses a harness `fix` PR that names neither the lines nor an exemption, and a monthly recount reports the refused, exempt and named counts. When it is a fifth or more: the rule is narrowed until it is under, and `docs/change-cause.md` says what changed.
+
+## Resolution
+
+gist: change-cause runs on every greenbelay PR from the released 6.37.0 binary; a monthly recount reports the verdicts.
+
+decided-by: agent (ADR-0080); reopen: set status = "open" in docs/programmes/follow-ups/t91-wire-change-cause-check.md.
+
+- False positives on the `fix` PRs t86 never read: 1 of 52 (2%), under one
+  fifth; 7 of 52 (13%) when only an edit inside the harness path counts
+  (`docs/change-cause.md`).
+- Wired as CI job `change-cause` (`.github/workflows/change-cause.yaml`), not a
+  push gate: a push carries no PR title or body. It builds nothing (ADR-0111).
+- Recount: `.github/workflows/change-cause-recount.yaml`, monthly.
+- Release v6.37.0 (PR #604). Plan:
+  `docs/plans/2026-12-22-wire-change-cause-check.md`.

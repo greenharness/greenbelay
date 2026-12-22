@@ -62,9 +62,54 @@ and would be refused, none exempt by type (every title is a fix). A hand
 read of the 31 finds 2 false positives (a generated `AGENTS.md` text fix and
 a plugin version bump): 6%, under the one-fifth bar below.
 
+## Fresh sample before wiring (2026-12-22)
+
+Every `fix` PR of greenbelay and greengate outside the month above that the
+check refuses, body and landed plans read: 17 greenbelay, 35 greengate. The
+whole population, read once.
+
+A refusal is true when the PR as a whole corrects what a harness part does,
+wherever the corrected line sits.
+
+- greenbelay (#10, #12, #36, #37, #50, #82, #93, #129, #137, #140, #148, #158,
+  #160, #176, #182, #271, #283): false, #271 (an installer and doctor fix).
+- greengate (#28, #35, #85, #116, #121, #126, #128, #152, #165, #169, #171,
+  #176, #187, #192, #216, #219, #231, #254, #256, #258, #267, #274, #276,
+  #300, #306, #335, #338, #395, #409, #418, #420, #421, #448, #497, #804):
+  false, none.
+
+1 of 52 (2%), under the one-fifth bar. Counting only an edit inside the
+harness path itself (greenbelay #271, #283, #93, #50, #12; greengate #171,
+#335) gives 7 of 52 (13%): those change a guard or gate from a helper file, so
+the path list misses some helpers. 16 old greengate refusals carry a
+non-conventional title and are not `fix` PRs; all false would give 25%, and
+conventional titles are now required by the commit gate.
+
+## Where it runs
+
+`.github/workflows/change-cause.yaml` judges every pull request of greenbelay,
+and again when its description is edited. It builds nothing (ADR-0111): it
+runs a released binary pinned by version and SHA256. A rule or path-list
+change therefore reaches CI only after a release and a bump of both values in
+`change-cause.yaml` and `change-cause-recount.yaml`. A PR that edits the
+workflow can escape the check; only review catches that. On a refusal, edit
+the description: "Re-run jobs" replays the old one.
+
+## Monthly recount
+
+`.github/workflows/change-cause-recount.yaml` runs on the 1st for the previous
+month, or by hand:
+
+```
+gh workflow run change-cause-recount.yaml -f month=2026-11
+```
+
+The job summary counts the five verdicts, gives the named share
+`named / (named + refused)` and lists the refused PRs. Each PR is judged with
+`--base <merge commit>^1` at its head. The counts are retrospective, so a
+refused PR is a candidate escape, not proof that it merged red.
+
 ## Wiring bar
 
-Do not wire the check into a gate or CI while more than a fifth of its
-refusals are false positives on a sampled read. Re-measure the share of
-harness `fix` PRs that name both lines monthly with `--base`, and add a
-count of refused, exempt and named verdicts when it is wired.
+Keep the check out of a gate while more than a fifth of its refusals are false
+positives on a sampled read. It was wired on the sample above.
