@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v6.37.0
+
 patch: `pnpm-store-prune` reads the script after the value of an option in a `-c` cluster (`bash -cO extglob 'pnpm store prune'`), not the value itself (follow-ups t90).
 
 minor: `greenbelay change-cause` checks that a `fix` to a harness part (a hook or guard rule, a skill, an agent, a gate, always-on text) names `Cause:` and `Target:`, or `Exempt: <reason>`, in the PR body or a changed plan (ADR-0079); exit 1 refused, 3 on an I/O or git failure. Over the 112 fix PRs of 2026-11-21 to 2026-12-21 it refuses 31, two of them false positives; it is not wired into any gate (follow-ups t86).
