@@ -4,7 +4,7 @@
 Counts the Edit, MultiEdit and Write calls the `agent-guidance-written` and
 `agent-guidance-shape` rules look at, per kind of file, against all tool calls:
 
-    SKILL.md, CLAUDE.md, CLAUDE.md.tmpl, AGENTS.md, MEMORY.md, agents
+    SKILL.md, CLAUDE.md, CLAUDE.md.tmpl, AGENTS.md, GEMINI.md, MEMORY.md, agents
     (`.claude/agents/*.md` and `dot_claude/agents/*.md`)
 
     tools/agent-guidance-rate.py [--root DIR] [--weeks N] [--until YYYY-MM-DD]
@@ -27,7 +27,8 @@ import pathlib
 import sys
 from collections import defaultdict
 
-KINDS = ["SKILL.md", "CLAUDE.md", "CLAUDE.md.tmpl", "AGENTS.md", "MEMORY.md", "agents"]
+KINDS = ["SKILL.md", "CLAUDE.md", "CLAUDE.md.tmpl", "AGENTS.md", "GEMINI.md", "MEMORY.md",
+         "agents"]
 WRITERS = ("Write", "Edit", "MultiEdit")
 
 

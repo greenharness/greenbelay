@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+patch: `GEMINI.md` counts as agent guidance: `agent-guidance-written` advises on a write to it, `agent-guidance-shape` holds it to the 8,192-byte budget, and a changed root `GEMINI.md` is a changed rule file, so an implementation-review pass no longer carries over it. In a repository with a root `GEMINI.md`, a push that relied on a review pass carried over by patch is asked for a new review, once (follow-ups t100).
 patch: `output-audit` keeps SIGPIPE ignored, so a closed stdout before its first write ends with exit 0 after the `--fingerprint` sidecar is written, not a kill by the signal (141) that reported a recorded run as failed; its help, notes and errors no longer panic on a closed stream (follow-ups t94).
 patch: `change-cause` runs on every greenbelay pull request from the released 6.37.0 binary and refuses a harness `fix` that names no cause, and a monthly workflow recounts the verdicts of the merged PRs (follow-ups t91).
 

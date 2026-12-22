@@ -320,8 +320,8 @@ Rust unit test classifies too; `tests/suppression_rate.rs` runs it.
 
 `agent-guidance-written` and `agent-guidance-shape` are write-tier rules too.
 `tools/agent-guidance-rate.py` counts the Edit, MultiEdit and Write calls to
-`SKILL.md`, `CLAUDE.md`, `CLAUDE.md.tmpl`, `AGENTS.md`, `MEMORY.md` and agent
-definitions per 1000 tool calls, per kind of file:
+`SKILL.md`, `CLAUDE.md`, `CLAUDE.md.tmpl`, `AGENTS.md`, `GEMINI.md`,
+`MEMORY.md` and agent definitions per 1000 tool calls, per kind of file:
 
 ```sh
 tools/agent-guidance-rate.py

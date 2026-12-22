@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -23,3 +23,14 @@ decided-by: agent (ADR-0080): add `GEMINI.md` to all three sets, as `change_caus
 ## Answer looks like
 
 `GEMINI.md` is matched as guidance by `is_guidance` and `kind`, and listed in `RULE_FILES`, each with a table-test case. The change moves hook advice for `GEMINI.md` writes, so the test list names that change. `cargo test --workspace` passes.
+
+## Resolution
+
+gist: `GEMINI.md` counts as guidance in `is_guidance` and `kind`, and a changed root `GEMINI.md` is a changed rule file for the implementation review.
+
+- Hook advice that moves: a write to any `GEMINI.md` now gets `agent-guidance-written`, and one that grows it past 8,192 bytes gets `agent-guidance-shape` (`guidance_gemini_md_crossing_the_budget_gets_both_advices`).
+- `RULE_FILES` lists the root `GEMINI.md`: a review pass no longer carries over a change to it. A repository without one keeps its fingerprint.
+- `tools/agent-guidance-rate.py` counts it as its own kind, to stay in step with the guard.
+- Table cases: `guidance_paths_are_recognised`, `kinds`, `root_instruction_files_are_rule_files_and_nested_ones_are_not`; the rebase test covers `GEMINI.md` beside `AGENTS.md`.
+
+Plan: `docs/plans/2026-12-22-gemini-guidance-guards.md`.

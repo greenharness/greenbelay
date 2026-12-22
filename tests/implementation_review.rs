@@ -2611,12 +2611,17 @@ fn a_rebase_that_changes_the_patch_or_the_rules_needs_a_new_review() {
     assert!(advised(&said).contains("(stale)"), "{said:?}");
 
     // Only the rules changed on main.
-    let w = World::new("bypatch-rules");
-    let repo = w.repo("app");
-    let transcript = reviewed(&w, &repo);
-    advance_main_and_rebase(&w, &repo, &[("AGENTS.md", "# new rules\n")]);
-    let said = w.push(&repo, "s1", Some(&transcript));
-    assert!(advised(&said).contains("(stale)"), "{said:?}");
+    for (name, file) in [
+        ("bypatch-rules", "AGENTS.md"),
+        ("bypatch-rules-gemini", "GEMINI.md"),
+    ] {
+        let w = World::new(name);
+        let repo = w.repo("app");
+        let transcript = reviewed(&w, &repo);
+        advance_main_and_rebase(&w, &repo, &[(file, "# new rules\n")]);
+        let said = w.push(&repo, "s1", Some(&transcript));
+        assert!(advised(&said).contains("(stale)"), "{file}: {said:?}");
+    }
 }
 
 #[test]

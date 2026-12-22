@@ -46,9 +46,10 @@ repository's rule files are unchanged (ADR-0034,
 `work.implementation-review-binding`). The patch is `git diff --binary
 <merge-base> <pushed> -- . ':!docs/plans'` hashed by `git patch-id
 --verbatim`: whitespace counts, index lines and hunk line numbers do not.
-The rules are the entries of `AGENTS.md`, `CLAUDE.md`, `.adr.yaml`, `.adr/`
-and `.claude/` in the pushed tree. So a rebase onto a moved `main` that
-does not touch the patch or the rules keeps the review. A rebase that
+The rules are the entries of the root `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`
+and `.adr.yaml`, and of `.adr/` and `.claude/` in the pushed tree. So a
+rebase onto a moved `main` that does not touch the patch or the rules keeps
+the review. A rebase that
 resolved a conflict, changed a line of the patch's context, or brought new
 rules does not, with one exception: the root `CHANGELOG.md` (ADR-0059).
 A release rewrites the lines around a branch's `## Unreleased` entry, so a
@@ -489,8 +490,8 @@ one `greentopo rules` run for every profile of the push. A pack refresh that
 adds or changes a rule the seat sees only as an index line therefore keeps
 its pass, journalled `reviewed-by-patch-rules-moved`; the pass file's `how`
 ends in ` rules-moved`. A changed judged rule, any change to AGENTS.md,
-CLAUDE.md, `.adr.yaml`, `.claude/` or `.adr/` outside `packs/`, a record
-without `judged`, and a greentopo that fails are each a miss. The
+CLAUDE.md, GEMINI.md, `.adr.yaml`, `.claude/` or `.adr/` outside `packs/`,
+a record without `judged`, and a greentopo that fails are each a miss. The
 implementation review reads every rule in full and never carries this way.
 
 ### A copy of a reviewed block

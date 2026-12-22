@@ -2,8 +2,8 @@
 //! agent reads as guidance.
 //!
 //! The `guidance.*` and `prose.*` rules (ADR-0026, ADR-0032) govern such
-//! files: skills, the always-on `CLAUDE.md`, `AGENTS.md` and `MEMORY.md`, and
-//! subagent definitions. The advice names the command that lists them.
+//! files: skills, the always-on `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` and
+//! `MEMORY.md`, and subagent definitions. The advice names the command that lists them.
 //!
 //! Like `lint-suppression-added`, `examine` never fires — the backtester sees
 //! no Edit or Write calls — and the rule lives in the hook's file path, which
@@ -47,7 +47,7 @@ pub fn is_guidance(path: &Path) -> bool {
     };
     if matches!(
         name,
-        "SKILL.md" | "CLAUDE.md" | "CLAUDE.md.tmpl" | "AGENTS.md" | "MEMORY.md"
+        "SKILL.md" | "CLAUDE.md" | "CLAUDE.md.tmpl" | "AGENTS.md" | "GEMINI.md" | "MEMORY.md"
     ) {
         return true;
     }
@@ -84,6 +84,7 @@ mod tests {
             "CLAUDE.md",
             "dot_claude/CLAUDE.md.tmpl",
             "r/AGENTS.md",
+            "r/GEMINI.md",
             "m/MEMORY.md",
             "r/.claude/agents/reviewer.md",
             "r/dot_claude/agents/reviewer.md",
