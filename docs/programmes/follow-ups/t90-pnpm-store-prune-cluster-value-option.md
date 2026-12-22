@@ -20,6 +20,8 @@ t85 (PR #591) made `pnpm-store-prune` read the string after `-c` or a short-opti
 
 A cluster that holds `c` and a value-taking option (`O`, `o`) consumes the next word as that option's value, so the string after it is read as the script. `bash -cO extglob 'pnpm store prune'` fires, and its corpus case flips from `nomatch` to `match`. The `holds-until:` comment on `is_c_option` is replaced by a note on the value-taking rule. `cargo test --workspace` passes.
 
+## Resolution
+
 gist: a `-c` cluster's value-taking options (`o`, and `O` outside zsh) now consume their values, so `bash -cO extglob 'pnpm store prune'` fires.
 
 `valued_letters` shifts the script word; corpus case flipped to `match`, with `-cOO`, `-co`, zsh `-cO`/`-co` and an echo control added. A `holds-until:` stays for an option word after the cluster (`bash -c -O extglob '…'`). Plan: docs/plans/2026-12-22-pnpm-store-prune-cluster-value.md.
