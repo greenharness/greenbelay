@@ -4,8 +4,9 @@ name: change-cause
 # always-on text) names its `Cause:` and `Target:`, or `Exempt: <reason>`, in
 # the PR body or a plan it changes (ADR-0079, docs/change-cause.md).
 #
-# Nothing is built here: a released, checksum-pinned binary judges the PR, so
-# the PR's source cannot change the checker (ADR-0111: no build on a PR).
+# Nothing is built here (ADR-0111: no build on a PR): a released,
+# checksum-pinned binary judges the PR. That pins the binary, not this file: a
+# PR that edits the workflow runs its edit, and only review catches it.
 # `edited` re-runs it when the description changes.
 on:
   pull_request:
@@ -42,13 +43,14 @@ jobs:
           for attempt in 1 2 3; do
             rc=0
             timeout 60 gh release download "v$GREENBELAY" --repo greenharness/greenbelay \
-              --pattern "$name.tar.gz" -O "$RUNNER_TEMP/$name.tar.gz" --clobber || rc=$?
+              --pattern "$name.tar.gz" -O "$RUNNER_TEMP/$name.tar.gz" --clobber 2>&1 | tee "$RUNNER_TEMP/download.log" || rc=$?
             [ "$rc" = 0 ] && break
-            if [ "$attempt" = 3 ]; then
+            # A release or asset that is not there stays not there.
+            if [ "$attempt" = 3 ] || grep -q "release not found\|no assets match" "$RUNNER_TEMP/download.log"; then
               echo "::error::could not download $name.tar.gz from v$GREENBELAY (exit $rc; 124 = timed out)"
               exit 1
             fi
-            sleep $((attempt * 5))
+            sleep $((5 * 2 ** (attempt - 1) + RANDOM % 5))
           done
           echo "$GREENBELAY_SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP"
@@ -67,7 +69,8 @@ jobs:
             --body-file="$RUNNER_TEMP/body.md" 2>&1)" || rc=$?
           printf '%s\n' "$out"
           # Four backticks: the output's own lines cannot end the block early.
-          printf '````text\n%s\n````\n' "$out" >> "$GITHUB_STEP_SUMMARY"
+          fence="\`\`\`\`"
+          printf '%stext\n%s\n%s\n' "$fence" "$out" "$fence" >> "$GITHUB_STEP_SUMMARY"
           case "$rc" in
             0) ;;
             1)

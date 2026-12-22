@@ -41,6 +41,9 @@ paths = subprocess.check_output(
 with open(stub + "/diffs.log", "a") as log:
     log.write(" ".join(paths) + "\\n")
 mode = os.environ.get("MODE", "")
+# A good verdict first: only the exit status may make these fail.
+if mode in ("exit2", "exit101", "signal"):
+    print('{{"verdict": "not-harness"}}', flush=True)
 if mode == "exit2": sys.exit(2)
 if mode == "exit101": sys.exit(101)
 if mode == "signal": os.kill(os.getpid(), signal.SIGKILL)
@@ -164,9 +167,13 @@ class Recount(unittest.TestCase):
 
     def test_a_checker_failure_prints_no_counts(self):
         before = self.worktrees()
-        for mode in ("exit2", "exit101", "signal", "junk"):
+        for mode, said in (("exit2", "exited 2"), ("exit101", "exited 101"),
+                           ("signal", "exited -9"), ("junk", "verdict")):
             with self.subTest(mode):
-                self.assert_no_counts(self.script(MODE=mode))
+                done = self.script(MODE=mode)
+                self.assert_no_counts(done)
+                self.assertIn(said, done.stderr)
+                self.assertIn("#1:", done.stderr)
         self.assertEqual(self.worktrees(), before)
 
     def test_a_gh_git_or_list_failure_prints_no_counts(self):
@@ -179,10 +186,29 @@ class Recount(unittest.TestCase):
         self.assert_no_counts(self.script())
         self.assertEqual(self.worktrees(), before)
 
-    def test_a_malformed_month_is_usage(self):
-        for month in ("2026-13", "nov", "2026-1"):
-            with self.subTest(month):
-                self.assert_no_counts(self.script("--month", month), code=2)
+    def test_a_bad_gh_item_is_named(self):
+        for merge in (None, {}, {"oid": "-x"}):
+            with self.subTest(merge=merge):
+                item = self.pr(5, "fix: x", "0" * 40)
+                item["mergeCommit"] = merge
+                self.prs([item])
+                done = self.script()
+                self.assert_no_counts(done)
+                self.assertIn("gh pr list item", done.stderr)
+
+    def test_a_stuck_call_is_cut_off(self):
+        before = self.worktrees()
+        done = self.script("--timeout", "3", MODE="hang")
+        self.assert_no_counts(done)
+        self.assertIn("did not finish in 3", done.stderr)
+        self.assertEqual(self.worktrees(), before)
+
+    def test_bad_arguments_are_usage(self):
+        for args in (("--month", "2026-13"), ("--month", "nov"),
+                     ("--month", "2026-1"), ("--limit", "0"),
+                     ("--limit", "1001"), ("--timeout", "0")):
+            with self.subTest(args):
+                self.assert_no_counts(self.script(*args), code=2)
 
     def test_the_default_month_in_january_is_december(self):
         month, first, last = recount.month_range("", datetime.date(2027, 1, 1))
@@ -199,6 +225,7 @@ class Recount(unittest.TestCase):
         deadline = time.monotonic() + 30
         while not os.path.exists(marker) and time.monotonic() < deadline:
             time.sleep(0.05)
+        self.assertTrue(os.path.exists(marker), "the checker never ran")
         process.send_signal(signal.SIGTERM)
         out, _ = process.communicate(timeout=60)
         self.assertEqual((process.returncode, out), (143, b""))

@@ -40,13 +40,14 @@ jobs:
           for attempt in 1 2 3; do
             rc=0
             timeout 60 gh release download "v$GREENBELAY" --repo greenharness/greenbelay \
-              --pattern "$name.tar.gz" -O "$RUNNER_TEMP/$name.tar.gz" --clobber || rc=$?
+              --pattern "$name.tar.gz" -O "$RUNNER_TEMP/$name.tar.gz" --clobber 2>&1 | tee "$RUNNER_TEMP/download.log" || rc=$?
             [ "$rc" = 0 ] && break
-            if [ "$attempt" = 3 ]; then
+            # A release or asset that is not there stays not there.
+            if [ "$attempt" = 3 ] || grep -q "release not found\|no assets match" "$RUNNER_TEMP/download.log"; then
               echo "::error::could not download $name.tar.gz from v$GREENBELAY (exit $rc; 124 = timed out)"
               exit 1
             fi
-            sleep $((attempt * 5))
+            sleep $((5 * 2 ** (attempt - 1) + RANDOM % 5))
           done
           echo "$GREENBELAY_SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP"

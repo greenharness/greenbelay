@@ -71,8 +71,8 @@ The per-PR labels go in `docs/change-cause.md`.
 - Release first: the next minor of greenbelay from `main`, which already holds
   `change-cause` (v6.36.0 predates it). Both workflows download that release's
   linux tarball through `gh release download` and check its pinned SHA256, as
-  `ci.yaml` does greenspotter. Neither builds, and a PR cannot edit the checker
-  that judges it.
+  `ci.yaml` does greenspotter. Neither builds, and a PR's source changes do not alter the binary that
+  judges it. A PR that edits the workflow does; only review catches that.
 - `.github/workflows/change-cause.yaml`, job `change-cause`, on
   `pull_request` `[opened, synchronize, reopened, edited]`. Full-depth
   checkout, `permissions: contents: read`, timeout, a concurrency group per PR
@@ -104,6 +104,11 @@ The per-PR labels go in `docs/change-cause.md`.
 - The counts are retrospective: the current checker over current PR metadata.
   A refused PR is a candidate escape, not proof that it merged red, and the
   summary says so.
+
+## Stock option
+No GitHub Action or `gh` verb judges a PR by this repository's rule, so the
+binary judges and the script only lists, checks out and counts; `gh pr list
+--json` cannot read each PR's plans, and its file list stops at 100.
 
 ## Phases
 - [x] Phase 0 — release the next minor, as its own PR, merged, tagged and published before Phase 1 pins its checksum: `Cargo.toml` (version and inter-crate pins), `Cargo.lock`, `greenharness.toml`, `CHANGELOG.md` (`## v<version>` section)
@@ -137,18 +142,29 @@ Observed before the push (2026-12-22):
 - Phase 0: v6.37.0 published (PR #604; the release run needed 4 attempts, the
   macOS jobs not acquired). Linux asset SHA256 `e9c2523a…2109` equals
   `SHA256SUMS`; the macOS asset runs `change-cause --help`.
+  The Linux asset was not run here (no Docker daemon): the PR's own
+  `change-cause` check is its first run.
 - Phase 1: the committed step, run locally under `bash -eo pipefail` with the
   released binary: empty body → 1 with the next step, `Cause:`+`Target:` → 0,
   `Exempt:` → 0, a missing base → 3. The PR's own check and the scratch PR are
   recorded in the pull request.
-- Phase 2: the script test, 7 tests OK. 2026-11 with the released binary: 191
+- Phase 2: the script test, 9 tests OK after the review fixes. 2026-11 with the released binary: 191
   PRs, equal to `gh pr list`; 6 refused (#271 among them), 39 exempt by type,
   146 not-harness, 0 named; no worktree left.
+
+## Implementation review
+- implementation-review (opus): round 1 approve-with-changes, 6 findings fixed (timeouts, backoff, worktree cleanup, stock option, records); 107k, 94 s.
+- backend, lang:python: approve-with-changes, fixed (stronger exit tests, checked `gh` items, enum, PR number in errors); 121k.
+- platform, unix: approve-with-changes, fixed (narrowed header comment, no prompt, signal line, `--limit` bounds); 125k.
 
 ## Rollback
 Revert the workflow PR: no data is written and no branch protection changes. The Phase 0 release is not reverted (crates.io is immutable); a bad one is superseded by the next version.
 
 ## Decision log
+- 2026-12-22 — the branch carries a `chore(adr)` pack refresh (ADR-0120,
+  ADR-0121), which `worktree-task` puts before the plan commit.
+- 2026-12-22 — no retry inside the recount: a failed month is rerun with
+  `-f month=YYYY-MM`. Each call has a timeout.
 - 2026-12-22 — the check is a CI job that downloads a released binary.
   `ci.project-mode` (ADR-0111) forbids a build or test step on an `rnd`
   repository's pull request, so it builds nothing, like `adr.yaml`. A push gate
