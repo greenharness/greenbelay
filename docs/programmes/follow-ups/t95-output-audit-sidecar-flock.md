@@ -11,6 +11,8 @@ repos = ["greenbelay"]
 
 From t87 (PR #595). Two concurrent `output-audit --fingerprint` runs can lose a run entry in the sidecar: today a late concurrent write is caught only by a re-read check. `std::fs::File::lock` would close that, but it needs Rust 1.89 and the workspace `rust-version` is 1.85.0. Do this once the minimum supported Rust version reaches 1.89 (or with a crate already in the dependency tree, if one gives an advisory lock on both macOS and Linux).
 
+Note from t96 (PR #616): the lock's failures should come back through the typed `WriteError` that `Plan::write` returns (`Changed`, `Damaged`, `Read`, `Write`), so a refused lock is told apart from an I/O failure the way `Plan::write` already does.
+
 ## Look at
 
 - `crates/greenbelay-guard/src/output_fingerprint.rs` (the sidecar read-modify-write)
