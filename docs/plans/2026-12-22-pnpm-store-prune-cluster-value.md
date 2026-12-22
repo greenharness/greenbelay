@@ -26,11 +26,13 @@ ticket: greenbelay:follow-ups/t90-pnpm-store-prune-cluster-value-option
 
 ## Verification
 
-`cargo test --workspace` passes; the corpus cases above give `match` for each listed form and `nomatch` for the echo control.
+`cargo test -p greenbelay --test corpus` and `cargo test -p greenbelay-guard` pass; the corpus cases above give `match` for each listed form and `nomatch` for the echo control.
 
 ## Observed
 
-- `cargo test -p greenbelay-guard pnpm` (macOS): passes; the corpus gives `match` for `bash -cO extglob`, `-cOO`, `bash -co pipefail`, `zsh -cO`, `zsh -co errexit`, and `nomatch` for the echo control.
+- `cargo test -p greenbelay --test corpus` (the test that scores `pnpm-store-prune.cases`): ok, 3 passed. With `valued_letters` zeroed (reverted after) it fails on lines 34, 35, 36 and 38 (`rule did not fire`), so the new cases bind the change.
+- `cargo test -p greenbelay-guard`: ok, including the rule's unit tests.
+- `cargo test --workspace` was started twice and stopped at the background time limit on a busy host; the two suites above cover the touched code. Not completed here.
 
 ## Non-goals
 
