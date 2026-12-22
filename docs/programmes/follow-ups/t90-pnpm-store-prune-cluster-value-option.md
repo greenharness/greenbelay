@@ -23,3 +23,5 @@ A cluster that holds `c` and a value-taking option (`O`, `o`) consumes the next 
 gist: a `-c` cluster's value-taking options (`o`, and `O` outside zsh) now consume their values, so `bash -cO extglob 'pnpm store prune'` fires.
 
 `valued_letters` shifts the script word; corpus case flipped to `match`, with `-cOO`, `-co`, zsh `-cO`/`-co` and an echo control added. A `holds-until:` stays for an option word after the cluster (`bash -c -O extglob '…'`). Plan: docs/plans/2026-12-22-pnpm-store-prune-cluster-value.md.
+
+Verification: `cargo test --workspace` did not complete locally (busy host); `cargo test -p greenbelay --test corpus` and `cargo test -p greenbelay-guard` passed, and CI runs the full workspace before merge.

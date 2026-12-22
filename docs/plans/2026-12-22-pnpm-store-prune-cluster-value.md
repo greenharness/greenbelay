@@ -38,6 +38,10 @@ ticket: greenbelay:follow-ups/t90-pnpm-store-prune-cluster-value-option
 
 Option words after the `-c` cluster (`bash -c -O extglob '…'`, `bash -c -l '…'`); they stay silent. Options before `-c` already work.
 
+## Implementation review
+
+- implementation-review: round 1 rework (evidence ran the wrong test); fixed with the corpus test and a mutation run; Delta approve-with-changes, ticket note added.
+
 ## Code review
 
 Declared code review for greenbelay: none — a small rule fix with corpus cases.
