@@ -461,6 +461,27 @@ fn migration_mode(name: &Sub, args: &[OsString]) -> MigrationMode {
     }
 }
 
+/// Write to stderr without panicking. `eprintln!` panics when stderr is
+/// closed, which a command that keeps SIGPIPE ignored (see `main`) can meet.
+fn stderr_quietly(message: std::fmt::Arguments<'_>) {
+    use std::io::Write as _;
+    let _ = std::io::stderr().lock().write_fmt(message); // stderr is the last channel: nowhere left to report
+}
+
+/// `eprintln!` that ignores a closed stderr (`stderr_quietly`).
+macro_rules! say_err {
+    ($($arg:tt)*) => {
+        stderr_quietly(format_args!("{}\n", format_args!($($arg)*)))
+    };
+}
+
+/// `eprint!` that ignores a closed stderr (`stderr_quietly`).
+macro_rules! say_err_raw {
+    ($($arg:tt)*) => {
+        stderr_quietly(format_args!($($arg)*))
+    };
+}
+
 /// Run the one-time migration before a command. Only a `Capped` command can
 /// be refused; for every other mode the command goes on whatever happens,
 /// and a command that may talk says once that the migration failed.
@@ -470,12 +491,7 @@ fn preflight_migration(name: &Sub, args: &[OsString]) -> Result<(), String> {
         MigrationMode::Zero => {
             let failed = greenbelay_guard::migrate::preflight();
             if failed && !matches!(name, Sub::Hook) {
-                // SIGPIPE may be ignored here (`output-audit`): a closed stderr
-                // must not panic.
-                let _ = std::io::Write::write_fmt(
-                    &mut std::io::stderr().lock(),
-                    format_args!("{BIN}: migration failed (see {BIN} doctor); run {BIN} migrate\n"),
-                );
+                say_err!("{BIN}: migration failed (see {BIN} doctor); run {BIN} migrate");
             }
             Ok(())
         }
@@ -1905,25 +1921,6 @@ fn run_size_replay(args: &[OsString]) -> ExitCode {
 fn run_output_audit(args: &[OsString]) -> ExitCode {
     use greenbelay_guard::output_audit::{self, Instant, Window};
     use greenbelay_guard::output_fingerprint;
-    // SIGPIPE is ignored for this command (see `main`), so a write to a
-    // closed stderr fails instead of killing the process, and `eprintln!`
-    // would panic on it. The message is lost; the exit code is kept.
-    macro_rules! say_err {
-        ($($arg:tt)*) => {{
-            let _ = std::io::Write::write_fmt(
-                &mut std::io::stderr().lock(),
-                format_args!("{}\n", format_args!($($arg)*)),
-            );
-        }};
-    }
-    macro_rules! say_err_raw {
-        ($($arg:tt)*) => {{
-            let _ = std::io::Write::write_fmt(
-                &mut std::io::stderr().lock(),
-                format_args!($($arg)*),
-            );
-        }};
-    }
     let args: Vec<String> = args
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
@@ -1931,9 +1928,18 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         // A closed reader is not an error: SIGPIPE is ignored for this
         // command, so the write fails instead of killing the process.
-        let _ =
-            std::io::Write::write_all(&mut std::io::stdout().lock(), OUTPUT_AUDIT_USAGE.as_bytes());
-        return ExitCode::SUCCESS;
+        use std::io::Write as _;
+        let mut stdout = std::io::stdout().lock();
+        return match stdout
+            .write_all(OUTPUT_AUDIT_USAGE.as_bytes())
+            .and_then(|()| stdout.flush())
+        {
+            Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+                say_err!("{BIN}: output-audit: cannot write the help: {e}");
+                ExitCode::from(1)
+            }
+            _ => ExitCode::SUCCESS,
+        };
     }
     let usage = |why: &str| {
         say_err!("{BIN}: output-audit: {why}; try `{BIN} output-audit --help`");

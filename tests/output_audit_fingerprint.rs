@@ -16,23 +16,28 @@ impl Dir {
     }
 
     fn run(&self, transcripts: &Path, extra: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_greenbelay"))
-            .args([
-                "output-audit",
-                "--since",
-                "2026-12-14T00:00:00Z",
-                "--until",
-                "2026-12-21T00:00:00Z",
-                "--transcripts",
-            ])
-            .arg(transcripts)
-            .args(extra)
-            .env("CLAUDE_CONFIG_DIR", self.0.join("claude"))
-            .env("GIT_CONFIG_GLOBAL", self.0.join("global"))
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("XDG_STATE_HOME", self.0.join("state"))
+        self.command(transcripts, extra)
             .output()
             .expect("the binary runs")
+    }
+
+    fn command(&self, transcripts: &Path, extra: &[&str]) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_greenbelay"));
+        cmd.args([
+            "output-audit",
+            "--since",
+            "2026-12-14T00:00:00Z",
+            "--until",
+            "2026-12-21T00:00:00Z",
+            "--transcripts",
+        ])
+        .arg(transcripts)
+        .args(extra)
+        .env("CLAUDE_CONFIG_DIR", self.0.join("claude"))
+        .env("GIT_CONFIG_GLOBAL", self.0.join("global"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("XDG_STATE_HOME", self.0.join("state"));
+        cmd
     }
 
     fn sidecar(&self) -> PathBuf {
@@ -234,35 +239,14 @@ fn closed_pipe() -> Stdio {
 }
 
 #[cfg(unix)]
-impl Dir {
-    fn audit_command(&self, extra: &[&std::ffi::OsStr]) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_greenbelay"));
-        cmd.args([
-            "output-audit",
-            "--since",
-            "2026-12-14T00:00:00Z",
-            "--until",
-            "2026-12-21T00:00:00Z",
-            "--transcripts",
-        ])
-        .arg(self.0.join("transcripts"))
-        .args(extra)
-        .env("CLAUDE_CONFIG_DIR", self.0.join("claude"))
-        .env("GIT_CONFIG_GLOBAL", self.0.join("global"))
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("XDG_STATE_HOME", self.0.join("state"));
-        cmd
-    }
-}
-
-#[cfg(unix)]
 #[test]
 fn a_closed_reader_exits_zero_and_the_run_is_recorded() {
-    use std::ffi::OsStr;
     let dir = Dir::new("pipe");
+    let transcripts = dir.0.join("transcripts");
     let fp = dir.sidecar();
+    let fp = fp.to_str().unwrap();
     let out = dir
-        .audit_command(&[OsStr::new("--fingerprint"), fp.as_os_str()])
+        .command(&transcripts, &["--fingerprint", fp])
         .stdout(closed_pipe())
         .stderr(Stdio::piped())
         .output()
@@ -278,11 +262,12 @@ fn a_closed_reader_exits_zero_and_the_run_is_recorded() {
 #[cfg(unix)]
 #[test]
 fn a_closed_stdout_and_stderr_still_exit_zero_and_record_the_run() {
-    use std::ffi::OsStr;
     let dir = Dir::new("pipe-both");
+    let transcripts = dir.0.join("transcripts");
     let fp = dir.sidecar();
+    let fp = fp.to_str().unwrap();
     let status = dir
-        .audit_command(&[OsStr::new("--fingerprint"), fp.as_os_str()])
+        .command(&transcripts, &["--fingerprint", fp])
         .stdout(closed_pipe())
         .stderr(closed_pipe())
         .status()
@@ -294,10 +279,10 @@ fn a_closed_stdout_and_stderr_still_exit_zero_and_record_the_run() {
 #[cfg(unix)]
 #[test]
 fn help_into_a_closed_reader_exits_zero() {
-    use std::ffi::OsStr;
     let dir = Dir::new("pipe-help");
+    let transcripts = dir.0.join("transcripts");
     let out = dir
-        .audit_command(&[OsStr::new("--help")])
+        .command(&transcripts, &["--help"])
         .stdout(closed_pipe())
         .stderr(Stdio::piped())
         .output()
@@ -309,11 +294,12 @@ fn help_into_a_closed_reader_exits_zero() {
 #[cfg(unix)]
 #[test]
 fn a_closed_stderr_keeps_the_usage_and_refusal_exit_codes() {
-    use std::ffi::OsStr;
     let dir = Dir::new("pipe-codes");
+    let transcripts = dir.0.join("transcripts");
     let fp = dir.sidecar();
+    let fp = fp.to_str().unwrap();
     let usage = dir
-        .audit_command(&[OsStr::new("--rebaseline")])
+        .command(&transcripts, &["--rebaseline"])
         .stdout(Stdio::null())
         .stderr(closed_pipe())
         .status()
@@ -321,7 +307,7 @@ fn a_closed_stderr_keeps_the_usage_and_refusal_exit_codes() {
     assert_eq!(usage.code(), Some(2), "{usage:?}");
 
     let first = dir
-        .audit_command(&[OsStr::new("--fingerprint"), fp.as_os_str()])
+        .command(&transcripts, &["--fingerprint", fp])
         .output()
         .unwrap();
     assert_eq!(first.status.code(), Some(0), "{}", stderr(&first));
@@ -331,12 +317,35 @@ fn a_closed_stderr_keeps_the_usage_and_refusal_exit_codes() {
     doc["fingerprint"] = serde_json::json!(canonical);
     std::fs::write(dir.sidecar(), doc.to_string()).unwrap();
     let refused = dir
-        .audit_command(&[OsStr::new("--fingerprint"), fp.as_os_str()])
+        .command(&transcripts, &["--fingerprint", fp])
         .stdout(Stdio::null())
         .stderr(closed_pipe())
         .status()
         .unwrap();
     assert_eq!(refused.code(), Some(3), "{refused:?}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn help_that_cannot_be_written_for_another_reason_exits_1() {
+    let dir = Dir::new("full");
+    let transcripts = dir.0.join("transcripts");
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let out = dir
+        .command(&transcripts, &["--help"])
+        .stdout(full)
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("cannot write the help"),
+        "{}",
+        stderr(&out)
+    );
 }
 
 #[cfg(unix)]
