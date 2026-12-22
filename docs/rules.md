@@ -162,9 +162,9 @@ for 30 days and apart from the journal's rotation, in
 `size-evidence/<day>.jsonl` beside the journal; `greenbelay size-evidence
 [--days <n>] [--relay-dir <dir>]` pairs each handoff request with the
 clear-relay's `submit` line within 2 h: a session with no relay log is an
-unheeded request (the relay writes one only once it arms), and only an
-unreadable relay directory or log counts as missing evidence. A day file
-that cannot be written is journalled `watched size-evidence-unwritable`.
+unheeded request (the relay writes one only once it arms or reports a near
+miss), and only an unreadable relay directory or log counts as missing
+evidence. A day file that cannot be written is journalled `watched size-evidence-unwritable`.
 Rollback: `git config --global greenbelay.clear-at-boundary.size-stance observe`.
 
 The `clear-relay` Claude Code plugin, which `install --write` places, acts on
@@ -181,7 +181,8 @@ submit and failure goes as one JSON line to
 relay cannot read arms nothing: a toast says why, and a `near-miss` line carries
 the same `reason` (no single backticked prompt, an empty one, one over 2,000
 characters, or a handoff that runs over several lines). A handoff followed by
-other text, or inside a code fence, says nothing. A `submit` line carries `named`:
+other text, inside a code fence, or over several lines with more backticks in its
+prompt says nothing. A `submit` line carries `named`:
 the ticket a `resume <repo> <programme> <ticket>: …` prompt names, as
 `{repo, programme, ticket}` (the ticket as relais prints it, the stem of its
 file); a driver's `resume <repo> <programme> drive: <id>,<id>` prompt (ADR-0092)
