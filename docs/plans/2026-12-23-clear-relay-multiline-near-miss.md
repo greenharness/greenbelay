@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f364-clear-relay-multiline-prompt-near-miss
 repos: [greenbelay]
 ticket: decisions:follow-ups/f364-clear-relay-multiline-prompt-near-miss
@@ -65,7 +65,7 @@ reaches an installed session.
 
 ## Phases
 
-- [ ] Phase 1 — the check, its tests, the version, `docs/rules.md` and the release note: `plugin/clear-relay/hooks/register.ts`, `plugin/clear-relay/hooks/register.test.ts`, `plugin/clear-relay/.claude-plugin/plugin.json`, `docs/rules.md`, `CHANGELOG.md`
+- [x] Phase 1 — the check, its tests, the version, `docs/rules.md` and the release note: `plugin/clear-relay/hooks/register.ts`, `plugin/clear-relay/hooks/register.test.ts`, `plugin/clear-relay/.claude-plugin/plugin.json`, `docs/rules.md`, `CHANGELOG.md`
 
 ## Verification
 
@@ -88,5 +88,25 @@ still passes; it does not read the version. The release is not part of this
 plan: once one ships and `greenbelay install --write` has run,
 `~/.claude/plugins/cache/greenbelay/clear-relay/0.4.0/hooks/register.ts` must
 hold `near-miss`. That check is reported as a follow-up.
+
+## Observed
+
+| input | expected | actual |
+| --- | --- | --- |
+| `claude plugin test plugin/clear-relay`, old `register.ts`, new tests | the new positive cases fail | 5 fail: the 4 new shapes and the changed existing test |
+| the same, new `register.ts` | all pass | 60 pass, 0 fail |
+| `cargo test --test plugin_install` | pass | 6 pass |
+| a terminal session with `--plugin-dir plugin/clear-relay`, the answer a prompt over two lines | toast and one `near-miss`, nothing armed | toast `clear-relay: not armed, the handoff runs over several lines`; one `near-miss` line with that reason; no clear |
+| the same, the answer a complete handoff line then `second line` | silence | no toast, no log |
+
+## Decision log
+
+- The code drops the capture that Behaviour pins: `HANDOFF_AT_END.test(answer.trimEnd())` decides alone. The branch runs only when the last line does not open the handoff, so a match always spans lines.
+- In the existing test the new toast comes between the empty and the overlong ones, not before both.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, then the Delta approve-with-changes: docs gap fixed; results and the dropped capture recorded here (94k + 28k tokens, 39 s + 31 s).
+- lang:typescript (sonnet): approve-with-changes, then approve: redundant capture removed (42k + 13k tokens, 18 s + 9 s).
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:typescript,tui,unix,codex body-sha=74cb6d5fc04a -->
