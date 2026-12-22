@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+patch: `change-cause` runs on every greenbelay pull request from the released 6.37.0 binary and refuses a harness `fix` that names no cause, and a monthly workflow recounts the verdicts of the merged PRs (follow-ups t91).
+
 ## v6.37.0
 
 patch: `pnpm-store-prune` reads the script after the value of an option in a `-c` cluster (`bash -cO extglob 'pnpm store prune'`), not the value itself (follow-ups t90).
