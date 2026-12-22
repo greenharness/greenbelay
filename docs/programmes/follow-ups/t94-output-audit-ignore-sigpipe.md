@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -20,3 +20,9 @@ From t87 (PR #595). `greenbelay output-audit` dies of SIGPIPE when stdout closes
 ## Answer looks like
 
 With stdout closed before the first write, `output-audit` exits 0 (or the documented BrokenPipe status) and writes the sidecar as on an open stdout; the closed-reader test asserts that exit status on Linux and macOS CI. No other command changes behaviour.
+
+## Resolution
+
+gist: `output-audit` keeps SIGPIPE ignored, so a closed stdout exits 0 with the sidecar written; its help, notes and errors no longer panic on a closed stream.
+
+`Sub::OutputAudit` joined the commands that keep SIGPIPE ignored in `src/main.rs`; the stderr writes of the command (and the migration note before it) go through `stderr_quietly`, `--help` treats only `BrokenPipe` as success. The closed-reader tests close the pipe before the spawn, assert exit 0 and the recorded run, and cover `--help`, both streams closed, a usage error (2), a refusal (3) and, on Linux, `--help` into `/dev/full` (1). No other command changed. Plan: `docs/plans/2026-12-22-output-audit-ignore-sigpipe.md`.

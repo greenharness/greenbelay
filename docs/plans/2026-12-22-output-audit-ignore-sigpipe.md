@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 plan-id: p-01MAF3H4J2PVC402M7QWABX1N5
 branch: prog/follow-ups/t94-output-audit-ignore-sigpipe
 repos: [greenbelay]
@@ -60,14 +60,22 @@ BrokenPipe branch never runs.
   refusal still exits 3. They run on Linux and macOS.
 
 ## Phases
-- [ ] Phase 1 — ignore SIGPIPE and tighten the test: `src/main.rs`, `tests/output_audit_fingerprint.rs`, `CHANGELOG.md`
+- [x] Phase 1 — ignore SIGPIPE and tighten the test: `src/main.rs`, `tests/output_audit_fingerprint.rs`, `CHANGELOG.md`
 
 ## Verification
-- `cargo test --test output_audit_fingerprint` fails on the new tests before
-  the `main.rs` change (killed by signal 13, `status.code()` is `None`) and
-  passes after.
-- On a real window, with the built binary in bash:
-  `greenbelay output-audit --since <t0> --until <t1> --fingerprint <new file> | true; echo ${PIPESTATUS[0]}`
-  prints 0 and the file holds one entry in `runs`.
-- `cargo test` reports 0 failed.
+- `cargo test --test output_audit_fingerprint` on the old `main.rs`: 4 of the
+  new tests failed, each killed by signal 13 (`status.code()` is `None`); with
+  the change all pass (macOS; the `/dev/full` test is Linux-only and runs on CI).
+- Real run, built binary, empty transcripts directory, bash:
+  `output-audit ... --fingerprint <new file> 2>/dev/null | true; echo ${PIPESTATUS[0]}`
+  printed `status=0` and the file held 1 entry in `runs` (before the change a
+  closed reader killed it with 141).
+- `cargo clippy` and fmt passed in the commit gate; the full workspace suite
+  runs in CI.
+
+## Implementation review
+- implementation-review: round 1 approve-with-changes (help swallowed errors, stderr discard reasons, plan not closed); Delta: approve-with-changes, only the plan closing, done here.
+- backend, lang:rust, unix: round 1 approve-with-changes (help write; one helper; shared builder), Delta approve. tui: approve.
+- Carried: no test forces a failed migration; `pipe()` has no CLOEXEC; other SIGPIPE-ignoring commands still use `eprintln!` (filed as a follow-up).
+
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix body-sha=577d01b2875e -->
