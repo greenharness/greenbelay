@@ -3,7 +3,9 @@
 //! accepts it (ticket t87).
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+#[cfg(unix)]
+use std::process::Stdio;
+use std::process::{Command, Output};
 
 struct Dir(PathBuf);
 
