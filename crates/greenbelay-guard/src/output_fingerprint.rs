@@ -305,8 +305,9 @@ pub struct Plan {
     doc: Option<Value>,
 }
 
-fn verified(path: &Path, text: &str) -> Result<Value, Error> {
-    let bad = |why: String| Error::Damaged(format!("{} {why}", path.display()));
+/// The document, or why it is damaged.
+fn verified(path: &Path, text: &str) -> Result<Value, String> {
+    let bad = |why: String| format!("{} {why}", path.display());
     let doc: Value = serde_json::from_str(text).map_err(|e| bad(format!("is not JSON ({e})")))?;
     let Some(object) = doc.as_object() else {
         return Err(bad("is not a JSON object".to_string()));
@@ -336,7 +337,7 @@ fn verified(path: &Path, text: &str) -> Result<Value, Error> {
 pub fn plan(path: &Path, recipe: Value, on_change: OnChange) -> Result<Plan, Error> {
     let fingerprint = fingerprint(&recipe);
     let doc = match fs::read_to_string(path) {
-        Ok(text) => Some(verified(path, &text)?),
+        Ok(text) => Some(verified(path, &text).map_err(Error::Damaged)?),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => {
             return Err(Error::Unreadable(format!(
@@ -381,9 +382,7 @@ impl Plan {
     // the other's run entry; a weekly recount does not meet it.
     pub fn write(self, coverage: Value, now: &str) -> Result<Outcome, WriteError> {
         let current = match fs::read_to_string(&self.path) {
-            Ok(text) => {
-                Some(verified(&self.path, &text).map_err(|e| WriteError::Damaged(e.to_string()))?)
-            }
+            Ok(text) => Some(verified(&self.path, &text).map_err(WriteError::Damaged)?),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(source) => {
                 return Err(WriteError::Read {
