@@ -203,7 +203,7 @@ fn examine_at(
 fn valued_letters(program: &str, cluster: &str) -> usize {
     cluster
         .chars()
-        .filter(|&c| c == 'o' || (c == 'O' && program != "zsh"))
+        .filter(|&letter| letter == 'o' || (letter == 'O' && program != "zsh"))
         .count()
 }
 
