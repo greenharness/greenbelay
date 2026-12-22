@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t100-gemini-guidance-guards
 repos: [greenbelay]
 adrs: []
@@ -106,5 +106,15 @@ Each is red before its set gains the name:
   `work_overlap_names_the_plan_of_a_peer_on_master_beside_main`, under a load
   average near 500 (`hook` took 1,358 s); the same binary passes it alone.
   Listed as a leftover in the session report, which the fold files as a ticket.
+
+## Implementation review
+- implementation-review (opus): round 1 approve-with-changes (the load flake needs a ticket; exact test command), Delta approve.
+- backend: round 1 approve-with-changes (same flake), Delta approve. tui: round 1 approve-with-changes (release note wording), Delta approve.
+- lang:python, lang:rust, unix: approve, both rounds.
+- Leftover for the fold: a ticket for the load flake.
+
+## Outcome
+Shipped as planned: `GEMINI.md` is in the three sets, with the rate tool and
+the docs in step. No writes to a `GEMINI.md` exist in the retained transcripts.
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:python,lang:rust,tui,unix body-sha=08a80886280a -->
