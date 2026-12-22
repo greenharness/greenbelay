@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+patch: `pnpm-store-prune` reads the script after the value of an option in a `-c` cluster (`bash -cO extglob 'pnpm store prune'`), not the value itself (follow-ups t90).
+
 minor: `greenbelay change-cause` checks that a `fix` to a harness part (a hook or guard rule, a skill, an agent, a gate, always-on text) names `Cause:` and `Target:`, or `Exempt: <reason>`, in the PR body or a changed plan (ADR-0079); exit 1 refused, 3 on an I/O or git failure. Over the 112 fix PRs of 2026-11-21 to 2026-12-21 it refuses 31, two of them false positives; it is not wired into any gate (follow-ups t86).
 minor: `greenbelay output-audit --fingerprint FILE [--rebaseline]` records the counting recipe (a digest of the dump classifier's answers on a probe table, the thresholds, the window rule) in a sidecar and refuses a run whose recipe differs (exit 3, nothing on stdout, nothing written); `--rebaseline` keeps both recipes. `--json` gains a `fingerprint` key only with the flag. Exit codes: 0 ok, 1 transcripts or sidecar error (a write failure still prints the audit), 2 usage, 3 recipe differs. No lock: concurrent runs may lose a run entry (follow-ups t87).
 
