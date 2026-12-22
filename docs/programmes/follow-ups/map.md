@@ -83,6 +83,8 @@ Reached when no ticket here is open.
   nothing, and a stalled release is [t47](t47-release-reruns-unacquired-macos.md) (#492).
 
 ## Handoff
+2026-12-21: t89 closed (#598): `Scratch::new` in `home_print.rs` names its directory from a process-wide counter, not the pid and a clock, so two parallel tests cannot share one scratch dir; no assertion changed. Not reproduced on this machine (31 of 31 guard tests, 200 loop runs), so the macOS flake is unconfirmed as fixed. Filed t93 (explain the four `tests/worktree.rs` signal tests that failed in the queued workspace run and passed in the foreground, `afk`). Nothing in Not yet specified or Out of scope changed.
+
 2026-12-21: t86 closed (#594): `greenbelay change-cause` refuses a harness `fix` naming no `Cause:`/`Target:` and no `Exempt:`; over 112 fix PRs it refuses 31, 2 false positives (6%). Not wired into a gate yet. Filed t91 (confirm the false-positive share on a fresh sample, then wire the check into a gate or CI with a monthly recount, `afk`) and t92 (share one harness-path matcher with `implementation_review` and `agent_guidance_written`, `afk`). Nothing in Not yet specified or Out of scope changed.
 
 2026-12-21: t85 closed (#591): `pnpm-store-prune` reads the string after `-c` or a short-option cluster holding `c` (`bash -lc`, `zsh -ic`); a cluster without `c` reads none, with four corpus cases. Filed t90 (read `bash -cO <value> '…'` strings, where a value-taking option inside the cluster makes the next word the script, `afk`), the known miss t85 pinned. Nothing in Not yet specified or Out of scope changed.
