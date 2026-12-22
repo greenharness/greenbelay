@@ -1,0 +1,81 @@
+name: change-cause
+
+# A `fix` to a harness part (a hook or guard rule, a skill, an agent, a gate,
+# always-on text) names its `Cause:` and `Target:`, or `Exempt: <reason>`, in
+# the PR body or a plan it changes (ADR-0079, docs/change-cause.md).
+#
+# Nothing is built here: a released, checksum-pinned binary judges the PR, so
+# the PR's source cannot change the checker (ADR-0111: no build on a PR).
+# `edited` re-runs it when the description changes.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: change-cause-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  change-cause:
+    name: change-cause
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Bump both values together with change-cause-recount.yaml.
+      - name: Get greenbelay
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GREENBELAY: "6.37.0"
+          GREENBELAY_SHA256: "e9c2523aa046a7141b8a22de1e11eddffb4cce041059c27d7358b53490fe2109"
+        run: |
+          name="greenbelay-$GREENBELAY-x86_64-unknown-linux-gnu"
+          for attempt in 1 2 3; do
+            rc=0
+            timeout 60 gh release download "v$GREENBELAY" --repo greenharness/greenbelay \
+              --pattern "$name.tar.gz" -O "$RUNNER_TEMP/$name.tar.gz" --clobber || rc=$?
+            [ "$rc" = 0 ] && break
+            if [ "$attempt" = 3 ]; then
+              echo "::error::could not download $name.tar.gz from v$GREENBELAY (exit $rc; 124 = timed out)"
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
+          echo "$GREENBELAY_SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP"
+          echo "BIN=$RUNNER_TEMP/$name/greenbelay" >> "$GITHUB_ENV"
+      # The title, body and base are a contributor's text: they reach the shell
+      # through `env:` only, never through `${{ }}` in the script.
+      - name: change-cause
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+          BASE: ${{ github.base_ref }}
+        run: |
+          printf '%s' "$BODY" > "$RUNNER_TEMP/body.md"
+          rc=0
+          out="$("$BIN" change-cause --title="$TITLE" --base="origin/$BASE" \
+            --body-file="$RUNNER_TEMP/body.md" 2>&1)" || rc=$?
+          printf '%s\n' "$out"
+          # Four backticks: the output's own lines cannot end the block early.
+          printf '````text\n%s\n````\n' "$out" >> "$GITHUB_STEP_SUMMARY"
+          case "$rc" in
+            0) ;;
+            1)
+              next='In CI, instead of the "Then rerun" command: edit the PR description to add the lines. This check restarts by itself. Do not use "Re-run jobs": it replays the old description.'
+              echo "$next"
+              echo "$next" >> "$GITHUB_STEP_SUMMARY"
+              echo "::error title=change-cause refused::$next" ;;
+            2) echo "::error title=change-cause usage::the workflow called it wrongly; see the log" ;;
+            *) echo "::error title=change-cause failed::a git or I/O failure (exit $rc); see the log" ;;
+          esac
+          exit "$rc"
