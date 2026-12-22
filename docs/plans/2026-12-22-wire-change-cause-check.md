@@ -106,13 +106,13 @@ The per-PR labels go in `docs/change-cause.md`.
   summary says so.
 
 ## Phases
-- [ ] Phase 0 — release the next minor, as its own PR, merged, tagged and published before Phase 1 pins its checksum: `Cargo.toml` (version and inter-crate pins), `Cargo.lock`, `greenharness.toml`, `CHANGELOG.md` (`## v<version>` section)
-- [ ] Phase 1 — the PR check: `.github/workflows/change-cause.yaml`
-- [ ] Phase 2 — the recount: `scripts/change_cause_recount.py`,
+- [x] Phase 0 — release the next minor, as its own PR, merged, tagged and published before Phase 1 pins its checksum: `Cargo.toml` (version and inter-crate pins), `Cargo.lock`, `greenharness.toml`, `CHANGELOG.md` (`## v<version>` section)
+- [x] Phase 1 — the PR check: `.github/workflows/change-cause.yaml`
+- [x] Phase 2 — the recount: `scripts/change_cause_recount.py`,
   `scripts/test_change_cause_recount.py`,
   `.github/workflows/change-cause-recount.yaml`, `.github/workflows/ci.yaml`
   (runs the script test beside the other script tests), `Makefile` (`lint`)
-- [ ] Phase 3 — record: `docs/change-cause.md` (the sample with its PR
+- [x] Phase 3 — record: `docs/change-cause.md` (the sample with its PR
   numbers and labels, where the check runs, how to recount), `CHANGELOG.md`
 
 ## Verification
@@ -132,6 +132,18 @@ The per-PR labels go in `docs/change-cause.md`.
   `tests/change_cause.rs`. Then the script for 2026-11 against the released
   binary: the total equals an independent `gh pr list` count and #271 is listed
   refused. After the merge, dispatch the workflow once and read its summary.
+
+Observed before the push (2026-12-22):
+- Phase 0: v6.37.0 published (PR #604; the release run needed 4 attempts, the
+  macOS jobs not acquired). Linux asset SHA256 `e9c2523a…2109` equals
+  `SHA256SUMS`; the macOS asset runs `change-cause --help`.
+- Phase 1: the committed step, run locally under `bash -eo pipefail` with the
+  released binary: empty body → 1 with the next step, `Cause:`+`Target:` → 0,
+  `Exempt:` → 0, a missing base → 3. The PR's own check and the scratch PR are
+  recorded in the pull request.
+- Phase 2: the script test, 7 tests OK. 2026-11 with the released binary: 191
+  PRs, equal to `gh pr list`; 6 refused (#271 among them), 39 exempt by type,
+  146 not-harness, 0 named; no worktree left.
 
 ## Rollback
 Revert the workflow PR: no data is written and no branch protection changes. The Phase 0 release is not reverted (crates.io is immutable); a bad one is superseded by the next version.
