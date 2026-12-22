@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t96-output-fingerprint-write-hardening
 repos: [greenbelay]
 ticket: greenbelay:follow-ups/t96-output-fingerprint-write-hardening
@@ -72,7 +72,7 @@ None taken: a hand-written enum, as `Error` beside it is; `thiserror` is not a d
 
 ## Phases
 
-- [ ] Phase 1, in `crates/greenbelay-guard/src/output_fingerprint.rs`: add
+- [x] Phase 1, in `crates/greenbelay-guard/src/output_fingerprint.rs`: add
   `WriteError`, return it from `Plan::write`, extend the module doc and the
   `write_atomic` comments, update the two failure tests to match variants,
   add a test for a sidecar damaged between `plan` and `write` and one for
@@ -80,7 +80,7 @@ None taken: a hand-written enum, as `Error` beside it is; `thiserror` is not a d
   `to_string()` of all four variants and `source()` on `Read` and `Write`, and
   add the dangling-symlink test (`#[cfg(unix)]`: `symlink_metadata` of the path
   says regular file, and the target does not exist).
-- [ ] Phase 2, in `docs/programmes/follow-ups/t96-output-fingerprint-write-hardening.md`:
+- [x] Phase 2, in `docs/programmes/follow-ups/t96-output-fingerprint-write-hardening.md`:
   Resolution (with the one-line reason the sidecar I/O stays in the guard crate)
   and `status = "closed"`.
 
@@ -95,6 +95,23 @@ None taken: a hand-written enum, as `Error` beside it is; `thiserror` is not a d
   directory exits 1, prints the audit with status `write-failed`, and stderr
   says `not recorded (cannot write`.
 
+Observed on tree `77e8a761`, 2026-12-22:
+
+| check | expected | actual |
+|---|---|---|
+| `cargo test -j 3 --workspace --all-features --no-fail-fast` | pass | exit 0, no failure |
+| clippy (commit gate) | clean | 28 checks passed |
+| dangling link: exit and stderr | 0, `baseline written` | 0, `baseline written` |
+| `test -f`, `test ! -L`, `test ! -e <target>` | all hold | all exit 0 |
+| mode-0500 directory, `--json` | exit 1, `write-failed`, `not recorded (cannot write` | as expected |
+
+## Implementation review
+
+- implementation-review: approve-with-changes (opus, 96k, 63 s; Delta 39k, 32 s); plan closing, fixed here.
+- backend: approve (sonnet, 71k, 211 s; Delta 22k): the PR body says why the type changes at once.
+- lang:rust: approve after Delta (sonnet, 52k): `verified` now returns the reason only, fixed.
+- unix: approve (sonnet, 49k, 16 s), no findings.
+
 ## Rollback
 
 Revert the merge commit; the sidecar format does not change.
@@ -103,6 +120,8 @@ Revert the merge commit; the sidecar format does not change.
 
 - 2026-12-22: I/O stays in the guard crate, decided-by: agent (ADR-0080).
 - 2026-12-22: implemented by hand, not through relais (a few edits in one file).
+- 2026-12-22: the carried Codex finding was applied in
+  `tests/output_audit_fingerprint.rs` (root probed before the run, `--json` case).
 
 ## Full reviews (reference)
 
