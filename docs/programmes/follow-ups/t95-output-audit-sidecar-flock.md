@@ -19,3 +19,13 @@ From t87 (PR #595). Two concurrent `output-audit --fingerprint` runs can lose a 
 ## Answer looks like
 
 The sidecar update holds an exclusive lock from read to rename; a test with two concurrent writers keeps both run entries. Or, while the MSRV stays below 1.89 and no dependency fits, a note here saying so and the ticket left open.
+
+## Note (2026-12-22)
+
+Checked, still blocked: the workspace `rust-version` is 1.85.0 (`Cargo.toml`),
+below the 1.89 that `std::fs::File::lock` needs, and `Cargo.lock` holds no
+crate that gives an advisory lock (no `libc`, `rustix`, `fs2`, `fs4` or
+`fd-lock`; `std` has no `flock` either). Adding a dependency or raw `extern`
+FFI for this one hold-until was judged not worth it. Left open: take it up
+when `rust-version` reaches 1.89, then lock the sidecar from read to rename
+and drop the `holds-until` comment in `Plan::write`.
