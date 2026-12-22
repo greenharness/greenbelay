@@ -76,6 +76,6 @@ BrokenPipe branch never runs.
 ## Implementation review
 - implementation-review: round 1 approve-with-changes (help swallowed errors, stderr discard reasons, plan not closed); Delta: approve-with-changes, only the plan closing, done here.
 - backend, lang:rust, unix: round 1 approve-with-changes (help write; one helper; shared builder), Delta approve. tui: approve.
-- Carried: no test forces a failed migration; `pipe()` has no CLOEXEC; other SIGPIPE-ignoring commands still use `eprintln!` (filed as a follow-up).
+- Carried: no test forces a failed migration; `pipe()` has no CLOEXEC; other SIGPIPE-ignoring commands still use `eprintln!` (reported as a leftover for filing).
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix body-sha=577d01b2875e -->
