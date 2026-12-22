@@ -166,11 +166,12 @@ fn examine_at(
         let span = outer.clone().unwrap_or(cmd.at..cmd.end);
         // `bash -c 'pnpm store prune'`: read the string the shell runs.
         if depth > 0 && cmd.program().is_some_and(|p| SHELLS.contains(&p)) {
+            let prog = cmd.program().unwrap_or_default();
             let args = cmd.args();
             let script = args
                 .iter()
                 .position(|w| !w.quoted && is_c_option(&w.text))
-                .and_then(|i| args.get(i + 1));
+                .and_then(|i| args.get(i + 1 + valued_letters(prog, &args[i].text)));
             if let Some(script) = script {
                 let inner = lex_unhidden(&script.text);
                 if let Some(f) = examine_at(&inner, depth - 1, Some(span.clone())) {
@@ -193,8 +194,19 @@ fn examine_at(
     None
 }
 
-// holds-until: a miss in the backtest; an option that takes a value inside or after the
-// cluster (`bash -cO extglob '…'`) makes the next word read as the string (silent).
+// holds-until: a miss in the backtest; an option word after the cluster
+// (`bash -c -O extglob '…'`, `bash -c -l '…'`) is read as the string (silent).
+/// How many words a cluster's value-taking options consume before the script:
+/// `-cO extglob '…'` reads `extglob` as `O`'s value, so the string is one word
+/// further. `o` takes a value in every shell; `O` only outside zsh, where it is
+/// `CORRECT_ALL`.
+fn valued_letters(program: &str, cluster: &str) -> usize {
+    cluster
+        .chars()
+        .filter(|&letter| letter == 'o' || (letter == 'O' && program != "zsh"))
+        .count()
+}
+
 /// `-c`, or a short-option cluster holding `c` (`-lc`, `-ic`).
 fn is_c_option(t: &str) -> bool {
     t.strip_prefix('-')

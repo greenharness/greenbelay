@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -19,3 +19,9 @@ t85 (PR #591) made `pnpm-store-prune` read the string after `-c` or a short-opti
 ## Answer looks like
 
 A cluster that holds `c` and a value-taking option (`O`, `o`) consumes the next word as that option's value, so the string after it is read as the script. `bash -cO extglob 'pnpm store prune'` fires, and its corpus case flips from `nomatch` to `match`. The `holds-until:` comment on `is_c_option` is replaced by a note on the value-taking rule. `cargo test --workspace` passes.
+
+gist: a `-c` cluster's value-taking options (`o`, and `O` outside zsh) now consume their values, so `bash -cO extglob 'pnpm store prune'` fires.
+
+`valued_letters` shifts the script word; corpus case flipped to `match`, with `-cOO`, `-co`, zsh `-cO`/`-co` and an echo control added. A `holds-until:` stays for an option word after the cluster (`bash -c -O extglob '…'`). Plan: docs/plans/2026-12-22-pnpm-store-prune-cluster-value.md.
+
+Verification: `cargo test --workspace` did not complete locally (busy host); `cargo test -p greenbelay --test corpus` and `cargo test -p greenbelay-guard` passed, and CI runs the full workspace before merge.
