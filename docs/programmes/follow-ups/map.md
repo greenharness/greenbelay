@@ -83,6 +83,8 @@ Reached when no ticket here is open.
   nothing, and a stalled release is [t47](t47-release-reruns-unacquired-macos.md) (#492).
 
 ## Handoff
+2026-12-22: t96 closed (#616): `Plan::write` returns a typed `WriteError` (`Changed`, `Damaged`, `Read`, `Write`), the sidecar I/O stays in `greenbelay-guard`, and a dangling-symlink sidecar is tested as replaced, not written through. Filed t102 (print the audit-complete notice after the audit output, `afk`) and t103 (give a write-time damaged sidecar the remedy command the pre-run case has, `afk`); added to t95 the note that its lock reports failures through `WriteError`. Nothing in Not yet specified or Out of scope changed.
+
 2026-12-22: t90 closed (#606): `pnpm-store-prune` reads the script after the values of options in a `-c` cluster (`valued_letters`: `o`, and `O` outside zsh), so `bash -cO extglob 'pnpm store prune'` fires; corpus cases added. Filed t101 (read `pnpm store prune` after an option word that follows `-c`, `bash -c -O extglob '…'`, the known miss t90 left, `afk`). Nothing in Not yet specified or Out of scope changed.
 
 2026-12-22: t92 closed (#600): the three harness-path matchers (`change_cause::is_harness_path`, `implementation_review::instructions`, `agent_guidance_written::is_guidance`) stay apart, since they answer different questions over different sets; no code changed. Filed t100 (count `GEMINI.md` as guidance in `is_guidance` and `agent_guidance_shape::kind`, and list it in `implementation_review::RULE_FILES`, with table-test cases, `afk`), the one open item from t92's review. Nothing in Not yet specified or Out of scope changed.
