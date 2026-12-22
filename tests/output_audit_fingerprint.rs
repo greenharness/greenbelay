@@ -3,7 +3,7 @@
 //! accepts it (ticket t87).
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 struct Dir(PathBuf);
 
@@ -218,23 +218,125 @@ fn json_gains_a_fingerprint_key_only_with_the_flag() {
         .starts_with("sha256:"));
 }
 
+/// A pipe whose read end is closed before the child starts, so its first
+/// write fails with EPIPE (or kills the child, with SIGPIPE at its default).
+#[cfg(unix)]
+fn closed_pipe() -> Stdio {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    extern "C" {
+        fn pipe(fds: *mut i32) -> i32;
+        fn close(fd: i32) -> i32;
+    }
+    let mut fds = [0i32; 2];
+    assert_eq!(unsafe { pipe(fds.as_mut_ptr()) }, 0);
+    assert_eq!(unsafe { close(fds[0]) }, 0);
+    Stdio::from(unsafe { OwnedFd::from_raw_fd(fds[1]) })
+}
+
+#[cfg(unix)]
+impl Dir {
+    fn audit_command(&self, extra: &[&std::ffi::OsStr]) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_greenbelay"));
+        cmd.args([
+            "output-audit",
+            "--since",
+            "2026-12-14T00:00:00Z",
+            "--until",
+            "2026-12-21T00:00:00Z",
+            "--transcripts",
+        ])
+        .arg(self.0.join("transcripts"))
+        .args(extra)
+        .env("CLAUDE_CONFIG_DIR", self.0.join("claude"))
+        .env("GIT_CONFIG_GLOBAL", self.0.join("global"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("XDG_STATE_HOME", self.0.join("state"));
+        cmd
+    }
+}
+
 #[cfg(unix)]
 #[test]
-fn a_closed_reader_is_quiet_and_the_run_is_recorded() {
+fn a_closed_reader_exits_zero_and_the_run_is_recorded() {
+    use std::ffi::OsStr;
     let dir = Dir::new("pipe");
-    let transcripts = dir.0.join("transcripts");
     let fp = dir.sidecar();
-    let status = Command::new("sh")
-        .arg("-c")
-        .arg(r#""$1" output-audit --since 2026-12-14T00:00:00Z --until 2026-12-21T00:00:00Z --transcripts "$2" --fingerprint "$3" | sed 1q >/dev/null"#)
-        .arg("sh")
-        .arg(env!("CARGO_BIN_EXE_greenbelay"))
-        .arg(&transcripts)
-        .arg(&fp)
+    let out = dir
+        .audit_command(&[OsStr::new("--fingerprint"), fp.as_os_str()])
+        .stdout(closed_pipe())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    // Not killed by SIGPIPE (`code()` would be None), not a panic (101).
+    assert_eq!(out.status.code(), Some(0), "{:?}", out.status);
+    let err = stderr(&out);
+    assert!(err.contains("baseline written"), "{err}");
+    assert!(!err.contains("panicked"), "{err}");
+    assert_eq!(dir.doc()["runs"].as_array().unwrap().len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_closed_stdout_and_stderr_still_exit_zero_and_record_the_run() {
+    use std::ffi::OsStr;
+    let dir = Dir::new("pipe-both");
+    let fp = dir.sidecar();
+    let status = dir
+        .audit_command(&[OsStr::new("--fingerprint"), fp.as_os_str()])
+        .stdout(closed_pipe())
+        .stderr(closed_pipe())
         .status()
         .unwrap();
-    assert!(status.success());
+    assert_eq!(status.code(), Some(0), "{status:?}");
     assert_eq!(dir.doc()["runs"].as_array().unwrap().len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn help_into_a_closed_reader_exits_zero() {
+    use std::ffi::OsStr;
+    let dir = Dir::new("pipe-help");
+    let out = dir
+        .audit_command(&[OsStr::new("--help")])
+        .stdout(closed_pipe())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{:?}", out.status);
+    assert_eq!(stderr(&out), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_closed_stderr_keeps_the_usage_and_refusal_exit_codes() {
+    use std::ffi::OsStr;
+    let dir = Dir::new("pipe-codes");
+    let fp = dir.sidecar();
+    let usage = dir
+        .audit_command(&[OsStr::new("--rebaseline")])
+        .stdout(Stdio::null())
+        .stderr(closed_pipe())
+        .status()
+        .unwrap();
+    assert_eq!(usage.code(), Some(2), "{usage:?}");
+
+    let first = dir
+        .audit_command(&[OsStr::new("--fingerprint"), fp.as_os_str()])
+        .output()
+        .unwrap();
+    assert_eq!(first.status.code(), Some(0), "{}", stderr(&first));
+    let mut doc = dir.doc();
+    doc["recipe"]["filters"]["summary_bytes"] = serde_json::json!(100);
+    let canonical = greenbelay_guard::output_fingerprint::fingerprint(&doc["recipe"]);
+    doc["fingerprint"] = serde_json::json!(canonical);
+    std::fs::write(dir.sidecar(), doc.to_string()).unwrap();
+    let refused = dir
+        .audit_command(&[OsStr::new("--fingerprint"), fp.as_os_str()])
+        .stdout(Stdio::null())
+        .stderr(closed_pipe())
+        .status()
+        .unwrap();
+    assert_eq!(refused.code(), Some(3), "{refused:?}");
 }
 
 #[cfg(unix)]
