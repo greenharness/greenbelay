@@ -102,8 +102,9 @@ Each is red before its set gains the name:
   and one to `r/.claude/agents/x.md`: 1 in each row.
 - Recount over the retained transcripts (oldest file 2026-11-19, 417,201 tool
   calls): 0 `GEMINI.md` writes, 180 guidance writes in all.
-- `cargo test --workspace`: one failure in 69 targets,
+- `cargo test --workspace --no-fail-fast`: one failure in 69 targets,
   `work_overlap_names_the_plan_of_a_peer_on_master_beside_main`, under a load
   average near 500 (`hook` took 1,358 s); the same binary passes it alone.
+  Listed as a leftover in the session report, which the fold files as a ticket.
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:python,lang:rust,tui,unix body-sha=08a80886280a -->
