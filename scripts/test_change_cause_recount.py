@@ -189,9 +189,9 @@ class Recount(unittest.TestCase):
     def test_a_bad_gh_item_is_named(self):
         for merge in (None, {}, {"oid": "-x"}):
             with self.subTest(merge=merge):
-                item = self.pr(5, "fix: x", "0" * 40)
-                item["mergeCommit"] = merge
-                self.prs([item])
+                listed_pr = self.pr(5, "fix: x", "0" * 40)
+                listed_pr["mergeCommit"] = merge
+                self.prs([listed_pr])
                 done = self.script()
                 self.assert_no_counts(done)
                 self.assertIn("gh pr list item", done.stderr)
@@ -201,12 +201,14 @@ class Recount(unittest.TestCase):
         done = self.script("--timeout", "3", MODE="hang")
         self.assert_no_counts(done)
         self.assertIn("did not finish in 3", done.stderr)
+        self.assertIn("change-cause --json", done.stderr)
         self.assertEqual(self.worktrees(), before)
 
     def test_bad_arguments_are_usage(self):
         for args in (("--month", "2026-13"), ("--month", "nov"),
                      ("--month", "2026-1"), ("--limit", "0"),
-                     ("--limit", "1001"), ("--timeout", "0")):
+                     ("--limit", "1001"), ("--timeout", "0"),
+                     ("--timeout", "nan"), ("--timeout", "inf")):
             with self.subTest(args):
                 self.assert_no_counts(self.script(*args), code=2)
 

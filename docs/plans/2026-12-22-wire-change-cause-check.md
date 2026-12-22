@@ -147,7 +147,7 @@ Observed before the push (2026-12-22):
 - Phase 1: the committed step, run locally under `bash -eo pipefail` with the
   released binary: empty body → 1 with the next step, `Cause:`+`Target:` → 0,
   `Exempt:` → 0, a missing base → 3. The PR's own check and the scratch PR are
-  recorded in the pull request.
+  to be recorded in the pull request.
 - Phase 2: the script test, 9 tests OK after the review fixes. 2026-11 with the released binary: 191
   PRs, equal to `gh pr list`; 6 refused (#271 among them), 39 exempt by type,
   146 not-harness, 0 named; no worktree left.
