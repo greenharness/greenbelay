@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t91-wire-change-cause-check
 repos: [greenbelay]
 adrs: [ADR-0079]
@@ -149,13 +149,13 @@ Observed before the push (2026-12-22):
   `Exempt:` → 0, a missing base → 3. The PR's own check and the scratch PR are
   to be recorded in the pull request.
 - Phase 2: the script test, 9 tests OK after the review fixes. 2026-11 with the released binary: 191
-  PRs, equal to `gh pr list`; 6 refused (#271 among them), 39 exempt by type,
+  PRs, equal to `gh pr list`; 6 refused (#271 among them), unchanged on the final code, 39 exempt by type,
   146 not-harness, 0 named; no worktree left.
 
 ## Implementation review
-- implementation-review (opus): round 1 approve-with-changes, 6 findings fixed (timeouts, backoff, worktree cleanup, stock option, records); 107k, 94 s.
-- backend, lang:python: approve-with-changes, fixed (stronger exit tests, checked `gh` items, enum, PR number in errors); 121k.
-- platform, unix: approve-with-changes, fixed (narrowed header comment, no prompt, signal line, `--limit` bounds); 125k.
+- implementation-review (opus): approve-with-changes twice, confirming delta approve; timeouts, backoff, cleanup, deadline argument, names fixed; 214k, 209 s.
+- backend, lang:python: round 1 approve-with-changes, fixed (exit tests, checked `gh` items, enum, PR numbers), then approve; 214k, 248 s.
+- platform, unix: round 1 approve-with-changes, fixed (header comment, no prompt, `--limit`, locked worktree, `nan`), then approve; 212k, 281 s.
 
 ## Rollback
 Revert the workflow PR: no data is written and no branch protection changes. The Phase 0 release is not reverted (crates.io is immutable); a bad one is superseded by the next version.
