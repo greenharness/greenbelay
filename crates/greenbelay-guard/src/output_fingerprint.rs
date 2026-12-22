@@ -632,16 +632,17 @@ mod tests {
         }
     }
 
-    /// The digest covers the answers, not only the commands: a changed
-    /// answer moves it while the table stays the same.
+    /// The digest is taken over the answers, not the commands alone: a
+    /// changed answer moves it while the table stays the same.
     #[test]
-    fn a_probe_line_holds_each_answer_of_the_classifier() {
+    fn the_script_digests_each_answer_of_the_classifier() {
+        let table = [("Bash", "cat a.rs; ls"), ("Read", "")];
+        let answers = "Bash\tcat a.rs; ls\tshell\tcat\twhole-one (mixed output)\n\
+                       Read\t\tread\t\t-";
+        assert_eq!(lines_of(&table).join("\n"), answers);
         assert_eq!(
-            lines_of(&[("Bash", "cat a.rs; ls"), ("Read", "")]),
-            [
-                "Bash\tcat a.rs; ls\tshell\tcat\twhole-one (mixed output)",
-                "Read\t\tread\t\t-",
-            ]
+            recipe_from(&table)["script"],
+            format!("classifier:sha256:{}", hex(&sha256(answers.as_bytes())))
         );
     }
 
