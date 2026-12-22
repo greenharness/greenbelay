@@ -84,6 +84,7 @@ Reached when no ticket here is open.
 
 ## Handoff
 2026-12-21: t88 closed (#597): on Windows the `pnpm-store-prune` advice quotes the heal-script path in double quotes, with any `"` doubled; macOS and Linux keep the POSIX single-quote form. Filed nothing: the session reported no leftovers. Its Resolution notes that double quotes still let PowerShell expand `$` and backtick and cmd expand `%VAR%`; the plan puts that out of scope. Nothing in Not yet specified or Out of scope changed.
+2026-12-21: t89 closed (#598): `Scratch::new` in `home_print.rs` names its directory from a process-wide counter, not the pid and a clock, so two parallel tests cannot share one scratch dir; no assertion changed. Not reproduced on this machine (31 of 31 guard tests, 200 loop runs), so the macOS flake is unconfirmed as fixed. Filed t93 (explain the four `tests/worktree.rs` signal tests that failed in the queued workspace run and passed in the foreground, `afk`). Nothing in Not yet specified or Out of scope changed.
 
 2026-12-21: t86 closed (#594): `greenbelay change-cause` refuses a harness `fix` naming no `Cause:`/`Target:` and no `Exempt:`; over 112 fix PRs it refuses 31, 2 false positives (6%). Not wired into a gate yet. Filed t91 (confirm the false-positive share on a fresh sample, then wire the check into a gate or CI with a monthly recount, `afk`) and t92 (share one harness-path matcher with `implementation_review` and `agent_guidance_written`, `afk`). Nothing in Not yet specified or Out of scope changed.
 
