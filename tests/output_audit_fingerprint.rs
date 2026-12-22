@@ -358,14 +358,26 @@ fn an_unwritable_directory_still_prints_the_audit_and_exits_1() {
     let transcripts = dir.0.join("transcripts");
     let locked = dir.0.join("locked");
     std::fs::create_dir(&locked).unwrap();
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
-    let fp = locked.join("fp.json");
-    let out = dir.run(&transcripts, &["--fingerprint", fp.to_str().unwrap()]);
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
-    if std::fs::write(locked.join("probe"), "").is_ok() && out.status.code() == Some(0) {
-        return; // running as root: the directory was writable anyway
+    let mode = |m| std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o500);
+    // Asked before the binary runs: its exit code must not decide the skip.
+    let bypassed = std::fs::write(locked.join("probe"), "").is_ok();
+    if bypassed {
+        mode(0o700);
+        return; // running as root: the directory is writable anyway
     }
+    let fp = locked.join("fp.json");
+    let fp = fp.to_str().unwrap();
+    let out = dir.run(&transcripts, &["--fingerprint", fp]);
+    let json = dir.run(&transcripts, &["--json", "--fingerprint", fp]);
+    mode(0o700);
     assert_eq!(out.status.code(), Some(1));
     assert!(!out.stdout.is_empty(), "the audit is printed");
-    assert!(stderr(&out).contains("not recorded"), "{}", stderr(&out));
+    assert_eq!(json.status.code(), Some(1));
+    let audit: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(audit["fingerprint"]["status"], "write-failed");
+    for run in [&out, &json] {
+        let text = stderr(run);
+        assert!(text.contains("not recorded (cannot write"), "{text}");
+    }
 }

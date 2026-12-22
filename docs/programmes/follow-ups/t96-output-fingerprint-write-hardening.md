@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -24,3 +24,13 @@ From t87 (PR #595), three optional hardening points on the fingerprint sidecar i
 ## Answer looks like
 
 A test that a dangling-symlink sidecar ends as a regular file and the symlink target is untouched (or the behaviour is fixed so it does); `Plan::write` with a typed error; the I/O moved or a one-line reason it stays. `cargo test --workspace` passes.
+
+## Resolution
+
+gist: `Plan::write` returns a typed `WriteError`, and a dangling-symlink sidecar is tested as replaced, not written through.
+
+1. `WriteError` has `Changed`, `Damaged`, `Read` and `Write`; its text is what was printed before.
+2. The sidecar I/O stays in `greenbelay-guard`: re-read, judge and rename are one invariant of `Plan::write`.
+3. A dangling-symlink sidecar ends as a regular file and its target is not created (unit test); the behaviour did not change.
+
+The CLI unwritable-directory test now probes for root before the run, not from the binary's exit code, and also checks `--json`.
