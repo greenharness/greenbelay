@@ -2897,6 +2897,14 @@ fn guidance_crossing_the_budget_advises() {
 }
 
 #[test]
+fn guidance_gemini_md_crossing_the_budget_gets_both_advices() {
+    let said = shape_edit("ags-gemini", "GEMINI.md", 7000, 9000, "ags-sg");
+    for rule in ["agent-guidance-written", "agent-guidance-shape"] {
+        assert!(said.reason().contains(rule), "{rule}: {}", said.stdout);
+    }
+}
+
+#[test]
 fn guidance_a_template_crossing_the_budget_advises() {
     let dir = home().join("ags-tmpl").join("dot_claude");
     let _ = std::fs::remove_dir_all(home().join("ags-tmpl"));

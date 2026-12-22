@@ -35,7 +35,7 @@
 //! moved `main` changes the tree, not the diff the reviewer read. The patch
 //! is `git diff --binary <merge-base> <pushed> -- . ':!docs/plans'` hashed by
 //! `git patch-id --verbatim`; the rules are `AGENTS.md`, `CLAUDE.md`,
-//! `.adr.yaml`, `.adr/` and `.claude/` in the pushed tree. A pass is filed
+//! `GEMINI.md`, `.adr.yaml`, `.adr/` and `.claude/` in the pushed tree. A pass is filed
 //! under `by-patch/` too, and a hit there is journalled `reviewed-by-patch`.
 //! When the branch changes the root `CHANGELOG.md`, the pass is also filed
 //! under a release-notes-tolerant key ([`notes_patch`]): a release that only
@@ -84,7 +84,7 @@ const PROFILE_KEY: &str = " profile=";
 
 /// The files whose content a review was read against, besides the diff:
 /// the repository's active rules.
-const RULE_FILES: &[&[u8]] = &[b"AGENTS.md", b"CLAUDE.md", b".adr.yaml"];
+const RULE_FILES: &[&[u8]] = &[b"AGENTS.md", b"CLAUDE.md", b"GEMINI.md", b".adr.yaml"];
 const RULE_DIRS: &[&[u8]] = &[b".adr/", b".claude/"];
 
 /// What a pass carries over to another tree: the branch patch and the
@@ -420,7 +420,7 @@ const RULE_PACKS: &[u8] = b".adr/packs/";
 
 /// [`rules_fingerprint`] without the vendored packs (ADR-0118): what a
 /// profile's judged carry needs unchanged, since a seat reads AGENTS.md,
-/// CLAUDE.md, `.claude/` and the repository's own records whole.
+/// CLAUDE.md, GEMINI.md, `.claude/` and the repository's own records whole.
 pub fn rules_other_fingerprint(repo: &Path, rev: &str) -> Result<String, String> {
     rule_files_fingerprint(repo, rev, RuleFiles::OutsidePacks)
 }
@@ -4596,6 +4596,22 @@ mod tests {
             let key = records_key(tag, &[("a.rs", "1\n")], &[("a.rs", "2\n"), (path, "x\n")]);
             assert!(key.is_some(), "{path}");
             assert_ne!(key.as_deref(), Some(code.as_str()), "{path}");
+        }
+    }
+
+    #[test]
+    fn root_instruction_files_are_rule_files_and_nested_ones_are_not() {
+        for (path, expected) in [
+            ("AGENTS.md", true),
+            ("CLAUDE.md", true),
+            ("GEMINI.md", true),
+            (".adr.yaml", true),
+            ("docs/GEMINI.md", false),
+            ("README.md", false),
+        ] {
+            for files in [RuleFiles::All, RuleFiles::OutsidePacks] {
+                assert_eq!(files.covers(path.as_bytes()), expected, "{path}");
+            }
         }
     }
 

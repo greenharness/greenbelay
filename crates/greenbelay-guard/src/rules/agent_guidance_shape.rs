@@ -9,7 +9,7 @@
 //!   description is what the model matches a task against
 //!   (`guidance.pointer-names-when`);
 //! - an always-on file (`CLAUDE.md`, `CLAUDE.md.tmpl`, `AGENTS.md`,
-//!   `MEMORY.md`) over [`BUDGET`] bytes that this write makes larger is an
+//!   `GEMINI.md`, `MEMORY.md`) over [`BUDGET`] bytes that this write makes larger is an
 //!   index that stopped being one (`guidance.always-on-is-an-index`). A
 //!   ratchet: a write that shrinks the file or leaves its size passes, one
 //!   that crosses the budget fires.
@@ -81,7 +81,9 @@ pub enum Kind {
 pub fn kind(path: &Path) -> Option<Kind> {
     match path.file_name().and_then(|n| n.to_str())? {
         "SKILL.md" => Some(Kind::Skill),
-        "CLAUDE.md" | "CLAUDE.md.tmpl" | "AGENTS.md" | "MEMORY.md" => Some(Kind::AlwaysOn),
+        "CLAUDE.md" | "CLAUDE.md.tmpl" | "AGENTS.md" | "GEMINI.md" | "MEMORY.md" => {
+            Some(Kind::AlwaysOn)
+        }
         _ => None,
     }
 }
@@ -294,6 +296,7 @@ mod tests {
     fn kinds() {
         assert_eq!(kind(Path::new("x/SKILL.md")), Some(Kind::Skill));
         assert_eq!(kind(Path::new("CLAUDE.md.tmpl")), Some(Kind::AlwaysOn));
+        assert_eq!(kind(Path::new("r/GEMINI.md")), Some(Kind::AlwaysOn));
         assert_eq!(kind(Path::new("feedback.md")), None);
         assert_eq!(kind(Path::new(".claude/agents/a.md")), None);
     }

@@ -74,7 +74,7 @@ Each is red before its set gains the name:
   rebase, makes the review stale, beside the `AGENTS.md` case.
 
 ## Phases
-- [ ] Phase 1 — add the name, its tests and its docs:
+- [x] Phase 1 — add the name, its tests and its docs:
   `crates/greenbelay-guard/src/rules/agent_guidance_written.rs`,
   `crates/greenbelay-guard/src/rules/agent_guidance_shape.rs`,
   `crates/greenbelay-process/src/implementation_review.rs`,
@@ -92,18 +92,18 @@ Each is red before its set gains the name:
   `Exempt: consistency of the instruction-file lists, no counted mistake`.
 
 ## Verification
-- The new cases on the old sets fail; with the change they pass.
-- Built binary: `greenbelay hook` given a PreToolUse Write of a 9,000-byte
-  `GEMINI.md` on stdin prints both advices; the installed release prints none.
-  Both runs exit 0 with empty stderr, each with its own temporary
-  `CLAUDE_CONFIG_DIR`, `XDG_STATE_HOME` and `GREENBELAY_OFF` unset,
-  `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1`.
-- `tools/agent-guidance-rate.py --root <tmp dir>`, over a transcript with one
-  timestamped Write to `r/GEMINI.md` and one to `r/.claude/agents/x.md`, shows 1
-  in each row (zero rows print too, so a row alone proves nothing). `GEMINI.md`
-  goes before `agents` in `KINDS`, since `kind_of` matches `KINDS[:-1]`.
-- Recount: `tools/agent-guidance-rate.py --until 2026-10-13`; record the
-  `GEMINI.md` count in the pull request body.
-- `cargo test --workspace` passes.
+- The five new cases on the old sets: all failed (`kinds`,
+  `guidance_paths_are_recognised`, `root_instruction_files_…`, the hook case,
+  the rebase case); with the change they pass.
+- A PreToolUse Write of a 9,000-byte `GEMINI.md` to `greenbelay hook`, with a
+  temporary config and state directory, no global git config: the built binary
+  printed both advices, the installed 6.37.0 none; both exit 0, empty stderr.
+- `tools/agent-guidance-rate.py --root <tmp dir>`, one Write to `r/GEMINI.md`
+  and one to `r/.claude/agents/x.md`: 1 in each row.
+- Recount over the retained transcripts (oldest file 2026-11-19, 417,201 tool
+  calls): 0 `GEMINI.md` writes, 180 guidance writes in all.
+- `cargo test --workspace`: one failure in 69 targets,
+  `work_overlap_names_the_plan_of_a_peer_on_master_beside_main`, under a load
+  average near 500 (`hook` took 1,358 s); the same binary passes it alone.
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:python,lang:rust,tui,unix body-sha=08a80886280a -->
