@@ -40,6 +40,17 @@ The rule skips the option words after the cluster and reads the first operand as
 
 `cargo test -p greenbelay --test corpus`, `cargo test -p greenbelay-guard` and `cargo test --workspace` pass; the new corpus cases give the listed verdicts, and the `match` cases fail without the code change.
 
+## Observed
+
+| Input (guard verdict, scored by `cargo test -p greenbelay --test corpus`) | Expected | Actual |
+|---|---|---|
+| `bash -c -O extglob 'pnpm store prune'`, before the change | silent | `rule did not fire` (as were the other new `match` lines then listed, 15 in all) |
+| the same, after the change | fires | fires |
+| `bash -c -O extglob 'echo pnpm store prune'` | silent | silent |
+| `ksh -c + -e 'echo X'` in real ksh; `bash`/`dash -c --help 'echo X'` | nothing printed | ksh runs `-e` (127); bash and dash refuse the option (2) |
+
+`cargo test -p greenbelay --test corpus`, `cargo test -p greenbelay-guard` and `cargo test --workspace` passed before the rename and rebase; the corpus test passed again after the rename.
+
 ## Non-goals
 
 Long options that take a value (`--rcfile f`; bash refuses it after `-c`), and other options before `-c`, which already work.
