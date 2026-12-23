@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit d55fe4f3e32e993059745998eed0146a57314626
+tree e04c71bfc5a1754bf706a446dc0f4ff647605ba3
+canon 9fb8087a382c4a015bade88ca4e2920c1cef7857
+patch bf10349a81d4f1c4572893aa6672f149e34fc8ff
+plan docs/plans/2026-12-22-output-fingerprint-probe-coverage.md af651b3bf4c41b5914c7631df4ab76afab38536bb86e503b99219b19d68127b9
+review by-patch 84488c02ba8c6aa30f4949fbe26b835484e897e088eca69e59142533cf1b595c
+code-review backend by-patch 84488c02ba8c6aa30f4949fbe26b835484e897e088eca69e59142533cf1b595c
+code-review lang:rust by-patch 84488c02ba8c6aa30f4949fbe26b835484e897e088eca69e59142533cf1b595c
+preview not-required
+producer greenbelay 6.37.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAgxwoyq11K+3F8yysI/tuj+tZyj2+LU6iSBZDDV9swB
+vJq7F8G3K1ICs9Mxq5QzgIBcTVirvVLWjKNtzSkEpcBQ==
+-----END SSH SIGNATURE-----
