@@ -1,0 +1,20 @@
+greengate-provenance-v1
+commit 74a4249c72cf32763afd4af6af5cf8c57c635f7f
+tree f5dc1b8be3f4fe416c7ecdc8bec3350d580b5404
+canon 26cfda43a4d765c3628163e16b18e5fe4b4e64e4
+patch 013ef435259faac64c1275665d16bf742c0153af
+plan docs/plans/2026-12-23-land-refusal-kind-journal-tag.md 1f4f8ab41cc2691d1102ff2647b4ebad077e8fd044cacb5487a9ff84b5525727
+review reviewed 779b458df18d0f487cd1c23fc740bcc0b5956faed23b5dd7b31ac47f53e60b5d
+code-review backend reviewed 779b458df18d0f487cd1c23fc740bcc0b5956faed23b5dd7b31ac47f53e60b5d
+code-review lang:rust reviewed 779b458df18d0f487cd1c23fc740bcc0b5956faed23b5dd7b31ac47f53e60b5d
+code-review unix reviewed 779b458df18d0f487cd1c23fc740bcc0b5956faed23b5dd7b31ac47f53e60b5d
+code-review tui reviewed 779b458df18d0f487cd1c23fc740bcc0b5956faed23b5dd7b31ac47f53e60b5d
+preview not-required
+producer greenbelay 6.37.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAyaLvVY0UrvT2FjMlsGAYRNdT4CIBCv24SP1eedsOuw
+/TktBCVLgHL7T+GYYtDaAYsQdWR2HBF/QkcS0TfN6jAg==
+-----END SSH SIGNATURE-----
