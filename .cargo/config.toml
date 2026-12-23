@@ -1,0 +1,5 @@
+# Each test binary gets a TMPDIR of its own, removed when it ends (the script
+# says how). `tests/test_tmpdir.rs` fails if this stops reaching the tests. Off unix the
+# tests write to the plain temp directory.
+[target.'cfg(unix)']
+runner = "scripts/test-tmpdir.sh"
