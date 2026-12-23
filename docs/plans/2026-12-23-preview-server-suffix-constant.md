@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f376-greenbelay-preview-server-suffix-constant
 repos: [greenbelay]
 ticket: decisions:follow-ups/f376-greenbelay-preview-server-suffix-constant
@@ -41,7 +41,7 @@ any message or setting. No changelog line: nothing a person sees changes.
 
 ## Phases
 
-- [ ] Phase 1 — in `crates/greenbelay-process/src/preview.rs`, move the list in
+- [x] Phase 1 — in `crates/greenbelay-process/src/preview.rs`, move the list in
   `is_server_only` into `const SERVER_ONLY_EXTENSIONS: &[&str]` (a slice, so the mutation check fails the test and not the build) beside `UI_EXTENSIONS`;
   add test paths app/lib/db.server.js, .jsx, .mts and .mjs to
   `ui_paths_are_recognised_and_docs_are_not`, so all eight are spelled out.
@@ -52,8 +52,13 @@ any message or setting. No changelog line: nothing a person sees changes.
 
 | Check | Input | Expected | Observed |
 |---|---|---|---|
-| unit | `cargo test -p greenbelay-process ui_paths_are_recognised` | 1 passed | pending |
-| mutation | the same with `mjs` removed from the constant | fails on `app/lib/db.server.mjs` | pending |
+| unit | `cargo test -p greenbelay-process ui_paths_are_recognised` | 1 passed | exit 0, `test result: ok. 1 passed` |
+| mutation | the same with `mjs` removed from the constant | fails on `app/lib/db.server.mjs` | exit 101, assertion panic `app/lib/db.server.mjs`; list restored |
+
+## Implementation review
+
+- implementation-review: approve-with-changes; finding fixed (plan record); 70k tokens, 17 s.
+- Candidates ruled fine (2): closure parameters in a tiny scope; no code finding.
 
 ## Full reviews (reference)
 
