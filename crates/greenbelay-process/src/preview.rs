@@ -133,8 +133,9 @@ const UI_EXTENSIONS: [&str; 4] = [".tsx", ".jsx", ".css", ".html"];
 
 /// A path whose change a person could see. Test files and test-tooling
 /// configs are never UI, nor are design documents (`is_design_document`),
-/// nor a server-only module (`*.server.ts` and kin: the Remix / React Router
-/// convention for files no browser bundle includes). No setting brings such
+/// nor a server-only module (`*.server.ts` and kin, or anything under a
+/// `.server/` directory: the Remix / React Router convention for files no
+/// browser bundle includes). No setting brings such
 /// a file back.
 pub fn is_ui_path(path: &str) -> bool {
     if is_design_document(path) || is_test_path(path) || is_server_only(path) {

@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f372-greenbelay-preview-dot-server-dir
 repos: [greenbelay]
 ticket: decisions:follow-ups/f372-greenbelay-preview-dot-server-dir
@@ -33,4 +33,8 @@ No change to the hold message, to the `*.server.*` file rule or to any setting.
 
 ## Code review
 
-Declared code review for greenbelay: none — a small predicate with unit cases.
+- greenbelay: none — a small predicate with unit cases.
+
+## Implementation review
+
+- implementation-review: approve-with-changes. Fixed: `is_ui_path` comment, `## Code review` line format, status done. `deliberate: no hook run` — the predicate is a pure function whose unit test is the check; a hook run on a loaded host (load 900) adds nothing the test lacks.
