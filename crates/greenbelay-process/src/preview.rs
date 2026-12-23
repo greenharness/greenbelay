@@ -133,8 +133,9 @@ const UI_EXTENSIONS: [&str; 4] = [".tsx", ".jsx", ".css", ".html"];
 
 /// A path whose change a person could see. Test files and test-tooling
 /// configs are never UI, nor are design documents (`is_design_document`),
-/// nor a server-only module (`*.server.ts` and kin: the Remix / React Router
-/// convention for files no browser bundle includes). No setting brings such
+/// nor a server-only module (`*.server.ts` and kin, or anything under a
+/// `.server/` directory: the Remix / React Router convention for files no
+/// browser bundle includes). No setting brings such
 /// a file back.
 pub fn is_ui_path(path: &str) -> bool {
     if is_design_document(path) || is_test_path(path) || is_server_only(path) {
@@ -146,9 +147,14 @@ pub fn is_ui_path(path: &str) -> bool {
         || UI_EXTENSIONS.iter().any(|e| path.ends_with(e))
 }
 
-/// A module named `*.server.<script ext>`: never sent to a browser.
+/// A module named `*.server.<script ext>`, or under a `.server/` directory:
+/// never sent to a browser.
 fn is_server_only(path: &str) -> bool {
-    let base = path.rsplit('/').next().unwrap_or(path);
+    let mut segments = path.split('/').collect::<Vec<_>>();
+    let base = segments.pop().unwrap_or("");
+    if segments.contains(&".server") {
+        return true;
+    }
     ["ts", "tsx", "js", "jsx", "mts", "mjs"].iter().any(|e| {
         base.strip_suffix(e)
             .is_some_and(|r| r.ends_with(".server."))
@@ -2309,6 +2315,8 @@ mod tests {
             "app/routes/test/index.tsx",
             "app/tests/page.tsx",
             "app/server.tsx",
+            "app/server/x.ts",
+            "app/.servers/x.ts",
             "src/e2e/Editor.tsx",
             "src/vitest.tsx",
             // Near misses of the test names.
@@ -2334,6 +2342,8 @@ mod tests {
             "apps/web/vitest.core.config.ts",
             "app/lib/db.server.ts",
             "app/routes/x.server.tsx",
+            "app/.server/x.ts",
+            "web/app/.server/deep/y.tsx",
             "app/routes/home.test.tsx",
             "src/a.spec.ts",
             "web/e2e/login.ts",
