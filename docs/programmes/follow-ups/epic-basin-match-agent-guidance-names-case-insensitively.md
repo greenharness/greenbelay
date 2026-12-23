@@ -30,3 +30,20 @@ a record (ADR-0118 records key) although an agent loads it as instructions on ma
 ## Done when
 
 Neither path gives a records key, and the tests show it.
+
+## Handoff
+
+2026-12-23 stopped for a Mac restart, asked by the person.
+
+- Phase 1 is written, uncommitted, in the worktree `greenbelay-wt-epic-basin`:
+  `implementation_review.rs`, `docs/implementation-review.md`, `CHANGELOG.md`
+  and the plan's Observed table. A copy of that diff is `epic-basin-wip.patch`
+  in the worktree's git directory; the code alone is also
+  `~/.local/state/relais/runs/run-6634a23f64bad-8b2e/candidate-latest.patch`.
+- Verified: the new rows fail on the old match; 7 focused tests pass on the new
+  one; `cargo fmt --check` passes; clippy was stamped by the relais run. The full
+  cargo test and the commit hook did not finish (host slot queue).
+- Next: claim again, commit the change with this section replaced by a
+  Resolution (`status = "closed"`, `gist:` guidance names now match in any case,
+  `claude*.md` and `AGENTS.override.md` included), run the implementation review
+  with `backend` and `lang:rust`, then `amont land` and merge-when-green.
