@@ -13,7 +13,7 @@
 use std::path::Path;
 
 use crate::rules::{Evidence, Examine, Finding, Input, Rewrite, Rule, Stance, Trend};
-use crate::shell::{lex_unhidden, Parsed, Simple, SHELLS};
+use crate::shell::{lex_unhidden, Parsed, Simple, Word, SHELLS};
 
 pub const RULE: Rule = Rule {
     id: "pnpm-store-prune",
@@ -170,8 +170,8 @@ fn examine_at(
             let args = cmd.args();
             let script = args
                 .iter()
-                .position(|w| !w.quoted && is_c_option(&w.text))
-                .and_then(|i| args.get(i + 1 + valued_letters(prog, &args[i].text)));
+                .position(|w| !w.quoted && is_c_option(prog, &w.text))
+                .and_then(|i| script_word(prog, args, i));
             if let Some(script) = script {
                 let inner = lex_unhidden(&script.text);
                 if let Some(f) = examine_at(&inner, depth - 1, Some(span.clone())) {
@@ -194,23 +194,64 @@ fn examine_at(
     None
 }
 
-// holds-until: a miss in the backtest; an option word after the cluster
-// (`bash -c -O extglob '…'`, `bash -c -l '…'`) is read as the string (silent).
-/// How many words a cluster's value-taking options consume before the script:
-/// `-cO extglob '…'` reads `extglob` as `O`'s value, so the string is one word
-/// further. `o` takes a value in every shell; `O` only outside zsh, where it is
-/// `CORRECT_ALL`.
-fn valued_letters(program: &str, cluster: &str) -> usize {
-    cluster
-        .chars()
-        .filter(|&letter| letter == 'o' || (letter == 'O' && program != "zsh"))
-        .count()
+/// The word `-c` runs: the first operand after the cluster at `cluster_at`. The shell
+/// goes on reading options there, so `bash -c -O extglob '…'` runs the third
+/// word. fish is apart: its `-c` takes the next word as the command.
+fn script_word<'a>(program: &str, args: &'a [Word], cluster_at: usize) -> Option<&'a Word> {
+    if program == "fish" {
+        return args.get(cluster_at + 1);
+    }
+    let attaches = attaches_values(program);
+    let mut at = cluster_at + 1 + valued_words(program, &args.get(cluster_at)?.text);
+    while let Some(word) = args.get(at) {
+        match word.text.as_str() {
+            "--" | "-" => return args.get(at + 1),
+            // zsh and ksh end the options at a bare `+`; the others read on.
+            "+" if attaches => return args.get(at + 1),
+            "+" => at += 1,
+            // bash and dash refuse a long option here, and run nothing.
+            long if long.starts_with("--") && !attaches => return None,
+            long if long.starts_with("--") => at += 1,
+            cluster if cluster.starts_with(['-', '+']) => at += 1 + valued_words(program, cluster),
+            _ => return Some(word),
+        }
+    }
+    None
 }
 
-/// `-c`, or a short-option cluster holding `c` (`-lc`, `-ic`).
-fn is_c_option(t: &str) -> bool {
-    t.strip_prefix('-')
-        .is_some_and(|r| r.contains('c') && r.chars().all(|c| c.is_ascii_alphabetic()))
+/// zsh and ksh read what follows `o` in a cluster as its value (`-onomatch`).
+fn attaches_values(program: &str) -> bool {
+    matches!(program, "zsh" | "ksh")
+}
+
+/// How many following words a cluster's value-taking options consume: `o` takes
+/// a value in every shell, and only as the last letter where it can be attached;
+/// `O` takes one outside zsh, where it is `CORRECT_ALL`.
+fn valued_words(program: &str, cluster: &str) -> usize {
+    let letters = cluster.get(1..).unwrap_or_default();
+    let (letters, last_o) = match letters.split_once('o') {
+        Some((before, attached)) if attaches_values(program) => {
+            (before, usize::from(attached.is_empty()))
+        }
+        _ => (letters, 0),
+    };
+    let separate = letters
+        .chars()
+        .filter(|&letter| letter == 'o' || (letter == 'O' && program != "zsh"))
+        .count();
+    last_o + separate
+}
+
+/// `-c`, or a short-option cluster holding `c` (`-lc`, `-ic`). Where a value can
+/// be attached, a `c` after `o` belongs to it (`-onomatch`).
+fn is_c_option(program: &str, t: &str) -> bool {
+    t.strip_prefix('-').is_some_and(|r| {
+        let flags = match r.split_once('o') {
+            Some((before, _)) if attaches_values(program) => before,
+            _ => r,
+        };
+        flags.contains('c') && r.chars().all(|c| c.is_ascii_alphabetic())
+    })
 }
 
 /// Whether the clause is pnpm's `store prune`, read as pnpm reads it: global
