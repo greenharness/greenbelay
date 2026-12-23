@@ -66,7 +66,7 @@ Ignoring it would let a rename pass where `git rm` is flagged.
 
 ## Phases
 
-- [ ] Phase 1 — list both paths of a rename: `crates/greenbelay-process/src/preview.rs`,
+- [x] Phase 1 — list both paths of a rename: `crates/greenbelay-process/src/preview.rs`,
   `tests/preview.rs`, `CHANGELOG.md`
 
 ## Decision log
@@ -76,8 +76,7 @@ Ignoring it would let a rename pass where `git rm` is flagged.
 - 2026-12-23 — Held: relais run-6634fa4aad2ef-3d5 ended budget_exhausted (wall
   clock, mostly host-slot queue). Its candidate is committed on this branch;
   `cargo test --features test-hooks --test preview` passed 111/111 by hand.
-  Left: the full gate, the per-flag removal check, implementation review, PR,
-  merge and the ticket's Resolution.
+  Left: the full test gate, PR, merge and the ticket's Resolution.
 
 ## Verification
 
@@ -89,6 +88,17 @@ Ignoring it would let a rename pass where `git rm` is flagged.
   ref (the `log` listing) → each push is advised. Removing `--no-renames` from
   `diff` fails the first, and from `log` fails the second. The reverse rename is
   also advised, as a control (it is already held today).
+- Observed 2026-12-23 on the rebased tree, `-- renam` (4 cases), one flag
+  removed at a time: without `--no-renames` on `diff` only the `_from_the_diff`
+  case failed; on `log` only the `_from_the_log` case; with `log.follow=true` in
+  place of `false` only the `log_follow_…` case. The whole preview file passed
+  111/111 with all flags, before the rebase.
+
+## Implementation review
+
+- implementation-review: approve-with-changes; 3 plan-record findings, all fixed here (87k, 39 s).
+- backend: approve; no findings (61k, 22 s).
+- lang:rust: approve; no findings; `-z` parsing predates the diff (50k, 25 s).
 
 ## Full reviews (reference)
 
