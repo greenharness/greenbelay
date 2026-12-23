@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f369-greenbelay-fixture-suffix-doc-caveat
 repos: [greenbelay]
 adrs: []
@@ -53,7 +53,7 @@ changes.
 
 ## Phases
 
-- [ ] Phase 1: the doc comment, `crates/greenbelay-process/src/preview.rs`
+- [x] Phase 1: the doc comment, `crates/greenbelay-process/src/preview.rs`
 
 ## Verification
 
@@ -61,6 +61,20 @@ changes.
 - `grep -n 'fixture\.tsx' crates/greenbelay-process/src/preview.rs` lists a `///` line of `is_test_path`'s doc comment (today it lists none there).
 - `cargo test -p greenbelay-process preview` passes, unchanged.
 - `cargo fmt --check` passes.
+
+## Observed
+
+| check | expected | actual |
+| --- | --- | --- |
+| `git diff` of `preview.rs` | only `///` lines of `is_test_path` | 2 lines out, 2 in, all `///` |
+| `grep -n 'fixture\.tsx' …/preview.rs` | a `///` line of the doc comment | one match, that line |
+| `cargo test -p greenbelay-process preview` | pass | 23 passed, 0 failed (before the rebase onto f372) |
+| `cargo fmt --check` | pass | exit 0 (before the rebase) |
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes; results recorded and Phase 1 ticked; 61k tokens, 47 s.
+- lang:rust (sonnet): approve; 37k tokens, 9 s.
 
 ## Full reviews (reference)
 
