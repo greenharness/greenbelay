@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+patch: the session-start inbox notice says to file a line with `relais programme new-ticket <slug> --name '<name>'` (relais v0.117.0 or later), which allocates the ticket's id, and to copy the line's text into the ticket and commit it before removing the line; it no longer leaves the id to the session (follow-ups pliant-crow).
 patch: `GEMINI.md` counts as agent guidance: `agent-guidance-written` advises on a write to it, `agent-guidance-shape` holds it to the 8,192-byte budget, and a changed root `GEMINI.md` is a changed rule file, so an implementation-review pass no longer carries over it. In a repository with a root `GEMINI.md`, a push that relied on a review pass carried over by patch is asked for a new review, once (follow-ups t100).
 patch: clear-relay also says so when the handoff that ends an answer runs over several lines (a prompt that wraps, or a backticked prompt on the line after `next:`): one `near-miss` log entry and a toast, `not armed, the handoff runs over several lines`, and nothing armed. The line's grammar is unchanged. The plugin is 0.4.0, so `greenbelay install` refreshes a cached 0.3.0, which holds no near-miss code (follow-ups f364).
 patch: the `output-audit --fingerprint` probe table has a probe for every class the audit reports, and a test fails when a class has none; no command is classified differently, but the recipe's digest moves once, so the next recount over an existing sidecar needs `--rebaseline` and its counts stay comparable (follow-ups t97).

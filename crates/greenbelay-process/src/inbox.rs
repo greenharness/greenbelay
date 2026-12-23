@@ -215,10 +215,13 @@ fn session_of_fresh(line: &str, today: Day) -> Option<String> {
     }
 }
 
-/// Where an unfiled line goes, written into the orphan block and the
-/// fresh block alike, so either block stands alone.
-const WHERE_TO_FILE: &str = "as a task ticket in the plan's programme map, \
-     or else in docs/programmes/follow-ups/, then remove its line";
+/// How an unfiled line is filed, written into the orphan block and the
+/// fresh block alike, so either block stands alone. The command allocates
+/// the ticket's id and writes a ticket with no text of the line in it.
+const WHERE_TO_FILE: &str = "with `relais programme new-ticket <slug> --name '<name>'` \
+     (<slug>: the plan's open map, else follow-ups; \
+     add `--due <date>` for a due= line); once it exits 0, \
+     copy the line's full text into the ticket, commit it, then remove the line";
 
 fn phrase(inbox: &Path, scan: &Scan) -> String {
     let unfiled = scan.orphans.len() + scan.fresh.len();
@@ -245,7 +248,7 @@ fn phrase(inbox: &Path, scan: &Scan) -> String {
                 scan.orphans.len() - MAX_ORPHANS_SHOWN
             ));
         }
-        out.push_str("\nany session may file an orphan: ");
+        out.push_str("\nany session may file an orphan ");
         out.push_str(WHERE_TO_FILE);
     }
     if scan.being_filed > 0 {
@@ -264,7 +267,7 @@ fn phrase(inbox: &Path, scan: &Scan) -> String {
         out.push_str(&format!(
             "\n{} under {ORPHAN_AGE_DAYS} days old, by session id: {}\n\
              a live session files its own at its boundary; after a /clear, \
-             the lines of the cleared session's id are yours to file: {WHERE_TO_FILE}",
+             the lines of the cleared session's id are yours to file {WHERE_TO_FILE}",
             lines_of(scan.fresh.len()),
             sessions.join(", "),
         ));
@@ -537,7 +540,17 @@ mod tests {
         );
         assert!(text.contains("…\n"), "{text}");
         assert!(text.contains("- … and 2 more"), "{text}");
-        assert!(text.contains("any session may file an orphan"), "{text}");
+        assert!(
+            text.contains(
+                "\nany session may file an orphan with \
+                 `relais programme new-ticket <slug> --name '<name>'` \
+                 (<slug>: the plan's open map, else follow-ups; \
+                 add `--due <date>` for a due= line); once it exits 0, \
+                 copy the line's full text into the ticket, commit it, \
+                 then remove the line\n"
+            ),
+            "{text}"
+        );
         assert!(
             text.contains("4 lines being filed by a live session"),
             "{text}"
@@ -559,9 +572,12 @@ mod tests {
         assert!(!text.contains("orphan"), "{text}");
         assert!(
             text.ends_with(
-                "the lines of the cleared session's id are yours to file: \
-                 as a task ticket in the plan's programme map, \
-                 or else in docs/programmes/follow-ups/, then remove its line"
+                "the lines of the cleared session's id are yours to file with \
+                 `relais programme new-ticket <slug> --name '<name>'` \
+                 (<slug>: the plan's open map, else follow-ups; \
+                 add `--due <date>` for a due= line); once it exits 0, \
+                 copy the line's full text into the ticket, commit it, \
+                 then remove the line"
             ),
             "{text}"
         );
