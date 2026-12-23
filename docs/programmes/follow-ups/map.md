@@ -83,6 +83,8 @@ Reached when no ticket here is open.
   nothing, and a stalled release is [t47](t47-release-reruns-unacquired-macos.md) (#492).
 
 ## Handoff
+2026-12-23: t103 closed (#636): a sidecar found damaged at write time (`WriteError::Damaged`) prints the same `rm <sidecar> && <rerun>` remedy as the pre-run case, through the shared `damaged_remedy` helper; `without_complete_claim` drops "the audit above is complete" on a stdout failure and keeps the remedy. Filed frozen-moon (drive the write-time damaged-sidecar path through the binary, the integration gap t103 left, `afk`). The local full `cargo test --workspace` gap is sunlit-pillar's, already open. Nothing in Not yet specified or Out of scope changed.
+
 2026-12-23: t102 closed (#632): `output-audit --fingerprint` writes its notice to stderr after the audit reaches stdout, and a stdout failure other than a closed pipe still says the held notice, without "the audit above is complete"; stdout is byte-identical with and without the flag. Filed wet-onion (check the two order tests and the Linux `/dev/full` test fail on the pre-fix code, `afk`) and sunlit-pillar (run `cargo test --workspace` locally, which the stalled slot queue kept CI from confirming here, `afk`). Nothing in Not yet specified or Out of scope changed.
 
 2026-12-23: t101 closed (#631): `pnpm-store-prune` reads the first operand after `-c` past option words and their values (`script_word`), so `bash -c -O extglob 'pnpm store prune'` fires, with the shells kept apart where they differ; the `holds-until:` comment is gone. Filed nothing: the session reported no leftovers. Nothing in Not yet specified or Out of scope changed.
