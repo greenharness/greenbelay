@@ -83,6 +83,8 @@ Reached when no ticket here is open.
   nothing, and a stalled release is [t47](t47-release-reruns-unacquired-macos.md) (#492).
 
 ## Handoff
+2026-12-23: pliant-crow-inbox-hint-names-relais-new-ticket closed (#629): the inbox hint `WHERE_TO_FILE` names `relais programme new-ticket <slug> --name '<name>'`, and has the line copied into the ticket and committed before it is removed. Filed nothing: the session reported no leftovers. Nothing in Not yet specified or Out of scope changed.
+
 2026-12-23: t100 closed (#622): `GEMINI.md` counts as guidance in `agent_guidance_written::is_guidance` and `agent_guidance_shape::kind`, and a root `GEMINI.md` is in `implementation_review::RULE_FILES`, with table-test cases. Filed t105 (`work_overlap_names_the_plan_of_a_peer_on_master_beside_main` drops the peer's plan under heavy load, `afk`). Nothing in Not yet specified or Out of scope changed.
 
 2026-12-22: t96 closed (#616): `Plan::write` returns a typed `WriteError` (`Changed`, `Damaged`, `Read`, `Write`), the sidecar I/O stays in `greenbelay-guard`, and a dangling-symlink sidecar is tested as replaced, not written through. Filed t102 (print the audit-complete notice after the audit output, `afk`) and t103 (give a write-time damaged sidecar the remedy command the pre-run case has, `afk`); added to t95 the note that its lock reports failures through `WriteError`. Nothing in Not yet specified or Out of scope changed.
