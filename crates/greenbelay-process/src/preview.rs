@@ -177,8 +177,8 @@ fn is_design_document(path: &str) -> bool {
 /// always are: a fixture is data a test reads, never rendered. Under a `test/`, `tests/` or `e2e/`
 /// directory, and named `vitest.*`, `jest.*`, `playwright.*` or `cypress.*`,
 /// only a file that is not rendered is: `app/routes/test/index.tsx` is a
-/// route a person can open. A component named `*.spec.tsx` is misread as a
-/// test; no repository here names one so.
+/// route a person can open. A component named `*.spec.tsx` or `*.fixture.tsx`
+/// is misread as a test; no repository here names one so.
 fn is_test_path(path: &str) -> bool {
     let mut segments: Vec<&str> = path.split('/').collect();
     let base = segments.pop().unwrap_or("");
