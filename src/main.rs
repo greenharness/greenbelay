@@ -2144,6 +2144,10 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
         .and_then(|()| stdout.flush())
     {
         if e.kind() != std::io::ErrorKind::BrokenPipe {
+            // The sidecar outcome was already decided: say it before failing.
+            if let Some(line) = notice {
+                say_err!("{line}");
+            }
             say_err!("{BIN}: output-audit: cannot write the audit: {e}");
             return ExitCode::from(1);
         }

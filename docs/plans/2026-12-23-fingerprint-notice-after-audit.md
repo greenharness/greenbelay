@@ -26,3 +26,19 @@ order a person reads.
 ## Code review
 
 greenbelay: none — one reordering of two prints in one function.
+
+## Verification record
+
+- `greenbelay output-audit … --fingerprint <writable file> 2>&1` → audit, then
+  the notice → actual: audit text, last line `…: baseline written`.
+- same with a read-only directory → audit, then the notice, exit 1 → actual:
+  last line `… not recorded (cannot write … (Permission denied (os error 13))); the audit above is complete`, rc=1.
+- `cargo test --test output_audit_fingerprint` passes (the order tests added
+  here); the workspace suite is left to CI (the host's slot queue stalled).
+- A stdout failure other than a closed pipe now prints the held notice before
+  its own error (review finding 1).
+
+## Implementation review
+
+- implementation-review round 1: approve-with-changes; notice lost on a
+  stdout failure fixed; write-failed order test added; verification recorded.

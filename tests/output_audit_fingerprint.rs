@@ -416,3 +416,46 @@ fn the_fingerprint_notice_follows_the_audit() {
     assert!(tail.contains("baseline written"), "{tail}");
     assert_eq!(tail.lines().count(), 1, "{tail}");
 }
+
+/// A sidecar that cannot be written: the "audit above is complete" notice
+/// is still the last line of the merged stream (ticket t102).
+#[cfg(unix)]
+#[test]
+fn the_write_failed_notice_follows_the_audit() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Dir::new("order-fail");
+    let locked = dir.0.join("locked");
+    std::fs::create_dir_all(&locked).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+    if std::fs::write(locked.join("probe"), b"").is_ok() {
+        return; // running as root: the directory cannot be made unwritable
+    }
+    let sidecar = locked.join("fp.json");
+    let transcripts = dir.0.join("transcripts");
+    let cmd = dir.command(&transcripts, &["--fingerprint", sidecar.to_str().unwrap()]);
+    let program = cmd.get_program().to_owned();
+    let args: Vec<_> = cmd.get_args().map(|a| a.to_owned()).collect();
+    let envs: Vec<_> = cmd
+        .get_envs()
+        .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v.to_owned())))
+        .collect();
+    let mut sh = Command::new("sh");
+    sh.arg("-c")
+        .arg(r#"exec "$@" 2>&1"#)
+        .arg("sh")
+        .arg(program)
+        .args(args);
+    for (k, v) in envs {
+        sh.env(k, v);
+    }
+    let out = sh.output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let merged = String::from_utf8(out.stdout).unwrap();
+    let last = merged.lines().last().unwrap();
+    assert!(last.ends_with("the audit above is complete"), "{merged}");
+    assert!(
+        merged.lines().next().unwrap().starts_with("window "),
+        "{merged}"
+    );
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
