@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/epic-basin-match-agent-guidance-names-case-insensitively
 repos: [greenbelay]
 adrs: []
@@ -70,7 +70,7 @@ record such as `claude-notes.md` too), and that a branch listing one under
 
 ## Verification
 
-- `cargo test -p greenbelay-process instruction_file`: new rows
+- `cargo test -p greenbelay-process --lib -- instruction`: new rows
   `docs/programmes/claude.md`, `docs/programmes/CLAUDE.local.md`,
   `docs/programmes/follow-ups/Agents.md`, `docs/programmes/AGENTS.override.md`
   and `docs/programmes/.Claude/rules.md` give no records key. The rows fail on the old match and pass on the new one.
@@ -93,5 +93,11 @@ record such as `claude-notes.md` too), and that a branch listing one under
 - decided-by: agent: `claude*.md` stays as the ticket says (backend proposed two exact names).
 - Carried into implementation and applied: the doc and changelog name `AGENTS.override.md`.
 - The relais run run-6634a23f64bad-8b2e was interrupted from outside during its cargo test; its candidate was checked by hand.
+
+## Implementation review
+
+- implementation-review (opus): approve; one low finding, the first test filter in Verification, corrected here (86k tokens, 35 s).
+- backend (sonnet): approve, no finding (51k tokens, 20 s).
+- lang:rust (sonnet): approve, no finding (29k tokens, 19 s).
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix body-sha=3335c11219b0 -->
