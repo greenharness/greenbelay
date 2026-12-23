@@ -32,7 +32,8 @@ const LAYOUT: &str = "output-audit-recipe/1";
 // table is a sample of commands, so such a change goes unseen.
 /// Commands the classifier is run on; the digest of its answers is the
 /// recipe's `script`. A sample: it moves when a probe's class moves, and only
-/// then. Every `Kind` and every `DumpShape` is covered (tested).
+/// then. Every `Kind` the classifier answers and every `DumpClass` has a probe
+/// (tested), so a new class needs one here.
 pub(crate) const PROBES: &[(&str, &str)] = &[
     ("Bash", "gh run view 1 --log-failed"),
     ("Bash", "gh run view 1 --log"),
@@ -50,6 +51,10 @@ pub(crate) const PROBES: &[(&str, &str)] = &[
     ("Bash", "cat a.rs; sed -n 1,9p b.rs"),
     ("Bash", "cat a.rs; ls"),
     ("Bash", "cat a.rs || echo no"),
+    ("Bash", "cat a.rs b.rs; ls"),
+    ("Bash", "sed -n 1,40p a.rs; ls"),
+    ("Bash", "sed -n 1,40p a.rs; sed -n 1,9p b.rs; ls"),
+    ("Bash", "cat a.rs; sed -n 1,9p b.rs; ls"),
     ("Bash", "head -n 20 a.rs | wc -l"),
     ("Bash", "cd x && cat a.rs"),
     ("Read", ""),
@@ -61,12 +66,6 @@ pub(crate) const PROBES: &[(&str, &str)] = &[
     ("mcp__x__y", ""),
     ("Other", ""),
 ];
-
-/// What the classifier answers for each probe, one line each.
-#[cfg(test)]
-pub(crate) fn probe_lines() -> Vec<String> {
-    lines_of(PROBES)
-}
 
 fn lines_of(table: &[(&str, &str)]) -> Vec<String> {
     table
@@ -559,7 +558,7 @@ pub fn iso(seconds: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::output_audit::DumpShape;
+    use crate::output_audit::{DumpClass, DumpOutput, DumpShape};
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("gb-ofp-{}-{name}", std::process::id()));
@@ -591,32 +590,60 @@ mod tests {
         );
     }
 
+    /// Every class the audit reports. `Kind::Unmatched` is left out: the
+    /// scanner sets it, `Kind::of` never does.
+    fn reported() -> Vec<String> {
+        let kinds = Kind::ALL
+            .into_iter()
+            .filter(|kind| *kind != Kind::Unmatched)
+            .map(|kind| format!("kind {}", kind.as_str()));
+        let dumps = DumpShape::ALL.into_iter().flat_map(|shape| {
+            DumpOutput::ALL.map(|output| format!("dump {}", DumpClass { shape, output }))
+        });
+        kinds.chain(dumps).collect()
+    }
+
+    /// The reported classes a probe is in: its kind, and its dump class.
+    fn classes((tool, command): (&str, &str)) -> Vec<String> {
+        let kind = format!("kind {}", Kind::of(tool, command).as_str());
+        let dump = dump_class(command).map(|class| format!("dump {class}"));
+        std::iter::once(kind).chain(dump).collect()
+    }
+
+    /// The reported classes no probe of `table` is in.
+    fn unprobed(table: &[(&str, &str)]) -> Vec<String> {
+        let probed: Vec<String> = table.iter().copied().flat_map(classes).collect();
+        let mut names = reported();
+        names.retain(|name| !probed.contains(name));
+        names
+    }
+
     #[test]
-    fn probes_cover_every_kind_and_dump_shape() {
-        let lines = probe_lines();
-        for kind in Kind::ALL {
-            if kind == Kind::Unmatched {
-                continue; // set by the scanner, not by `Kind::of`
-            }
-            let tag = format!("\t{}\t", kind.as_str());
-            assert!(
-                lines.iter().any(|l| l.contains(&tag)),
-                "no probe for {kind:?}"
-            );
+    fn every_reported_class_has_a_probe() {
+        assert_eq!(unprobed(PROBES), Vec::<String>::new(), "add a probe");
+    }
+
+    #[test]
+    fn a_class_without_a_probe_is_named() {
+        for name in reported() {
+            let mut table = PROBES.to_vec();
+            table.retain(|probe| !classes(*probe).contains(&name));
+            assert!(unprobed(&table).contains(&name), "{name} not named");
         }
-        for shape in [
-            DumpShape::WholeOne,
-            DumpShape::WholeMany,
-            DumpShape::Window,
-            DumpShape::WindowMany,
-            DumpShape::Mixed,
-        ] {
-            let tag = format!("\t{shape}");
-            assert!(
-                lines.iter().any(|l| l.contains(&tag)),
-                "no probe for {shape}"
-            );
-        }
+    }
+
+    /// The digest is taken over the answers, not the commands alone: a
+    /// changed answer moves it while the table stays the same.
+    #[test]
+    fn the_script_digests_each_answer_of_the_classifier() {
+        let table = [("Bash", "cat a.rs; ls"), ("Read", "")];
+        let answers = "Bash\tcat a.rs; ls\tshell\tcat\twhole-one (mixed output)\n\
+                       Read\t\tread\t\t-";
+        assert_eq!(lines_of(&table).join("\n"), answers);
+        assert_eq!(
+            recipe_from(&table)["script"],
+            format!("classifier:sha256:{}", hex(&sha256(answers.as_bytes())))
+        );
     }
 
     #[test]

@@ -5450,24 +5450,18 @@ mod migration_mode_tests {
             refused: 99,
             ..DumpBucket::default()
         };
-        let map: std::collections::BTreeMap<DumpClass, DumpBucket> = [
-            DumpShape::WholeOne,
-            DumpShape::WholeMany,
-            DumpShape::Window,
-            DumpShape::WindowMany,
-            DumpShape::Mixed,
-        ]
-        .into_iter()
-        .map(|shape| {
-            (
-                DumpClass {
-                    shape,
-                    output: DumpOutput::Mixed,
-                },
-                bucket.clone(),
-            )
-        })
-        .collect();
+        let map: std::collections::BTreeMap<DumpClass, DumpBucket> = DumpShape::ALL
+            .into_iter()
+            .map(|shape| {
+                (
+                    DumpClass {
+                        shape,
+                        output: DumpOutput::Mixed,
+                    },
+                    bucket.clone(),
+                )
+            })
+            .collect();
         let table = dumps_text("main conversation", &map);
         for line in table.lines() {
             assert!(line.chars().count() <= 80, "{} wide: {line}", line.len());
