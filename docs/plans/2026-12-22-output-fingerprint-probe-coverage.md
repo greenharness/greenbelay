@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t97-output-fingerprint-probe-coverage
 repos: [greenbelay]
 ticket: greenbelay:follow-ups/t97-output-fingerprint-probe-coverage
@@ -11,7 +11,7 @@ plan-id: p-01MAFPAE0DJW2ENCWC497GA51W
 ## Review panel
 
 👉 **Decide:** none — approve if one forced rebaseline is worth a probe for every reported class.
-📍 greenbelay · 2 phases · next: Phase 1. Panel: backend, lang:rust, tui, unix (sonnet), codex.
+📍 greenbelay · 2 phases · both phases done · next: merge. Panel: backend, lang:rust, tui, unix (sonnet), codex.
 **Changed by review:** goal limited to probed classes; `main.rs` uses `DumpShape::ALL`; same-counts check on real transcripts.
 **Verdicts:** 4 approve, codex approve-with-changes; 1 carried; words 551 → 643 (×1.17); remove 0, merge 0.
 
@@ -72,7 +72,7 @@ None taken: `strum`'s `EnumIter` lists an enum's variants, but the crate has no 
 
 ## Phases
 
-- [ ] Phase 1, in `crates/greenbelay-guard/src/output_audit.rs` and
+- [x] Phase 1, in `crates/greenbelay-guard/src/output_audit.rs` and
   `crates/greenbelay-guard/src/output_fingerprint.rs`, plus `src/main.rs`
   (`the_dumps_table_fits_80_columns` iterates `DumpShape::ALL` instead of its
   hand list): the macro and the three
@@ -82,7 +82,7 @@ None taken: `strum`'s `EnumIter` lists an enum's variants, but the crate has no 
   scanner sets it, `Kind::of` never does). A second test removes every probe of a
   class, for each reported kind and dump class in turn, and expects the result
   to contain that class's name (other names may come with it).
-- [ ] Phase 2, in `CHANGELOG.md` and
+- [x] Phase 2, in `CHANGELOG.md` and
   `docs/programmes/follow-ups/t97-output-fingerprint-probe-coverage.md`: the
   release note, the Resolution and `status = "closed"`.
 
@@ -99,14 +99,35 @@ None taken: `strum`'s `EnumIter` lists an enum's variants, but the crate has no 
 - `output-audit --json` over the same real transcripts and window gives the same
   counts from both builds.
 
+Observed, 2026-12-22 (the earlier build is the released 6.37.0, whose classifier
+and probe table are those of `origin/main`):
+
+| check | expected | actual |
+|---|---|---|
+| a sixth `DumpShape`, no probe | test fails, names it | `every_reported_class_has_a_probe` fails on `sixth` and `sixth (mixed output)` |
+| one changed answer, `PROBES` unchanged | `script` moves | `bc86b9ba` → `1501eb31` |
+| sidecar of the earlier build | exit 3, stdout empty, `script` and `--rebaseline` named, file unchanged | as expected, `cmp` equal |
+| `--rebaseline`, then without it | 0, 0 | 0 (`rebaselined`), 0 (`recorded run 3`) |
+| `--json`, 20 real transcripts (58 MB), closed window | same counts | byte-identical |
+| `cargo test --workspace --all-features --no-fail-fast` | pass | 3,145 passed, 1 failed: `a_refused_worktree_add_carries_git_stderr_in_detail` (`tests/worktree.rs`, not touched here) hit its 1 s fetch deadline at load 300; alone it passes 3 of 3 |
+| workspace clippy (commit gate) | clean | 28 checks passed |
+
 ## Rollback
 
 Revert the merge commit; a sidecar written or rebaselined by the new build needs `--rebaseline` once more.
+
+## Implementation review
+
+- implementation-review: approve-with-changes (opus, 87k, 27 s; Delta 35k, 20 s): digest assertion added; results recorded here.
+- backend: approve after Delta (sonnet, 58k, 42 s; Delta 14k): same digest finding, fixed.
+- lang:rust: approve, no finding (sonnet, 49k, 28 s; Delta 13k).
 
 ## Decision log
 
 - 2026-12-22: `Kind` takes the macro too, since `ALL` feeds the recipe's
   `kinds`, decided-by: agent (ADR-0080).
+- 2026-12-22: implemented by hand, not through relais (edits in three files that depend on each other).
+- 2026-12-22: the carried Codex check became a test, `the_script_digests_each_answer_of_the_classifier`.
 
 ## Full reviews (reference)
 
