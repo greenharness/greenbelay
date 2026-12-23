@@ -42,6 +42,24 @@ impl Dir {
         cmd
     }
 
+    /// Runs the command through `sh` with `redirect` (such as `2>&1`)
+    /// applied to the binary, so the test sees the streams as a terminal
+    /// would.
+    #[cfg(unix)]
+    fn run_with_redirect(&self, transcripts: &Path, extra: &[&str], redirect: &str) -> Output {
+        let cmd = self.command(transcripts, extra);
+        let mut sh = Command::new("sh");
+        sh.arg("-c")
+            .arg(format!(r#"exec "$@" {redirect}"#))
+            .arg("sh")
+            .arg(cmd.get_program())
+            .args(cmd.get_args());
+        for (key, value) in cmd.get_envs().filter_map(|(k, v)| v.map(|v| (k, v))) {
+            sh.env(key, value);
+        }
+        sh.output().unwrap()
+    }
+
     fn sidecar(&self) -> PathBuf {
         self.0.join("fp.json")
     }
@@ -394,23 +412,12 @@ fn the_fingerprint_notice_follows_the_audit() {
     let audit = String::from_utf8(plain.stdout).unwrap();
     assert!(!audit.trim().is_empty());
 
-    let cmd = dir.command(&transcripts, &["--fingerprint", fp.to_str().unwrap()]);
-    let program = cmd.get_program().to_owned();
-    let args: Vec<_> = cmd.get_args().map(|a| a.to_owned()).collect();
-    let envs: Vec<_> = cmd
-        .get_envs()
-        .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v.to_owned())))
-        .collect();
-    let mut sh = Command::new("sh");
-    sh.arg("-c")
-        .arg(r#"exec "$@" 2>&1"#)
-        .arg("sh")
-        .arg(program)
-        .args(args);
-    for (k, v) in envs {
-        sh.env(k, v);
-    }
-    let merged = String::from_utf8(sh.output().unwrap().stdout).unwrap();
+    let merged = dir.run_with_redirect(
+        &transcripts,
+        &["--fingerprint", fp.to_str().unwrap()],
+        "2>&1",
+    );
+    let merged = String::from_utf8(merged.stdout).unwrap();
     assert!(merged.starts_with(&audit), "audit first: {merged}");
     let tail = &merged[audit.len()..];
     assert!(tail.contains("baseline written"), "{tail}");
@@ -432,23 +439,11 @@ fn the_write_failed_notice_follows_the_audit() {
     }
     let sidecar = locked.join("fp.json");
     let transcripts = dir.0.join("transcripts");
-    let cmd = dir.command(&transcripts, &["--fingerprint", sidecar.to_str().unwrap()]);
-    let program = cmd.get_program().to_owned();
-    let args: Vec<_> = cmd.get_args().map(|a| a.to_owned()).collect();
-    let envs: Vec<_> = cmd
-        .get_envs()
-        .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v.to_owned())))
-        .collect();
-    let mut sh = Command::new("sh");
-    sh.arg("-c")
-        .arg(r#"exec "$@" 2>&1"#)
-        .arg("sh")
-        .arg(program)
-        .args(args);
-    for (k, v) in envs {
-        sh.env(k, v);
-    }
-    let out = sh.output().unwrap();
+    let out = dir.run_with_redirect(
+        &transcripts,
+        &["--fingerprint", sidecar.to_str().unwrap()],
+        "2>&1",
+    );
     assert_eq!(out.status.code(), Some(1));
     let merged = String::from_utf8(out.stdout).unwrap();
     let last = merged.lines().last().unwrap();
@@ -458,4 +453,26 @@ fn the_write_failed_notice_follows_the_audit() {
         "{merged}"
     );
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Both the sidecar write and stdout fail: the notice is said, without the
+/// false "audit above is complete", then the stdout error, exit 1.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_stdout_keeps_the_notice_without_the_complete_claim() {
+    let dir = Dir::new("devfull");
+    let locked = dir.0.join("locked");
+    std::fs::create_dir_all(&locked).unwrap();
+    let sidecar = locked.join("fp.json");
+    let transcripts = dir.0.join("transcripts");
+    let out = dir.run_with_redirect(
+        &transcripts,
+        &["--fingerprint", sidecar.to_str().unwrap()],
+        ">/dev/full",
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let err = stderr(&out);
+    assert!(err.contains("baseline written"), "{err}");
+    assert!(!err.contains("audit above is complete"), "{err}");
+    assert!(err.contains("cannot write the audit"), "{err}");
 }

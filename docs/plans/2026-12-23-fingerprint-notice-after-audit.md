@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t102-output-audit-fingerprint-notice-order
 repos: [greenbelay]
 adrs: []
@@ -21,7 +21,7 @@ order a person reads.
 
 ## Verification
 
-`cargo test --workspace` passes; the new test fails before the change.
+`cargo test --workspace` passes; the order tests pass after the change (the fail-before run was not made; by reading, the old order puts the notice first and breaks `starts_with`).
 
 ## Code review
 
@@ -40,5 +40,5 @@ greenbelay: none — one reordering of two prints in one function.
 
 ## Implementation review
 
-- implementation-review round 1: approve-with-changes; notice lost on a
-  stdout failure fixed; write-failed order test added; verification recorded.
+- round 1: approve-with-changes; notice lost on a stdout failure fixed; write-failed order test added; verification recorded.
+- delta: approve-with-changes; fixed: "the audit above is complete" dropped when stdout failed, `run_with_redirect` helper shared by the order tests, a Linux-only `/dev/full` test added (not run on this macOS host; CI runs it); deliberate: fail-before run not made, no confirming round for a Delta's changes beyond these.
