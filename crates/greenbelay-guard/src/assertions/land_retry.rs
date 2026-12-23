@@ -379,7 +379,7 @@ mod tests {
             dst: "refs/heads/feat".into(),
             receipt_dir: receipt_dir.to_path_buf(),
             refused: Some(crate::land::Refusal {
-                reason: "behind-base".into(),
+                kind: crate::land::RefusalKind::BehindBase,
                 base: Some("origin/main".into()),
             }),
         }

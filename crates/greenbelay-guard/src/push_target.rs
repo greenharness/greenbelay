@@ -536,16 +536,21 @@ pub fn find(parsed: &crate::shell::Parsed) -> Option<&Simple> {
 /// command that fixes it, then why the land is held anyway. Wrapped at 80
 /// columns; a single word longer than that keeps its own line.
 fn refusal_lead(refusal: &crate::land::Refusal) -> String {
-    let reason = refusal.reason.trim_end_matches('.');
-    let next = match reason {
-        "behind-base" => {
+    use crate::land::RefusalKind;
+    let reason = refusal.kind.wording();
+    let next = match refusal.kind {
+        RefusalKind::BehindBase => {
             let base = refusal.base.as_deref().unwrap_or("<base>");
             format!("Fix: `git rebase {base}`, then land again.")
         }
-        "foreign-tip" => "Fix: the remote branch has commits this branch never had; fetch \
+        RefusalKind::ForeignTip => {
+            "Fix: the remote branch has commits this branch never had; fetch \
                           and rebase onto them, or land with --force to replace them on purpose."
-            .to_string(),
-        _ => "Fix: run the land without --dry-run to read the gate's whole message.".to_string(),
+                .to_string()
+        }
+        RefusalKind::Other(_) => {
+            "Fix: run the land without --dry-run to read the gate's whole message.".to_string()
+        }
     };
     let mut out = String::new();
     for paragraph in [
@@ -598,10 +603,7 @@ pub fn lead_with_refusal(
     } else {
         finding_reason
     };
-    let tag = format!(
-        "land-refused={}",
-        refusal.reason.split_whitespace().next().unwrap_or("-")
-    );
+    let tag = format!("land-refused={}", refusal.kind.tag());
     match confirmed {
         Confirmed::Yes => Confirmed::YesSaying {
             floor: None,
@@ -721,6 +723,68 @@ pub fn resolve_for(context: &crate::rules::Context, cmd: &Simple) -> Push {
 mod tests {
     use super::*;
     use crate::shell::lex;
+
+    /// The denial and the journal excerpt of a dry run that refused with
+    /// `fields` in its JSON and `stderr` beside it.
+    fn led(fields: &str, stderr: &str) -> (String, String) {
+        let out = format!(
+            r#"{{"status":"refused","branch":"feat","remote":"origin","pushed":"abc","dst":"refs/heads/feat"{fields}}}"#
+        );
+        let answer = crate::land::read_answer(Some(1), &out, stderr);
+        let crate::land::Answer::Would(landing) = answer else {
+            panic!("a judged refusal, got {answer:?}");
+        };
+        let led = lead_with_refusal(crate::rules::Confirmed::Yes, landing.refused.as_ref(), "");
+        let crate::rules::Confirmed::YesSaying {
+            reason, excerpt, ..
+        } = led
+        else {
+            panic!("a led denial");
+        };
+        (reason, excerpt)
+    }
+
+    #[test]
+    fn a_refused_land_leads_by_kind_and_is_journalled_by_a_closed_tag() {
+        let held = "The real land may still publish this commit, so it is held until:\n\
+                    the guard below is satisfied.";
+        for (fields, stderr, excerpt, lead) in [
+            (
+                r#","reason":"behind-base","base":"origin/main""#,
+                "",
+                "land-refused=behind-base",
+                "The gate refuses this land: behind-base.\n\
+                 Fix: `git rebase origin/main`, then land again.\n",
+            ),
+            (
+                r#","reason":"behind-base""#,
+                "",
+                "land-refused=behind-base",
+                "The gate refuses this land: behind-base.\n\
+                 Fix: `git rebase <base>`, then land again.\n",
+            ),
+            (
+                r#","reason":"foreign-tip.""#,
+                "",
+                "land-refused=foreign-tip",
+                "The gate refuses this land: foreign-tip.\n\
+                 Fix: the remote branch has commits this branch never had; fetch and rebase onto\n\
+                 them, or land with --force to replace them on purpose.\n",
+            ),
+            (
+                "",
+                "greengate: land: the tree is dirty.\n",
+                "land-refused=other",
+                "The gate refuses this land: the tree is dirty.\n\
+                 Fix: run the land without --dry-run to read the gate's whole message.\n",
+            ),
+        ] {
+            let (reason, tag) = led(fields, stderr);
+            assert_eq!(tag, excerpt);
+            assert_eq!(reason, format!("{lead}{held}"));
+            assert!(reason.lines().all(|l| l.chars().count() <= 80), "{reason}");
+        }
+    }
 
     fn read_of(command: &str) -> Read {
         let parsed = lex(command);

@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -31,3 +31,14 @@ into a kind?
 ## Done when
 
 No stderr wording reaches the `land-refused=` tag and the tests pass.
+
+## Resolution
+
+gist: a land refusal is parsed once into a `RefusalKind`, so the journal only ever says `land-refused=behind-base`, `foreign-tip` or `other`.
+
+Yes. `land::read_answer` parses the reason into `RefusalKind` (`BehindBase`,
+`ForeignTip`, `Other(wording)`), and `refusal_lead` and the journal tag are both
+keyed on it. `Other` keeps the gate's wording for the denial, whose text is
+unchanged; only the tag drops it. One table test in `push_target.rs` pins the
+tag, the lead and the 80-column wrap of each kind. Plan:
+`docs/plans/2026-12-23-land-refusal-kind-journal-tag.md`.
