@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -21,3 +21,10 @@ decided-by: agent (ADR-0080): read the script past an option word that follows a
 ## Answer looks like
 
 `bash -c -O extglob 'pnpm store prune'` fires, with its corpus case as `match` and an `echo` control as `nomatch`. The `holds-until:` comment for this case is removed. `cargo test -p greenbelay --test corpus` and `cargo test -p greenbelay-guard` pass, and `cargo test --workspace` passes.
+
+## Resolution
+
+decided-by: agent (ADR-0080): `pnpm-store-prune` reads past the option words after a `-c` cluster.
+gist: `bash -c -O extglob 'pnpm store prune'` fires; the rule reads the first operand after `-c`, as each shell does.
+
+`script_word` in `pnpm_store_prune.rs` skips option words and their values, ends at `--` or `-`, and keeps the shells apart where they differ: fish takes the next word, zsh and ksh attach a value to `o` and end options at a bare `+`, bash and dash run nothing after a long option. The `holds-until:` comment is gone. Corpus cases cover each form; `cargo test -p greenbelay --test corpus`, `cargo test -p greenbelay-guard` and `cargo test --workspace` pass.
