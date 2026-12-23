@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f373-greenbelay-preview-cts-cjs-interface
 repos: [greenbelay]
 ticket: decisions:follow-ups/f373-greenbelay-preview-cts-cjs-interface
@@ -38,7 +38,7 @@ are never bundled for a browser.
 
 A plain `.cts` or `.cjs` file (no `.server.`) stays interface: it is not
 server-only by name, and can change what a person sees
-(`web/tailwind.config.cjs`, `postcss.config.cjs`). No other suffix, no change
+(`web/tailwind.config.cjs`, `web/postcss.config.cjs`). No other suffix, no change
 to the `.server/` directory rule, the hold message or any setting.
 
 ## Code review
@@ -47,7 +47,7 @@ to the `.server/` directory rule, the hold message or any setting.
 
 ## Phases
 
-- [ ] Phase 1 — in `crates/greenbelay-process/src/preview.rs`, add `cts` and
+- [x] Phase 1 — in `crates/greenbelay-process/src/preview.rs`, add `cts` and
   `cjs` to the suffix list in `is_server_only`; add unit cases
   (app/lib/db.server.cts and app/lib/db.server.cjs not interface;
   app/lib/db.cts and web/tailwind.config.cjs interface) to
@@ -63,8 +63,13 @@ to the `.server/` directory rule, the hold message or any setting.
 
 | Check | Input | Expected | Observed |
 |---|---|---|---|
-| unit, red first | `cargo test -p greenbelay-process ui_paths_are_recognised` with the new cases, before the list change | fails on `app/lib/db.server.cts` | |
-| unit | the same, after the change | passes | |
+| unit, red first | `cargo test -p greenbelay-process ui_paths_are_recognised` with the new cases, before the list change | fails on `app/lib/db.server.cts` | 0 passed, 1 failed: panic `app/lib/db.server.cts` |
+| unit | the same, after the change | passes | exit 0, `test result: ok. 1 passed` |
+
+## Implementation review
+
+- implementation-review: approve-with-changes; plan record and the `web/postcss.config.cjs` example fixed; 75k tokens, 18 s.
+- Candidates ruled fine (2); no code finding.
 
 ## Full reviews (reference)
 
