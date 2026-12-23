@@ -219,7 +219,14 @@ fn usage_and_sidecar_errors_have_their_own_codes() {
     let out = dir.run(&transcripts, &["--fingerprint", fp, "--rebaseline"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.is_empty());
-    assert!(stderr(&out).contains("rm "), "{}", stderr(&out));
+    let err = stderr(&out);
+    let remedy = format!(
+        "to start a new baseline (this discards the recorded runs): rm {fp} && greenbelay \
+         output-audit --since 2026-12-14T00:00:00Z --until 2026-12-21T00:00:00Z \
+         --transcripts {} --fingerprint {fp}",
+        transcripts.display()
+    );
+    assert!(err.contains(&remedy), "{err}");
 }
 
 #[test]

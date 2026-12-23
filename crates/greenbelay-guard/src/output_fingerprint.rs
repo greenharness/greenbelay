@@ -996,6 +996,10 @@ mod tests {
             note.ends_with(&damaged_remedy(&path, "greenbelay output-audit")),
             "{note}"
         );
+        // With the "complete" claim removed (stdout failed), the remedy stays.
+        let without = note.replace("; the audit above is complete", "");
+        assert!(!without.contains("audit above"), "{without}");
+        assert!(without.contains("rm "), "{without}");
         let changed = WriteError::Changed(path.clone());
         assert!(!write_failure_note(&changed, &path, "x").contains("rm "));
     }
