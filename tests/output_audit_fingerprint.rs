@@ -274,7 +274,7 @@ fn a_closed_reader_exits_zero_and_the_run_is_recorded() {
     // Not killed by SIGPIPE (`code()` would be None), not a panic (101).
     assert_eq!(out.status.code(), Some(0), "{:?}", out.status);
     let err = stderr(&out);
-    assert!(err.contains("baseline written"), "{err}");
+    assert!(err.contains("not recorded (cannot write"), "{err}");
     assert!(!err.contains("panicked"), "{err}");
     assert_eq!(dir.doc()["runs"].as_array().unwrap().len(), 1);
 }
@@ -461,8 +461,13 @@ fn the_write_failed_notice_follows_the_audit() {
 #[test]
 fn a_full_stdout_keeps_the_notice_without_the_complete_claim() {
     let dir = Dir::new("devfull");
+    use std::os::unix::fs::PermissionsExt;
     let locked = dir.0.join("locked");
     std::fs::create_dir_all(&locked).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+    if std::fs::write(locked.join("probe"), b"").is_ok() {
+        return; // running as root: the directory cannot be made unwritable
+    }
     let sidecar = locked.join("fp.json");
     let transcripts = dir.0.join("transcripts");
     let out = dir.run_with_redirect(
@@ -472,7 +477,8 @@ fn a_full_stdout_keeps_the_notice_without_the_complete_claim() {
     );
     assert_eq!(out.status.code(), Some(1));
     let err = stderr(&out);
-    assert!(err.contains("baseline written"), "{err}");
+    assert!(err.contains("not recorded (cannot write"), "{err}");
     assert!(!err.contains("audit above is complete"), "{err}");
     assert!(err.contains("cannot write the audit"), "{err}");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
