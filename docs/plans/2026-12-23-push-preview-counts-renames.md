@@ -73,6 +73,11 @@ Ignoring it would let a rename pass where `git rm` is flagged.
 
 - 2026-12-23 — Both old and new paths count, because a rename is a deletion plus
   an addition and a deletion of a UI path already counts.
+- 2026-12-23 — Held: relais run-6634fa4aad2ef-3d5 ended budget_exhausted (wall
+  clock, mostly host-slot queue). Its candidate is committed on this branch;
+  `cargo test --features test-hooks --test preview` passed 111/111 by hand.
+  Left: the full gate, the per-flag removal check, implementation review, PR,
+  merge and the ticket's Resolution.
 
 ## Verification
 
