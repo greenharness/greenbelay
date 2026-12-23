@@ -730,16 +730,18 @@ mod tests {
         let out = format!(
             r#"{{"status":"refused","branch":"feat","remote":"origin","pushed":"abc","dst":"refs/heads/feat"{fields}}}"#
         );
-        let refused = match crate::land::read_answer(Some(1), &out, stderr) {
-            crate::land::Answer::Would(landing) => landing.refused,
-            other => panic!("a judged refusal, got {other:?}"),
+        let answer = crate::land::read_answer(Some(1), &out, stderr);
+        let crate::land::Answer::Would(landing) = answer else {
+            panic!("a judged refusal, got {answer:?}");
         };
-        match lead_with_refusal(crate::rules::Confirmed::Yes, refused.as_ref(), "") {
-            crate::rules::Confirmed::YesSaying {
-                reason, excerpt, ..
-            } => (reason, excerpt),
-            _ => panic!("a led denial"),
-        }
+        let led = lead_with_refusal(crate::rules::Confirmed::Yes, landing.refused.as_ref(), "");
+        let crate::rules::Confirmed::YesSaying {
+            reason, excerpt, ..
+        } = led
+        else {
+            panic!("a led denial");
+        };
+        (reason, excerpt)
     }
 
     #[test]

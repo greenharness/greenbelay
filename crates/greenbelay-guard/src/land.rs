@@ -240,7 +240,7 @@ impl RefusalKind {
     }
 
     /// The reason as a denial words it.
-    pub fn wording(&self) -> &str {
+    pub(crate) fn wording(&self) -> &str {
         match self {
             Self::BehindBase => "behind-base",
             Self::ForeignTip => "foreign-tip",
@@ -249,7 +249,7 @@ impl RefusalKind {
     }
 
     /// The closed set of values the journal holds: free text never gets there.
-    pub fn tag(&self) -> &'static str {
+    pub(crate) fn tag(&self) -> &'static str {
         match self {
             Self::BehindBase => "behind-base",
             Self::ForeignTip => "foreign-tip",
