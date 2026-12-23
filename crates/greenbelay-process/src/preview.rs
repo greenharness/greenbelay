@@ -155,10 +155,12 @@ fn is_server_only(path: &str) -> bool {
     if segments.contains(&".server") {
         return true;
     }
-    ["ts", "tsx", "js", "jsx", "mts", "mjs"].iter().any(|e| {
-        base.strip_suffix(e)
-            .is_some_and(|r| r.ends_with(".server."))
-    })
+    ["ts", "tsx", "js", "jsx", "mts", "mjs", "cts", "cjs"]
+        .iter()
+        .any(|e| {
+            base.strip_suffix(e)
+                .is_some_and(|r| r.ends_with(".server."))
+        })
 }
 
 /// A design document, never the app's interface: a mockup artboard
@@ -2316,6 +2318,9 @@ mod tests {
             "app/tests/page.tsx",
             "app/server.tsx",
             "app/server/x.ts",
+            // Not server-only by name: they can change what a person sees.
+            "app/lib/db.cts",
+            "web/tailwind.config.cjs",
             "app/.servers/x.ts",
             "src/e2e/Editor.tsx",
             "src/vitest.tsx",
@@ -2342,6 +2347,8 @@ mod tests {
             "apps/web/vitest.core.config.ts",
             "app/lib/db.server.ts",
             "app/routes/x.server.tsx",
+            "app/lib/db.server.cts",
+            "app/lib/db.server.cjs",
             "app/.server/x.ts",
             "web/app/.server/deep/y.tsx",
             "app/routes/home.test.tsx",
