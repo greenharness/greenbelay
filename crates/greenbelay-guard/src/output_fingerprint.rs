@@ -507,6 +507,34 @@ pub fn shell_quote(argument: &str) -> String {
     }
 }
 
+/// The remedy for a damaged sidecar, found before the run or at write time:
+/// remove it, then run again. `rerun` is the person's own command.
+pub fn damaged_remedy(path: &Path, rerun: &str) -> String {
+    format!(
+        "to start a new baseline (this discards the recorded runs): rm {} && {rerun}",
+        shell_quote(&path.to_string_lossy())
+    )
+}
+
+/// The notice with its "the audit above is complete" claim removed, for a run
+/// whose audit did not reach stdout; a remedy after the claim is kept.
+pub fn without_complete_claim(notice: &str) -> String {
+    notice.replace(COMPLETE_CLAIM, "")
+}
+
+const COMPLETE_CLAIM: &str = "; the audit above is complete";
+
+/// The note for a run that could not be recorded; a damaged sidecar gets the
+/// same remedy as one found damaged before the run.
+pub fn write_failure_note(failure: &WriteError, path: &Path, rerun: &str) -> String {
+    let mut note = format!("not recorded ({failure}){COMPLETE_CLAIM}");
+    if matches!(failure, WriteError::Damaged(_)) {
+        note.push_str("; ");
+        note.push_str(&damaged_remedy(path, rerun));
+    }
+    note
+}
+
 /// The refusal for stderr: what changed, what `--rebaseline` does, and the
 /// command to paste. `rerun` is the person's own words, `--rebaseline` added.
 pub fn refusal_text(path: &Path, changes: &[Change], old: &str, new: &str, rerun: &str) -> String {
@@ -953,6 +981,35 @@ mod tests {
         assert!(text.contains("--rebaseline to keep both"));
         assert!(text.contains("script: classifier:sha256:0123456789ab -> x"));
         assert!(text.ends_with("  greenbelay output-audit --rebaseline\n"));
+    }
+
+    #[test]
+    fn the_damaged_remedy_removes_the_quoted_sidecar_then_reruns() {
+        assert_eq!(
+            damaged_remedy(Path::new("it's here.json"), "greenbelay output-audit"),
+            "to start a new baseline (this discards the recorded runs): \
+             rm 'it'\\''s here.json' && greenbelay output-audit"
+        );
+    }
+
+    #[test]
+    fn a_write_time_damage_gets_the_same_remedy_as_a_pre_run_one() {
+        let path = temp("damaged-note");
+        let planned = plan(&path, fixed(), OnChange::Refuse).unwrap();
+        fs::write(&path, "[]").unwrap();
+        let failure = planned.write(json!({}), "t").unwrap_err();
+        let note = write_failure_note(&failure, &path, "greenbelay output-audit");
+        assert!(note.starts_with("not recorded ("), "{note}");
+        assert!(
+            note.ends_with(&damaged_remedy(&path, "greenbelay output-audit")),
+            "{note}"
+        );
+        // With the "complete" claim removed (stdout failed), the remedy stays.
+        let without = without_complete_claim(&note);
+        assert!(!without.contains("audit above"), "{without}");
+        assert!(without.contains("rm "), "{without}");
+        let changed = WriteError::Changed(path.clone());
+        assert!(!write_failure_note(&changed, &path, "x").contains("rm "));
     }
 
     #[test]

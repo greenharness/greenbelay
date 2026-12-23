@@ -2062,11 +2062,9 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
                 }
                 Err(output_fingerprint::Error::Damaged(why)) => {
                     say_err!(
-                        "{BIN}: output-audit: fingerprint {}: {why}; to start a new baseline \
-                         (this discards the recorded runs): rm {} && {}",
+                        "{BIN}: output-audit: fingerprint {}: {why}; {}",
                         path.display(),
-                        output_fingerprint::shell_quote(&path.to_string_lossy()),
-                        rerun("")
+                        output_fingerprint::damaged_remedy(path, &rerun(""))
                     );
                     return ExitCode::from(1);
                 }
@@ -2113,7 +2111,7 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
                 failed = true;
                 (
                     "write-failed",
-                    format!("not recorded ({why}); the audit above is complete"),
+                    output_fingerprint::write_failure_note(&why, &path, &rerun("")),
                 )
             }
         };
@@ -2148,7 +2146,7 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
             // The audit did not reach stdout, so "the audit above is
             // complete" would be false here.
             if let Some(line) = notice {
-                say_err!("{}", line.trim_end_matches("; the audit above is complete"));
+                say_err!("{}", output_fingerprint::without_complete_claim(&line));
             }
             say_err!("{BIN}: output-audit: cannot write the audit: {e}");
             return ExitCode::from(1);
