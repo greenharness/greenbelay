@@ -2081,6 +2081,7 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
     // Recorded before printing, so the JSON can say what happened; the audit
     // itself is printed whatever the write did.
     let mut recorded = None;
+    let mut notice: Option<String> = None;
     let mut failed = false;
     if let Some(plan) = planned {
         let path = plan.path().to_path_buf();
@@ -2116,10 +2117,12 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
                 )
             }
         };
-        say_err!(
+        // Said after the audit is written, so on a terminal the notice
+        // reads below the audit it describes.
+        notice = Some(format!(
             "{BIN}: output-audit: fingerprint {}: {note}",
             path.display()
-        );
+        ));
         recorded = Some(serde_json::json!({
             "path": path.to_string_lossy(), "status": status, "fingerprint": fp,
         }));
@@ -2141,9 +2144,19 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
         .and_then(|()| stdout.flush())
     {
         if e.kind() != std::io::ErrorKind::BrokenPipe {
+            // The sidecar outcome was already decided: say it before failing.
+            // The audit did not reach stdout, so "the audit above is
+            // complete" would be false here.
+            if let Some(line) = notice {
+                say_err!("{}", line.trim_end_matches("; the audit above is complete"));
+            }
             say_err!("{BIN}: output-audit: cannot write the audit: {e}");
             return ExitCode::from(1);
         }
+    }
+    drop(stdout);
+    if let Some(line) = notice {
+        say_err!("{line}");
     }
     if failed {
         ExitCode::from(1)
