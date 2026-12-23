@@ -381,3 +381,38 @@ fn an_unwritable_directory_still_prints_the_audit_and_exits_1() {
         assert!(text.contains("not recorded (cannot write"), "{text}");
     }
 }
+
+/// The notice about the sidecar follows the audit it describes: merged
+/// into one stream, the audit's last line comes before it (ticket t102).
+#[cfg(unix)]
+#[test]
+fn the_fingerprint_notice_follows_the_audit() {
+    let dir = Dir::new("order");
+    let fp = dir.sidecar();
+    let transcripts = dir.0.join("transcripts");
+    let plain = dir.run(&transcripts, &[]);
+    let audit = String::from_utf8(plain.stdout).unwrap();
+    assert!(!audit.trim().is_empty());
+
+    let cmd = dir.command(&transcripts, &["--fingerprint", fp.to_str().unwrap()]);
+    let program = cmd.get_program().to_owned();
+    let args: Vec<_> = cmd.get_args().map(|a| a.to_owned()).collect();
+    let envs: Vec<_> = cmd
+        .get_envs()
+        .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v.to_owned())))
+        .collect();
+    let mut sh = Command::new("sh");
+    sh.arg("-c")
+        .arg(r#"exec "$@" 2>&1"#)
+        .arg("sh")
+        .arg(program)
+        .args(args);
+    for (k, v) in envs {
+        sh.env(k, v);
+    }
+    let merged = String::from_utf8(sh.output().unwrap().stdout).unwrap();
+    assert!(merged.starts_with(&audit), "audit first: {merged}");
+    let tail = &merged[audit.len()..];
+    assert!(tail.contains("baseline written"), "{tail}");
+    assert_eq!(tail.lines().count(), 1, "{tail}");
+}
