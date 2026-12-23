@@ -83,6 +83,8 @@ Reached when no ticket here is open.
   nothing, and a stalled release is [t47](t47-release-reruns-unacquired-macos.md) (#492).
 
 ## Handoff
+2026-12-23: t102 closed (#632): `output-audit --fingerprint` writes its notice to stderr after the audit reaches stdout, and a stdout failure other than a closed pipe still says the held notice, without "the audit above is complete"; stdout is byte-identical with and without the flag. Filed wet-onion (check the two order tests and the Linux `/dev/full` test fail on the pre-fix code, `afk`) and sunlit-pillar (run `cargo test --workspace` locally, which the stalled slot queue kept CI from confirming here, `afk`). Nothing in Not yet specified or Out of scope changed.
+
 2026-12-23: t101 closed (#631): `pnpm-store-prune` reads the first operand after `-c` past option words and their values (`script_word`), so `bash -c -O extglob 'pnpm store prune'` fires, with the shells kept apart where they differ; the `holds-until:` comment is gone. Filed nothing: the session reported no leftovers. Nothing in Not yet specified or Out of scope changed.
 
 2026-12-23: pliant-crow-inbox-hint-names-relais-new-ticket closed (#629): the inbox hint `WHERE_TO_FILE` names `relais programme new-ticket <slug> --name '<name>'`, and has the line copied into the ticket and committed before it is removed. Filed nothing: the session reported no leftovers. Nothing in Not yet specified or Out of scope changed.
