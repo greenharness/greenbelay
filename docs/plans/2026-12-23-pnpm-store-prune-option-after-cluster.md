@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/t101-pnpm-store-prune-option-after-cluster
 repos: [greenbelay]
 ticket: greenbelay:follow-ups/t101-pnpm-store-prune-option-after-cluster
@@ -44,7 +44,7 @@ The rule skips the option words after the cluster and reads the first operand as
 
 | Input (guard verdict, scored by `cargo test -p greenbelay --test corpus`) | Expected | Actual |
 |---|---|---|
-| `bash -c -O extglob 'pnpm store prune'`, before the change | silent | `rule did not fire` (as were the other new `match` lines then listed, 15 in all) |
+| `bash -c -O extglob 'pnpm store prune'`, before the change | silent | `rule did not fire` (as were the other new `match` lines then listed, 15 in all; `bash -c + -e` and `zsh -c +` were added with the fix and not run against the old rule) |
 | the same, after the change | fires | fires |
 | `bash -c -O extglob 'echo pnpm store prune'` | silent | silent |
 | `ksh -c + -e 'echo X'` in real ksh; `bash`/`dash -c --help 'echo X'` | nothing printed | ksh runs `-e` (127); bash and dash refuse the option (2) |
@@ -54,6 +54,11 @@ The rule skips the option words after the cluster and reads the first operand as
 ## Non-goals
 
 Long options that take a value (`--rcfile f`; bash refuses it after `-c`), and other options before `-c`, which already work.
+
+## Implementation review
+
+- implementation-review round 1: approve-with-changes; `c` renamed `cluster_at`, observed results recorded (90k, 32 s).
+- Delta: approve-with-changes; one low, the before-run count, corrected above (46k, 34 s).
 
 ## Code review
 
