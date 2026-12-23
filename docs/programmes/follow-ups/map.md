@@ -210,6 +210,8 @@ exit 75 and on a heavy `now` run), from greengate host-slot-admission t41.
 
 2026-12-23: t97 closed (#625): the output-audit probe table has a probe for each dump class and every kind, and `every_reported_class_has_a_probe` fails naming a class that has none; the digest moved once, so the next recount over `2026-W51.fp.json` needs `--rebaseline`. Filed t106 (afk, give the worktree tests that are not about the timeout a longer fetch deadline, from t97's session: `a_refused_worktree_add_carries_git_stderr_in_detail` is flaky under load). Nothing in Not yet specified or Out of scope changed.
 
+2026-12-23: ornery-bluff closed (#644): a land refusal's journal tag is parsed once into a `RefusalKind`, so it only says `behind-base`, `foreign-tip` or `other`. Its leftover, the four worktree signal tests failing when SIGINT is ignored, is the open t99; its fix (reset SIGINT to the default before exec, as `tests/review_brief.rs` does) is recorded there, not filed again. The second leftover, the `greengate slot run --detach` SIGINT check, is filed in greengate's follow-ups map. Nothing in Not yet specified or Out of scope changed.
+
 ## Not yet specified
 
 - Whether the resume check should also read `implement <plan> in <repo>`
