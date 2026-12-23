@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+patch: the journal excerpt of a denied land the gate refused says `land-refused=behind-base`, `foreign-tip` or `other`, no longer the first word of a free-text reason (`land-refused=the`); the denial's wording is unchanged (follow-ups ornery-bluff).
 patch: implementation review matches agent guidance names in any case, `AGENTS.override.md` counts, and every `claude*.md` counts (`claude-notes.md` too), so a branch listing one under `docs/programmes/` is asked for review again (follow-ups epic-basin).
 patch: `push-preview` no longer counts `*.server.cts` and `*.server.cjs` as interface, like the other `.server.` modules; a plain `.cts` or `.cjs` file still counts (follow-ups f373).
 patch: `pnpm-store-prune` reads past the option words that follow a `-c` cluster, so `bash -c -O extglob 'pnpm store prune'` fires (follow-ups t101).

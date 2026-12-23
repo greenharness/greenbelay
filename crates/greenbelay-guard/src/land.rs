@@ -219,12 +219,50 @@ pub struct Landing {
     pub refused: Option<Refusal>,
 }
 
+/// What the gate refused a land for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RefusalKind {
+    /// `behind-base`.
+    BehindBase,
+    /// `foreign-tip`.
+    ForeignTip,
+    /// Any other reason: its wording, less any trailing `.`.
+    Other(String),
+}
+
+impl RefusalKind {
+    fn parse(reason: &str) -> Self {
+        match reason.trim_end_matches('.') {
+            "behind-base" => Self::BehindBase,
+            "foreign-tip" => Self::ForeignTip,
+            other => Self::Other(other.to_string()),
+        }
+    }
+
+    /// The reason as a denial words it.
+    pub fn wording(&self) -> &str {
+        match self {
+            Self::BehindBase => "behind-base",
+            Self::ForeignTip => "foreign-tip",
+            Self::Other(wording) => wording,
+        }
+    }
+
+    /// The closed set of values the journal holds: free text never gets there.
+    pub fn tag(&self) -> &'static str {
+        match self {
+            Self::BehindBase => "behind-base",
+            Self::ForeignTip => "foreign-tip",
+            Self::Other(_) => "other",
+        }
+    }
+}
+
 /// Why the gate's dry run refused a land that still names a push.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
-    /// The JSON `reason` (`behind-base`, `foreign-tip`), else the gate's
-    /// stderr line.
-    pub reason: String,
+    /// Parsed from the JSON `reason`, else the gate's stderr line.
+    pub kind: RefusalKind,
     /// The base the branch is behind (`origin/main`), when the gate names it.
     pub base: Option<String>,
 }
@@ -392,7 +430,10 @@ pub fn read_answer(code: Option<i32>, stdout: &str, stderr: &str) -> Answer {
                 pushed,
                 dst,
                 receipt_dir: PathBuf::from(field("receipt_dir")),
-                refused: Some(Refusal { reason, base }),
+                refused: Some(Refusal {
+                    kind: RefusalKind::parse(&reason),
+                    base,
+                }),
             })
         }
         _ => {
@@ -668,7 +709,7 @@ mod tests {
                 assert_eq!(
                     l.refused,
                     Some(Refusal {
-                        reason: "behind-base".into(),
+                        kind: RefusalKind::BehindBase,
                         base: Some("origin/main".into())
                     })
                 );
@@ -705,20 +746,22 @@ mod tests {
     #[test]
     fn the_reason_comes_from_json_then_either_stderr_prefix() {
         let bare = BEHIND.replace(r#""reason":"behind-base","#, "");
-        let reason = |err: &str| refusal(read_answer(Some(1), &bare, err)).reason;
-        assert_eq!(reason("greengate: land: why one\n"), "why one");
-        assert_eq!(reason("amont: land: why two\n"), "why two");
-        assert_eq!(reason(""), "the gate refuses this land");
+        let kind = |err: &str| refusal(read_answer(Some(1), &bare, err)).kind;
+        let other = |wording: &str| RefusalKind::Other(wording.into());
+        assert_eq!(kind("greengate: land: why one\n"), other("why one"));
+        assert_eq!(kind("amont: land: why two..\n"), other("why two"));
+        assert_eq!(kind(""), other("the gate refuses this land"));
+        assert_eq!(kind("amont: land: foreign-tip.\n"), RefusalKind::ForeignTip);
         let from_json = refusal(read_answer(Some(1), BEHIND, "greengate: land: other\n"));
-        assert_eq!(from_json.reason, "behind-base");
+        assert_eq!(from_json.kind, RefusalKind::BehindBase);
     }
 
     #[test]
     fn greengates_skipped_and_rebased_shapes_and_unknown_fields_parse() {
         let future = BEHIND.replace(r#""behind":3"#, r#""behind":null,"future":{"a":1}"#);
         assert_eq!(
-            refusal(read_answer(Some(1), &future, "")).reason,
-            "behind-base"
+            refusal(read_answer(Some(1), &future, "")).kind,
+            RefusalKind::BehindBase
         );
         for out in [SKIPPED, REBASED] {
             match read_answer(Some(0), out, "") {
