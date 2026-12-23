@@ -274,7 +274,7 @@ fn a_closed_reader_exits_zero_and_the_run_is_recorded() {
     // Not killed by SIGPIPE (`code()` would be None), not a panic (101).
     assert_eq!(out.status.code(), Some(0), "{:?}", out.status);
     let err = stderr(&out);
-    assert!(err.contains("not recorded (cannot write"), "{err}");
+    assert!(err.contains("baseline written"), "{err}");
     assert!(!err.contains("panicked"), "{err}");
     assert_eq!(dir.doc()["runs"].as_array().unwrap().len(), 1);
 }
