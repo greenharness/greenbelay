@@ -2146,7 +2146,7 @@ fn run_output_audit(args: &[OsString]) -> ExitCode {
             // The audit did not reach stdout, so "the audit above is
             // complete" would be false here.
             if let Some(line) = notice {
-                say_err!("{}", line.replace("; the audit above is complete", ""));
+                say_err!("{}", output_fingerprint::without_complete_claim(&line));
             }
             say_err!("{BIN}: output-audit: cannot write the audit: {e}");
             return ExitCode::from(1);

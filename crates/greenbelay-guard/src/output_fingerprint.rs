@@ -516,10 +516,18 @@ pub fn damaged_remedy(path: &Path, rerun: &str) -> String {
     )
 }
 
+/// The notice with its "the audit above is complete" claim removed, for a run
+/// whose audit did not reach stdout; a remedy after the claim is kept.
+pub fn without_complete_claim(notice: &str) -> String {
+    notice.replace(COMPLETE_CLAIM, "")
+}
+
+const COMPLETE_CLAIM: &str = "; the audit above is complete";
+
 /// The note for a run that could not be recorded; a damaged sidecar gets the
 /// same remedy as one found damaged before the run.
 pub fn write_failure_note(failure: &WriteError, path: &Path, rerun: &str) -> String {
-    let mut note = format!("not recorded ({failure}); the audit above is complete");
+    let mut note = format!("not recorded ({failure}){COMPLETE_CLAIM}");
     if matches!(failure, WriteError::Damaged(_)) {
         note.push_str("; ");
         note.push_str(&damaged_remedy(path, rerun));
@@ -997,7 +1005,7 @@ mod tests {
             "{note}"
         );
         // With the "complete" claim removed (stdout failed), the remedy stays.
-        let without = note.replace("; the audit above is complete", "");
+        let without = without_complete_claim(&note);
         assert!(!without.contains("audit above"), "{without}");
         assert!(without.contains("rm "), "{without}");
         let changed = WriteError::Changed(path.clone());
