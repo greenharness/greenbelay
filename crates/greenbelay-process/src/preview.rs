@@ -131,6 +131,9 @@ fn has_dev_script(path: &Path) -> bool {
 /// The extensions of files a person sees rendered.
 const UI_EXTENSIONS: [&str; 4] = [".tsx", ".jsx", ".css", ".html"];
 
+/// The script extensions that make a `*.server.<ext>` module server-only.
+const SERVER_ONLY_EXTENSIONS: &[&str] = &["ts", "tsx", "js", "jsx", "mts", "mjs", "cts", "cjs"];
+
 /// A path whose change a person could see. Test files and test-tooling
 /// configs are never UI, nor are design documents (`is_design_document`),
 /// nor a server-only module (`*.server.ts` and kin, or anything under a
@@ -155,12 +158,10 @@ fn is_server_only(path: &str) -> bool {
     if segments.contains(&".server") {
         return true;
     }
-    ["ts", "tsx", "js", "jsx", "mts", "mjs", "cts", "cjs"]
-        .iter()
-        .any(|e| {
-            base.strip_suffix(e)
-                .is_some_and(|r| r.ends_with(".server."))
-        })
+    SERVER_ONLY_EXTENSIONS.iter().any(|e| {
+        base.strip_suffix(e)
+            .is_some_and(|r| r.ends_with(".server."))
+    })
 }
 
 /// A design document, never the app's interface: a mockup artboard
@@ -2349,6 +2350,10 @@ mod tests {
             "app/routes/x.server.tsx",
             "app/lib/db.server.cts",
             "app/lib/db.server.cjs",
+            "app/lib/db.server.js",
+            "app/lib/db.server.jsx",
+            "app/lib/db.server.mts",
+            "app/lib/db.server.mjs",
             "app/.server/x.ts",
             "web/app/.server/deep/y.tsx",
             "app/routes/home.test.tsx",
