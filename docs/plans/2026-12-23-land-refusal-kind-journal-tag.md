@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/ornery-bluff-parse-a-land-refusal-kind-for-journal-tags
 repos: [greenbelay]
 ticket: greenbelay:follow-ups/ornery-bluff-parse-a-land-refusal-kind-for-journal-tags
@@ -61,11 +61,12 @@ left as they are.
 
 ## Phases
 
-- [ ] Phase 1 — `RefusalKind` parsed in `read_answer`, lead and tag keyed on it,
+- [x] Phase 1 — `RefusalKind` parsed in `read_answer`, lead and tag keyed on it,
   with tests: `crates/greenbelay-guard/src/land.rs`,
   `crates/greenbelay-guard/src/push_target.rs`,
   `crates/greenbelay-guard/src/assertions/land_retry.rs` (test fixture only),
-  and the release note in `CHANGELOG.md`.
+  and the release note in `CHANGELOG.md`. Gate: `cargo test --workspace`,
+  `cargo clippy --workspace --all-targets -- -D warnings`.
 
 ## Decision log
 
@@ -74,17 +75,29 @@ left as they are.
 
 ## Verification
 
-- Phase 1: a refused dry-run with a stderr-only reason, led through
-  `lead_with_refusal` → excerpt `land-refused=other`, lead holds the wording →
-  pending
+- Phase 1: a refused dry-run with the stderr-only reason `the tree is dirty.`, led
+  through `lead_with_refusal` → excerpt `land-refused=other`, lead holds the
+  wording → excerpt `land-refused=other`, lead `The gate refuses this land: the tree is dirty.`
 - Phase 1: the `behind-base` (with and without `base`), `foreign-tip` and `Other`
   leads → their first line and `Fix:` text unchanged, every line at most 80
-  columns → pending
+  columns → the four literal texts match, no line over 80
 - Phase 1: `behind-base` and `foreign-tip.` read by `read_answer` and led through
   `lead_with_refusal` → excerpt exactly `land-refused=behind-base` and
   `land-refused=foreign-tip`; a stderr sentence ending in `.` → no `..` in the
-  lead → pending
-- Phase 1: `cargo test --workspace`,
-  `cargo clippy --workspace --all-targets -- -D warnings` → green → pending
+  lead → both excerpts exact, one `.` in the lead
+
+Gate, before the rebase onto #641 and later: clippy passed at the commit.
+`cargo test --workspace --no-fail-fast`: every suite passed but four SIGINT tests of
+`tests/worktree.rs`, which this change does not touch. The run was queued with
+`greengate slot run --detach`. The same test binary passes all four with SIGINT at
+its default and fails all four with it ignored, so the detached run is the likely cause.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, test match arms fixed, plan closed here (89k, 41 s); Delta approve-with-changes, code resolved (25k, 24 s).
+- lang:rust (sonnet): approve-with-changes, two methods now `pub(crate)` (49k, 35 s); Delta approve (16k, 13 s).
+- backend (sonnet): approve (55k, 28 s).
+- unix (sonnet): approve (47k, 28 s).
+- tui (sonnet): approve (47k, 32 s).
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix body-sha=1701894007a4 -->
