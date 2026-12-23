@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -31,19 +31,14 @@ a record (ADR-0118 records key) although an agent loads it as instructions on ma
 
 Neither path gives a records key, and the tests show it.
 
-## Handoff
+## Resolution
 
-2026-12-23 stopped for a Mac restart, asked by the person.
+gist: agent guidance names under `docs/programmes/` match in any case; every `claude*.md` and `AGENTS.override.md` count, so none gives a records key.
 
-- Phase 1 is written, uncommitted, in the worktree `greenbelay-wt-epic-basin`:
-  `implementation_review.rs`, `docs/implementation-review.md`, `CHANGELOG.md`
-  and the plan's Observed table. A copy of that diff is `epic-basin-wip.patch`
-  in the worktree's git directory; the code alone is also
-  `~/.local/state/relais/runs/run-6634a23f64bad-8b2e/candidate-latest.patch`.
-- Verified: the new rows fail on the old match; 7 focused tests pass on the new
-  one; `cargo fmt --check` passes; clippy was stamped by the relais run. The full
-  cargo test and the commit hook did not finish (host slot queue).
-- Next: claim again, commit the change with this section replaced by a
-  Resolution (`status = "closed"`, `gist:` guidance names now match in any case,
-  `claude*.md` and `AGENTS.override.md` included), run the implementation review
-  with `backend` and `lang:rust`, then `amont land` and merge-when-green.
+`instructions` compares the ASCII-lowercased path. `docs/programmes/claude.md`
+and `docs/programmes/CLAUDE.local.md` give no records key, and
+`an_instruction_file_under_docs_programmes_gives_no_records_key` holds a row
+for each. A record named `claude-*.md` is asked for review again too, the safe
+side. `RULE_FILES` (root files only) keeps its exact-case match.
+
+Plan: `docs/plans/2026-12-23-agent-guidance-names-any-case.md`.

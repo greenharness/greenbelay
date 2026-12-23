@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+patch: implementation review matches agent guidance names in any case, `AGENTS.override.md` counts, and every `claude*.md` counts (`claude-notes.md` too), so a branch listing one under `docs/programmes/` is asked for review again (follow-ups epic-basin).
 patch: `pnpm-store-prune` reads past the option words that follow a `-c` cluster, so `bash -c -O extglob 'pnpm store prune'` fires (follow-ups t101).
 patch: the session-start inbox notice says to file a line with `relais programme new-ticket <slug> --name '<name>'` (relais v0.117.0 or later), which allocates the ticket's id, and to copy the line's text into the ticket and commit it before removing the line; it no longer leaves the id to the session (follow-ups pliant-crow).
 patch: `GEMINI.md` counts as agent guidance: `agent-guidance-written` advises on a write to it, `agent-guidance-shape` holds it to the 8,192-byte budget, and a changed root `GEMINI.md` is a changed rule file, so an implementation-review pass no longer carries over it. In a repository with a root `GEMINI.md`, a push that relied on a review pass carried over by patch is asked for a new review, once (follow-ups t100).

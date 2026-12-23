@@ -68,8 +68,11 @@ markdown under `docs/programmes/` keeps the review, journalled
 or looked up, when that diff is empty or when `git diff --raw` over
 `docs/programmes/` shows on either side a mode other than 100644 or a type
 change (a symlink named `*.md` is never carried unread), or when it lists
-a file an agent loads as instructions: a nested `CLAUDE.md`, `AGENTS.md` or
-`GEMINI.md`, or anything under a `.claude/` directory. Implementation
+a file an agent loads as instructions: a nested `CLAUDE.md`, `AGENTS.md`,
+`AGENTS.override.md` or `GEMINI.md`, or anything under a `.claude/` directory.
+These names match in any case, and every `claude*.md` counts (`claude-notes.md`
+too), so a branch listing one under `docs/programmes/` is asked for review
+again. Implementation
 review and every code-review profile carry this way. A carry is silent on
 stdout and stderr and shows only in the journal.
 A person's overrule carries over on the same terms, once

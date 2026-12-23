@@ -66,7 +66,7 @@ record such as `claude-notes.md` too), and that a branch listing one under
 
 ## Phases
 
-- [ ] Phase 1 — the match, its test rows, the sentence in the doc and the release note: `crates/greenbelay-process/src/implementation_review.rs`, `docs/implementation-review.md`, `CHANGELOG.md`
+- [x] Phase 1 — the match, its test rows, the sentence in the doc and the release note: `crates/greenbelay-process/src/implementation_review.rs`, `docs/implementation-review.md`, `CHANGELOG.md`
 
 ## Verification
 
@@ -78,5 +78,20 @@ record such as `claude-notes.md` too), and that a branch listing one under
   `docs/programmes/subagents.md` keep the code-only records key.
 - `cargo test -p greenbelay-process records`: the other records-key tests
   still pass.
+
+## Observed
+
+| input | expected | actual |
+| --- | --- | --- |
+| new rows, old `instructions` | fails | `an_instruction_file` fails on `docs/programmes/claude.md` |
+| `cargo test -p greenbelay-process --lib -- instruction records`, new match | pass | 7 passed |
+| `cargo fmt --check` | clean | exit 0 |
+| clippy, stamped by the relais run | pass | `pre-commit-clippy` stamped |
+
+## Decision log
+
+- decided-by: agent: `claude*.md` stays as the ticket says (backend proposed two exact names).
+- Carried into implementation and applied: the doc and changelog name `AGENTS.override.md`.
+- The relais run run-6634a23f64bad-8b2e was interrupted from outside during its cargo test; its candidate was checked by hand.
 
 <!-- panel: repos=greenbelay reviewers=backend,lang:rust,tui,unix body-sha=3335c11219b0 -->

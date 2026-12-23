@@ -290,11 +290,15 @@ pub fn notes_patch(repo: &Path, merge_base: &str, pushed: &str) -> Result<Option
 const RECORDS_DIR: &str = "docs/programmes";
 
 /// A path an agent loads as instructions wherever it sits (a nested
-/// `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, or anything under a `.claude/`
-/// directory): never a record, though its name ends in `.md`.
+/// `claude*.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`, or anything
+/// under a `.claude/` directory): never a record, though its name ends in
+/// `.md`. ASCII case is ignored, since macOS opens `claude.md` where
+/// `CLAUDE.md` is asked for.
 fn instructions(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    matches!(name, "CLAUDE.md" | "AGENTS.md" | "GEMINI.md")
+    let path = path.to_ascii_lowercase();
+    let name = path.rsplit('/').next().unwrap_or(&path);
+    (name.starts_with("claude") && name.ends_with(".md"))
+        || matches!(name, "agents.md" | "agents.override.md" | "gemini.md")
         || path.split('/').any(|part| part == ".claude")
 }
 
@@ -4622,12 +4626,29 @@ mod tests {
             ("agents", "docs/programmes/follow-ups/AGENTS.md"),
             ("gemini", "docs/programmes/GEMINI.md"),
             ("dot-claude", "docs/programmes/.claude/rules.md"),
+            ("claude-lower", "docs/programmes/claude.md"),
+            ("claude-local", "docs/programmes/CLAUDE.local.md"),
+            ("agents-mixed", "docs/programmes/follow-ups/Agents.md"),
+            ("agents-override", "docs/programmes/AGENTS.override.md"),
+            ("dot-claude-mixed", "docs/programmes/.Claude/rules.md"),
         ] {
             assert_eq!(
                 records_key(tag, &[("a.rs", "1\n")], &[("a.rs", "2\n"), (path, "x\n")]),
                 None,
                 "{path}"
             );
+        }
+    }
+
+    #[test]
+    fn near_instruction_names_under_docs_programmes_stay_records() {
+        let code = code_only();
+        for (tag, path) in [
+            ("about-claude", "docs/programmes/about-claude.md"),
+            ("subagents", "docs/programmes/subagents.md"),
+        ] {
+            let key = records_key(tag, &[("a.rs", "1\n")], &[("a.rs", "2\n"), (path, "x\n")]);
+            assert_eq!(key.as_deref(), Some(code.as_str()), "{path}");
         }
     }
 
