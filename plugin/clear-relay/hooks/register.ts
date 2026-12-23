@@ -115,14 +115,20 @@ function handoffPrompt(answer: string): string | undefined {
 
 const NEAR_MISS_OPENING = 'safe to /clear; next:'
 
+// A handoff whose one backticked prompt ends the answer, wherever its lines
+// break. Another backtick inside or after it may make it a quotation: no match.
+const HANDOFF_AT_END = /(?:^|\n)[ \t]*safe to \/clear; next:\s*`[^`]*`$/
+
 /**
- * Why the answer's last line, which opens like a handoff line, did not arm the
- * relay; undefined when it is no near miss (a match, or another line).
+ * Why the handoff that ends the answer did not arm the relay; undefined when it
+ * is no near miss (a match, or an answer that ends another way).
  */
 function nearMiss(answer: string): string | undefined {
   const last = lastLine(answer)
-  if (last === undefined || !last.startsWith(NEAR_MISS_OPENING) || handoffPrompt(answer) !== undefined) {
-    return undefined
+  if (last === undefined || handoffPrompt(answer) !== undefined) return undefined
+  if (!last.startsWith(NEAR_MISS_OPENING)) {
+    // The last line does not open the handoff, so a match opens on an earlier one.
+    return HANDOFF_AT_END.test(answer.trimEnd()) ? 'the handoff runs over several lines' : undefined
   }
   const prompt = HANDOFF.exec(last)?.[1]
   if (prompt === undefined) {

@@ -251,6 +251,10 @@ const NEAR_MISSES: [string, string, string][] = [
   ['text after the prompt', 'safe to /clear; next: `go` and more', 'the line is not next: followed by one backticked prompt'],
   ['an empty prompt', 'safe to /clear; next: ` `', 'the prompt is empty'],
   ['an overlong prompt', `safe to /clear; next: \`${'x'.repeat(2_001)}\``, 'the prompt is over 2000 characters'],
+  ['a prompt over two lines', 'safe to /clear; next: `first\nsecond`', 'the handoff runs over several lines'],
+  ['a prompt with a blank line inside', 'safe to /clear; next: `first\n\nsecond`', 'the handoff runs over several lines'],
+  ['a prompt on the line after next:', 'safe to /clear; next:\n`go`', 'the handoff runs over several lines'],
+  ['an indented prompt over two lines', '  safe to /clear; next: `first\n  second`', 'the handoff runs over several lines'],
 ]
 
 for (const [name, line, reason] of NEAR_MISSES) {
@@ -265,9 +269,27 @@ for (const [name, line, reason] of NEAR_MISSES) {
   })
 }
 
+// Text after the closing backtick, a fence included, may make the line a quotation.
+const QUOTED: [string, string][] = [
+  ['a handoff line before a last line that ends in a code span', 'safe to /clear; next: `go`\nThen run `ls`'],
+  ['a several-line handoff in a code fence', '```\nsafe to /clear; next: `first\nsecond`\n```'],
+]
+
+for (const [name, text] of QUOTED) {
+  test(`${name} is no near miss`, OPTIONS, async ($, on) => {
+    const world = stage($, on)
+    await answer($, text)
+    await world.clock.advance(COUNTDOWN_MS)
+    expect(world.commands).toEqual([])
+    expect(world.toasts).toEqual([])
+    expect(events(world, 's1')).toEqual([])
+  })
+}
+
 test('enabled false: a near-miss line says nothing', { options: { stateDir: STATE_DIR, enabled: false } }, async ($, on) => {
   const world = stage($, on)
   await answer($, 'safe to /clear; next: resume r s t1: go')
+  await answer($, 'safe to /clear; next: `first\nsecond`')
   expect(world.toasts).toEqual([])
   expect(events(world, 's1')).toEqual([])
 })
@@ -335,9 +357,10 @@ test('a line that is not last, an empty or a multi-line prompt do not arm', OPTI
   await answer($, 'safe to /clear; next: `first\nsecond`')
   await answer($, `safe to /clear; next: \`${'x'.repeat(2_001)}\``)
   await world.clock.advance(COUNTDOWN_MS)
-  // The empty and the overlong line are near misses: said, never armed.
+  // The empty, the multi-line and the overlong prompt are near misses: said, never armed.
   expect(world.toasts).toEqual([
     'clear-relay: not armed, the prompt is empty',
+    'clear-relay: not armed, the handoff runs over several lines',
     'clear-relay: not armed, the prompt is over 2000 characters',
   ])
   expect(world.commands).toEqual([])
