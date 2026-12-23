@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -19,3 +19,7 @@ From t96 (PR #616). A sidecar found damaged before the run prints a remedy comma
 ## Answer looks like
 
 A write-time damaged sidecar prints the same remedy line as the pre-run case, and a test covers that message. `cargo test --workspace` passes.
+
+## Resolution
+
+gist: a write-time damaged sidecar prints the same `rm <sidecar> && <rerun>` remedy as the pre-run case (shared `damaged_remedy`); unit tests cover the note and the stdout-failure trim, an integration test pins the pre-run line.
