@@ -194,15 +194,15 @@ fn examine_at(
     None
 }
 
-/// The word `-c` runs: the first operand after the cluster at `c`. The shell
+/// The word `-c` runs: the first operand after the cluster at `cluster_at`. The shell
 /// goes on reading options there, so `bash -c -O extglob '…'` runs the third
 /// word. fish is apart: its `-c` takes the next word as the command.
-fn script_word<'a>(program: &str, args: &'a [Word], c: usize) -> Option<&'a Word> {
+fn script_word<'a>(program: &str, args: &'a [Word], cluster_at: usize) -> Option<&'a Word> {
     if program == "fish" {
-        return args.get(c + 1);
+        return args.get(cluster_at + 1);
     }
     let attaches = attaches_values(program);
-    let mut at = c + 1 + valued_words(program, &args.get(c)?.text);
+    let mut at = cluster_at + 1 + valued_words(program, &args.get(cluster_at)?.text);
     while let Some(word) = args.get(at) {
         match word.text.as_str() {
             "--" | "-" => return args.get(at + 1),
