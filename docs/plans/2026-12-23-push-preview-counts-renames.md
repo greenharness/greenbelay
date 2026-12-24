@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f374-greenbelay-preview-rename-to-server-file
 repos: [greenbelay]
 adrs: []
@@ -77,6 +77,8 @@ Ignoring it would let a rename pass where `git rm` is flagged.
   clock, mostly host-slot queue). Its candidate is committed on this branch;
   `cargo test --features test-hooks --test preview` passed 111/111 by hand.
   Left: the full test gate, PR, merge and the ticket's Resolution.
+- 2026-12-24 — Resumed in a new session; the branch already sat on `origin/main`,
+  so the reviewed tree is unchanged. The full gate runs at the land.
 
 ## Verification
 
