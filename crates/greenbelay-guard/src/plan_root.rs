@@ -56,16 +56,11 @@ impl RootSource {
 /// Where one `repos=` name lives. The config key's subsection keeps the
 /// name's case, so any valid name can be configured.
 pub fn locate(root: &Path, name: &str) -> PathBuf {
-    let asked = place(root, name);
-    if asked.join(".git").exists() {
-        return asked;
-    }
     directory_names(name)
         .into_iter()
-        .filter(|other| *other != name)
-        .map(|other| place(root, other))
+        .map(|candidate| place(root, candidate))
         .find(|dir| dir.join(".git").exists())
-        .unwrap_or(asked)
+        .unwrap_or_else(|| place(root, name))
 }
 
 /// relais is being renamed to greenlift: the two names are one repository.
@@ -161,6 +156,9 @@ mod renamed_tests {
         assert_eq!(locate(&root, "relais"), root.join("greenlift"));
         // A plain leftover directory does not shadow the checkout.
         std::fs::create_dir_all(root.join("relais")).expect("mkdir");
+        assert_eq!(locate(&root, "relais"), root.join("greenlift"));
+        // With both checked out, greenlift wins for either name.
+        std::fs::create_dir_all(root.join("relais/.git")).expect("mkdir");
         assert_eq!(locate(&root, "relais"), root.join("greenlift"));
         assert_eq!(locate(&root, "grh"), root.join("grh"));
         assert!(same_repository("relais", "greenlift"));

@@ -2617,7 +2617,7 @@ fn the_greenlift_sibling_wins_over_the_relais_one() {
         ],
     );
     let elsewhere = w.root.join("elsewhere");
-    std::fs::create_dir_all(elsewhere.join("relais")).unwrap();
+    std::fs::create_dir_all(elsewhere.join("relais/.git")).unwrap();
     let wt = elsewhere.join("app-wt-t01");
     git(
         &w.work,
@@ -2639,6 +2639,22 @@ fn the_greenlift_sibling_wins_over_the_relais_one() {
     let (out, err) = push_of(&w, "feat/wt");
     assert!(!out.contains("greenbelay/push-preview"), "{out} {err}");
     assert!(!err.contains("cause:"), "{err}");
+}
+
+#[test]
+fn a_leftover_greenlift_directory_does_not_hide_the_relais_checkout() {
+    let w = World::new("prog-renamed-leftover");
+    sibling_map(
+        &w,
+        "relais",
+        &[
+            ("docs/programmes/p/map.md", APPROVED_MAP),
+            ("docs/programmes/p/t01.md", OPEN_TICKET),
+        ],
+    );
+    std::fs::create_dir_all(w.root.join("greenlift")).unwrap();
+    land_plan_naming(&w, "relais:p/t01");
+    assert_covered(&w, "relais:p/t01");
 }
 
 #[test]
