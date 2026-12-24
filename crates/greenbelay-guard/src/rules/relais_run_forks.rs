@@ -31,6 +31,8 @@ pub const RULE: Rule = Rule {
 
 /// The tool this rule is about.
 pub const TOOL: &str = "mcp__relais__run";
+/// The same tool under the name relais takes; both are judged.
+pub const GREENLIFT_TOOL: &str = "mcp__greenlift__run";
 
 fn examine(_parsed: &Parsed) -> Option<Finding> {
     None

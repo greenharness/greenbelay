@@ -86,8 +86,9 @@ fn an_unrelated_hook_survives_install_and_uninstall() {
     // Theirs, then our Bash block, our Read|Edit|Write block, our Grep
     // block (symbol-grep-not-lsp), our AskUserQuestion block (preview
     // approval), our ExitPlanMode block (review panel), our take_screenshot
-    // block, our relais run block and our Agent|Task block.
-    assert_eq!(pre.len(), 9, "ours were added beside theirs");
+    // block, our relais run block, our greenlift run block and our Agent|Task
+    // block.
+    assert_eq!(pre.len(), 10, "ours were added beside theirs");
     assert_eq!(pre[0]["matcher"], "Write");
     assert_eq!(
         after.get("Notification"),
@@ -121,9 +122,10 @@ fn we_join_an_existing_bash_block_rather_than_adding_a_second() {
     // ExitPlanMode blocks are ours alone.
     assert_eq!(
         pre.len(),
-        8,
+        9,
         "one Bash block, one Read|Edit|Write block, one Grep block, one AskUserQuestion block, \
-         one ExitPlanMode block, one take_screenshot block, one relais run block, one Agent|Task block"
+         one ExitPlanMode block, one take_screenshot block, one relais run block, one greenlift run block, \
+         one Agent|Task block"
     );
     assert_eq!(pre[0]["matcher"], "Bash");
     assert_eq!(pre[0]["hooks"].as_array().unwrap().len(), 2, "two handlers");
@@ -132,6 +134,7 @@ fn we_join_an_existing_bash_block_rather_than_adding_a_second() {
     assert_eq!(pre[3]["matcher"], "AskUserQuestion");
     assert_eq!(pre[5]["matcher"], "mcp__chrome-devtools__take_screenshot");
     assert_eq!(pre[6]["matcher"], "mcp__relais__run");
+    assert_eq!(pre[7]["matcher"], "mcp__greenlift__run");
 }
 
 #[test]

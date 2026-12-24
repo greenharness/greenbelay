@@ -30,8 +30,9 @@ const USAGE: &str = "usage:
 
 start: fetch, read the board, stop (exit 1) on work already in flight on the
   branch or ticket, add the worktree with --no-track from the base (default
-  origin/main), bootstrap (the relais.toml setup argv, else a lockfile
-  table), check the tree and the pack. It names the worktree as `path`.
+  origin/main), bootstrap (the greenlift.toml setup argv, relais.toml when
+  there is no greenlift.toml, else a lockfile table), check the tree and the
+  pack. It names the worktree as `path`.
 finish: remove the worktree only when its branch is merged and its tree is
   clean and unowned; --abandon instead needs a clean tree whose commits are
   all on a remote. Never --force. Run it from outside the worktree.
@@ -739,10 +740,10 @@ fn start(options: &Options) -> Outcome {
     });
     let mut stopped: Option<&str> = None;
     if options.bootstrap {
-        let (steps, how) = bootstrap_steps(&path);
+        let (steps, how, file) = bootstrap_steps(&path);
         facts["bootstrap"] = json!(how);
         if how == "declared but unreadable" {
-            say("relais.toml declares a setup this verb cannot read (one-line `argv = [\"...\"]` only); run it by hand, or fix the table");
+            say(&format!("{file} declares a setup this verb cannot read (one-line `argv = [\"...\"]` only); run it by hand, or fix the table"));
             stopped = Some("setup unreadable");
         }
         for argv in steps {
@@ -901,16 +902,27 @@ fn interrupted(repo: &Path, path: &Path, branch: &str, base: &str, name: &str) -
     )
 }
 
-/// The bootstrap argv list and where it came from: `relais.toml`'s default
-/// profile setup, else the lockfiles present (`detected`), else nothing.
-fn bootstrap_steps(path: &Path) -> (Vec<Vec<String>>, &'static str) {
-    if let Ok(text) = std::fs::read_to_string(path.join("relais.toml")) {
-        let (declared, unreadable) = relais_setup(&text);
+/// The bootstrap argv list, where it came from, and the toml file looked at:
+/// the default profile setup of `greenlift.toml`, or of `relais.toml` when
+/// there is no `greenlift.toml`; else the lockfiles present (`detected`), else
+/// nothing.
+fn bootstrap_steps(path: &Path) -> (Vec<Vec<String>>, &'static str, &'static str) {
+    let mut file = "greenlift.toml";
+    let text = match std::fs::read_to_string(path.join(file)) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            file = "relais.toml";
+            std::fs::read_to_string(path.join(file)).ok()
+        }
+        Err(_) => return (Vec::new(), "declared but unreadable", file),
+    };
+    if let Some(text) = text {
+        let (declared, unreadable) = declared_setup(&text);
         if unreadable {
-            return (Vec::new(), "declared but unreadable");
+            return (Vec::new(), "declared but unreadable", file);
         }
         if !declared.is_empty() {
-            return (declared, "declared");
+            return (declared, "declared", file);
         }
     }
     const TABLE: [(&str, &[&str]); 6] = [
@@ -927,13 +939,13 @@ fn bootstrap_steps(path: &Path) -> (Vec<Vec<String>>, &'static str) {
         .map(|(_, argv)| argv.iter().map(|s| (*s).to_string()).collect())
         .collect();
     let how = if steps.is_empty() { "none" } else { "detected" };
-    (steps, how)
+    (steps, how, file)
 }
 
 /// The `argv` of each `[[verification.profiles.default.setup]]` table, and
 /// whether a table was found whose argv this reader could not parse (the
 /// caller stops rather than run a different bootstrap than the declared one).
-fn relais_setup(text: &str) -> (Vec<Vec<String>>, bool) {
+fn declared_setup(text: &str) -> (Vec<Vec<String>>, bool) {
     let mut inside = false;
     let mut table_has_argv = true;
     let mut unreadable = false;

@@ -15,9 +15,12 @@
 match	greenbelay board --repo x | head -15
 match	greengate slots | tail -3
 match	relais programme list 2>&1 | head
+match	greenlift programme list 2>&1 | head
+match	greenlift programme frontier d | head
 match	set -o pipefail; greenbelay board | head
 match	greenbelay board | grep foo | tail -5
 match	relais programme next --from d:s --claim | head -1
+match	greenlift programme next --from d:s --claim | head -1
 
 # --- the rule must stay silent ---
 nomatch	greenbelay board | grep foo
@@ -26,4 +29,5 @@ nomatch	greenbelay board --help | head
 nomatch	cargo test | head
 nomatch	greenbelay board > /tmp/board.txt
 nomatch	relais programme check d | head
+nomatch	greenlift programme check d | head
 nomatch	greengate slot run -- cargo test | tail

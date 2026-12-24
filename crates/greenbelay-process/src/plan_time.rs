@@ -744,6 +744,15 @@ fn worktree_events(cmd: &str, cwd: &Path) -> Vec<WtEvent> {
     out
 }
 
+/// Whether a foreground call is one the session waits on.
+fn is_waiting_call(name: &str, cmd: &str) -> bool {
+    (name == "Bash" && is_gate(cmd))
+        || name == "Agent"
+        || name == "Task"
+        || name.starts_with("mcp__greenlift__")
+        || name.starts_with("mcp__relais__")
+}
+
 /// Does this command run a gate, test or build (the t00 audit's set, with
 /// greengate and greenbelay)?
 fn is_gate(cmd: &str) -> bool {
@@ -1289,12 +1298,7 @@ fn measure(
                             }
                             _ => {}
                         }
-                        let waits = !bg
-                            && ((name == "Bash" && is_gate(cmd))
-                                || name == "Agent"
-                                || name == "Task"
-                                || name.starts_with("mcp__relais__"));
-                        if waits {
+                        if !bg && is_waiting_call(name, cmd) {
                             calls.insert(id.as_str(), (e.t, who, lost));
                         }
                     }
@@ -1675,6 +1679,19 @@ fn exclusions_json(ex: &Exclusions) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_relais_or_greenlift_tool_call_is_waited_on() {
+        for name in [
+            "mcp__relais__run",
+            "mcp__greenlift__run",
+            "mcp__relais__decide",
+            "mcp__greenlift__decide",
+        ] {
+            assert!(is_waiting_call(name, ""), "{name}");
+        }
+        assert!(!is_waiting_call("mcp__greentopo__greentopo_rule", ""));
+    }
 
     #[test]
     fn epoch_reads_rfc3339_utc() {

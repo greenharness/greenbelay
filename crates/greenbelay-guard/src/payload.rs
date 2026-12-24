@@ -228,7 +228,7 @@ pub enum RelaisTask {
     Unknown,
 }
 
-/// A `mcp__relais__run` call about to run.
+/// A `mcp__relais__run` or `mcp__greenlift__run` call about to run.
 pub struct RelaisRunOp {
     /// The tool's own `cwd` argument, as given.
     pub run_cwd: Option<String>,
@@ -692,8 +692,12 @@ pub fn parse(raw: &str) -> Event {
             }))
         }
         Some("PreToolUse")
-            if v.get("tool_name").and_then(|x| x.as_str())
-                == Some(crate::rules::relais_run_forks::TOOL) =>
+            if v.get("tool_name")
+                .and_then(|x| x.as_str())
+                .is_some_and(|name| {
+                    name == crate::rules::relais_run_forks::TOOL
+                        || name == crate::rules::relais_run_forks::GREENLIFT_TOOL
+                }) =>
         {
             let input = v.get("tool_input");
             let field = |key: &str| {

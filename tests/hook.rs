@@ -4806,6 +4806,22 @@ fn relais_run_forks_advises_in_the_primary_checkout() {
 }
 
 #[test]
+fn relais_run_forks_advises_the_same_on_the_greenlift_tool() {
+    let repo = forks_repo("greenlift");
+    let cwd = repo.primary.to_str().unwrap();
+    let payload = serde_json::json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": "mcp__greenlift__run",
+        "tool_input": {"cwd": cwd, "task": forks_change()},
+        "session_id": "rfgreen1",
+        "cwd": "/tmp",
+    });
+    let reply = send_with_global_err(&payload.to_string(), "");
+    forks_expect_primary(&reply, cwd);
+    assert!(forks_row("rfgreen1", "relais run primary auto"));
+}
+
+#[test]
 fn relais_run_forks_in_a_linked_worktree() {
     let repo = forks_repo("linked");
     let cwd = repo.linked.to_str().unwrap();

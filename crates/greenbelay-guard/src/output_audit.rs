@@ -943,7 +943,7 @@ fn known_subcommands(program: &str) -> Option<&'static [&'static str]> {
 
 /// The harness's own tools: their first non-option word is a subcommand,
 /// kept when it is a lowercase word.
-const OWN_TOOLS: [&str; 4] = ["greenbelay", "greengate", "relais", "amont"];
+const OWN_TOOLS: [&str; 5] = ["greenbelay", "greengate", "greenlift", "relais", "amont"];
 
 fn is_subcommand_word(word: &str) -> bool {
     (1..=24).contains(&word.len())
@@ -1416,8 +1416,10 @@ mod tests {
             ("git --git-dir secretname status", "git other"),
             ("timeout -s KILL 60 cargo test", "cargo test"),
             ("relais status --json", "relais status"),
+            ("greenlift status --json", "greenlift status"),
             ("greengate Prod", "greengate other"),
             ("relais --state-dir mydir run", "relais other"),
+            ("greenlift --state-dir mydir run", "greenlift other"),
             ("cargo +nightly test", "cargo test"),
             ("", "other"),
             ("   ", "other"),

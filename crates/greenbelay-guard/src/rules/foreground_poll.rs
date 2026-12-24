@@ -121,17 +121,43 @@ fn examine(parsed: &Parsed) -> Option<Finding> {
     Some(finding(clauses[head].at, end, found))
 }
 
+/// The name the command gave the run tool, which its remedy repeats.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum RunCli {
+    Greenlift,
+    Relais,
+}
+
+impl RunCli {
+    fn name(self) -> &'static str {
+        match self {
+            RunCli::Greenlift => "greenlift",
+            RunCli::Relais => "relais",
+        }
+    }
+
+    /// The first name, greenlift before relais, whose `<name> <verb>` appears
+    /// in `raw` for one of `verbs`.
+    fn calling(raw: &str, verbs: &[&str]) -> Option<RunCli> {
+        [RunCli::Greenlift, RunCli::Relais].into_iter().find(|cli| {
+            verbs
+                .iter()
+                .any(|verb| raw.contains(&format!("{} {verb}", cli.name())))
+        })
+    }
+}
+
 /// What a wait loop waits on, read from its text (t01's order: the first
 /// match wins). `Other` keeps the background advice.
 #[derive(Debug, PartialEq)]
 enum Target {
-    Programme,
+    Programme(RunCli),
     Slot,
     Land,
     Pr(Option<String>),
     CiRun(Option<String>),
     CiSha,
-    RelaisRun(Option<String>),
+    RelaisRun(RunCli, Option<String>),
     TaskOutput,
     Other,
 }
@@ -188,8 +214,8 @@ fn parsed_raw(clauses: &[Simple]) -> String {
 
 fn target(raw: &str) -> Target {
     let has = |s: &str| raw.contains(s);
-    if has("relais programme") {
-        Target::Programme
+    if let Some(cli) = RunCli::calling(raw, &["programme"]) {
+        Target::Programme(cli)
     } else if has("greengate slot") || has("amont slot") {
         Target::Slot
     } else if has("greengate land") || has("amont land") {
@@ -206,8 +232,9 @@ fn target(raw: &str) -> Target {
         Target::CiRun((!id.is_empty()).then_some(id))
     } else if has("/commits/") && (has("/status") || has("/statuses")) {
         Target::CiSha
-    } else if has("relais status") || has("relais events") {
+    } else if let Some(cli) = RunCli::calling(raw, &["status", "events"]) {
         Target::RelaisRun(
+            cli,
             raw.split_whitespace()
                 .map(|w| w.trim_matches(['"', '\'', ';']))
                 .find(|w| w.starts_with("run-"))
@@ -255,13 +282,17 @@ fn remedy(target: &Target) -> String {
             "a commit's CI status (greengate 6.22 or newer)",
             CONTRACT,
         ),
-        Target::RelaisRun(id) => verb(
-            format!("relais wait run {}", arg(id, "<run-id>")),
-            "a relais run (relais 0.115 or newer)",
+        Target::RelaisRun(cli, id) => verb(
+            format!("{} wait run {}", cli.name(), arg(id, "<run-id>")),
+            match cli {
+                RunCli::Greenlift => "a greenlift run",
+                // Every greenlift has the verb; only relais needs a floor.
+                RunCli::Relais => "a relais run (relais 0.115 or newer)",
+            },
             CONTRACT,
         ),
-        Target::Programme => verb(
-            "relais programme wait <ticket>".to_string(),
+        Target::Programme(cli) => verb(
+            format!("{} programme wait <ticket>", cli.name()),
             "a programme ticket",
             CONTRACT,
         ),
@@ -546,6 +577,41 @@ mod tests {
         );
         assert!(r.contains("completion notice arrives on its own"), "{r}");
         assert!(!r.contains("run_in_background"), "{r}");
+    }
+
+    #[test]
+    fn each_run_and_programme_wait_names_the_spelling_the_command_used() {
+        for (cmd, want) in [
+            (
+                "until greenlift status run-662cf913e8538-f761 | grep -q accepted; do sleep 60; done",
+                "Wait on a greenlift run with its bounded verb, not a loop: `greenlift wait run run-662cf913e8538-f761`",
+            ),
+            (
+                "until greenlift events run-1 | grep -q accepted; do sleep 60; done",
+                "Wait on a greenlift run with its bounded verb, not a loop: `greenlift wait run run-1`",
+            ),
+            (
+                "until relais events run-1 | grep -q accepted; do sleep 60; done",
+                "Wait on a relais run (relais 0.115 or newer) with its bounded verb, not a loop: `relais wait run run-1`",
+            ),
+            (
+                "until greenlift programme status x | grep -q done; do sleep 30; done",
+                "`greenlift programme wait <ticket>`",
+            ),
+            (
+                "until relais programme status x | grep -q done; do sleep 30; done",
+                "`relais programme wait <ticket>`",
+            ),
+            (
+                "until relais status run-1 || greenlift status run-1; do sleep 30; done",
+                "`greenlift wait run run-1`",
+            ),
+        ] {
+            let r = remedy_of(cmd);
+            assert!(r.contains(want), "{cmd}: {r}");
+        }
+        let r = remedy_of("until greenlift status run-1 | grep -q ok; do sleep 60; done");
+        assert!(!r.contains("0.115") && !r.contains("relais"), "{r}");
     }
 
     #[test]
