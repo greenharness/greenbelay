@@ -212,7 +212,9 @@ struct Published {
 }
 
 /// The files a branch push would publish, or `None` when that cannot be
-/// established without guessing.
+/// established without guessing. A rename is listed as both its old and its
+/// new path (`--no-renames`, whatever `diff.renames` says): removing a module
+/// from its old place counts as a deletion of it does.
 fn published(repo: &Path, t: &Target) -> Option<Published> {
     let short = t.dst.strip_prefix("refs/heads/")?;
     // Every commit already on some remote: nothing here is new to preview.
@@ -240,7 +242,12 @@ fn published(repo: &Path, t: &Target) -> Option<Published> {
     let out = match &base {
         Some(b) => greenbelay_guard::git::stdout_in(
             repo,
-            &["diff", "--name-only", &format!("{b}..{}", t.src)],
+            &[
+                "diff",
+                "--name-only",
+                "--no-renames",
+                &format!("{b}..{}", t.src),
+            ],
         )?,
         None => greenbelay_guard::git::stdout_in(
             repo,
@@ -248,6 +255,7 @@ fn published(repo: &Path, t: &Target) -> Option<Published> {
                 "log",
                 "--format=",
                 "--name-only",
+                "--no-renames",
                 &t.src,
                 "--not",
                 &format!("--remotes={}", t.remote),
@@ -371,7 +379,11 @@ fn counts_as_ui(
         Some(r) => vec!["diff", "--no-ext-diff", "--no-color", "-U0", r, "--", file],
         // No single base: every commit the remote lacks, each against its
         // first parent. Comments-only in each is comments-only in all.
+        // `log.follow` off: following the one path would turn its addition
+        // back into a rename, which may read as comments only.
         None => vec![
+            "-c",
+            "log.follow=false",
             "log",
             "-p",
             "-U0",

@@ -102,6 +102,34 @@ impl World {
         git(&self.work, &["rev-parse", "HEAD"])
     }
 
+    /// `git mv`, with `body` written over the moved file when given.
+    fn rename(&self, from: &str, to: &str, body: Option<&str>) {
+        let dest = self.work.join(to);
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        git(&self.work, &["mv", from, to]);
+        if let Some(body) = body {
+            std::fs::write(&dest, body).unwrap();
+            git(&self.work, &["add", to]);
+        }
+        git(&self.work, &["commit", "-qm", to]);
+    }
+
+    /// Put `path` on the remote's `feat/x`, so a later push has a tracking
+    /// ref and its files are listed by `git diff`.
+    fn on_remote_branch(&self, path: &str, body: &str) {
+        self.commit(path, body);
+        git(&self.work, &["push", "-q", "-u", "origin", "feat/x"]);
+    }
+
+    /// Put `path` on the remote's `main` and cut `feat/x` anew from it. The
+    /// remote has no `HEAD` ref, so the push's files are listed by `git log`.
+    fn on_remote_main(&self, path: &str, body: &str) {
+        git(&self.work, &["checkout", "-q", "main"]);
+        self.commit(path, body);
+        git(&self.work, &["push", "-q", "origin", "main"]);
+        git(&self.work, &["checkout", "-q", "-B", "feat/x"]);
+    }
+
     fn set_global(&self, key: &str, value: &str) {
         let global = self.root.join("global");
         Command::new("git")
@@ -462,6 +490,45 @@ fn a_comment_only_change_on_a_new_branch_is_judged_commit_by_commit() {
     assert!(!w.push_advised("s"), "{}", w.journal());
     w.commit("app/a.tsx", "// two\nexport const a = 1\n");
     assert!(w.push_advised("s"));
+}
+
+const UI: &str = "app/routes/x.tsx";
+const SERVER: &str = "app/lib/x.server.tsx";
+
+#[test]
+fn renaming_a_ui_module_to_a_server_path_is_advised_from_the_diff() {
+    let w = World::new("rename-diff");
+    w.on_remote_branch(UI, "export default 1\n");
+    w.rename(UI, SERVER, None);
+    assert!(w.push_advised("s"), "{}", w.journal());
+}
+
+#[test]
+fn renaming_a_ui_module_to_a_server_path_is_advised_from_the_log() {
+    let w = World::new("rename-log");
+    w.on_remote_main(UI, "export default 1\n");
+    w.rename(UI, SERVER, None);
+    assert!(w.push_advised("s"), "{}", w.journal());
+}
+
+#[test]
+fn renaming_a_server_module_to_a_ui_path_is_advised() {
+    let w = World::new("rename-back");
+    w.on_remote_branch(SERVER, "export default 1\n");
+    w.rename(SERVER, UI, None);
+    assert!(w.push_advised("s"), "{}", w.journal());
+}
+
+#[test]
+fn log_follow_does_not_turn_a_rename_into_a_comment_only_change() {
+    let w = World::new("rename-follow");
+    w.set_global("log.follow", "true");
+    let body = |comment: &str| {
+        format!("// {comment}\nexport const a = 1\nexport const b = 2\nexport const c = 3\n")
+    };
+    w.on_remote_main(SERVER, &body("one"));
+    w.rename(SERVER, UI, Some(&body("two")));
+    assert!(w.push_advised("s"), "{}", w.journal());
 }
 
 #[test]
