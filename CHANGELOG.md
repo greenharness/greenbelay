@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v6.38.0
+
 minor: greenbelay reads the `greenlift` spelling beside the `relais` one of every name it reads from relais: the `mcp__greenlift__*` tools (`install` adds a second `PreToolUse` block for `mcp__greenlift__run`; run it again to get it), the plugin's messages, the `greenlift-reviewer-*` and `greenlift-review` agents, the `greenlift programme`, `status` and `events` commands, `greenlift.toml` (`relais.toml` is read only when there is none), and `greenlift` or `relais` as one repository name in a ticket key and a ticket's `repos`. Where both are present greenlift wins (follow the relais rename, relais-modularise pale-glen).
 patch: the journal excerpt of a denied land the gate refused says `land-refused=behind-base`, `foreign-tip` or `other`, no longer the first word of a free-text reason (`land-refused=the`); the denial's wording is unchanged (follow-ups ornery-bluff).
 patch: implementation review matches agent guidance names in any case, `AGENTS.override.md` counts, and every `claude*.md` counts (`claude-notes.md` too), so a branch listing one under `docs/programmes/` is asked for review again (follow-ups epic-basin).
