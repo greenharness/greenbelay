@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "open"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -33,4 +33,15 @@ whose plan leaves `RULE_FILES` and `RULE_DIRS` unchanged.
 A change to either file at the root changes the rules fingerprint, and the tests
 show it.
 
-## Handoff
+## Resolution
+
+gist: the rules fingerprint takes a root rule file, `.adr/` and `.claude/` in any ASCII case, and `CLAUDE.local.md` and `AGENTS.override.md` too.
+
+`RuleFiles::covers` compares the ASCII-lowercased path. A commit changing only a
+root `claude.md`, or only a root `CLAUDE.local.md`, changes both rules
+fingerprints: `root_instruction_files_in_any_case_move_both_fingerprints` shows
+it on a git repository. A repository tracking such a file is asked for a review
+again, once; any other keeps its fingerprint. An untracked `CLAUDE.local.md` is
+not seen, since the fingerprint reads the pushed tree.
+
+Plan: `docs/plans/2026-12-24-fingerprint-rule-files-any-case.md`.

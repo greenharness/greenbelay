@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+patch: an implementation-review pass no longer carries over a change to a root `CLAUDE.local.md` or `AGENTS.override.md`, and the root rule files, `.adr/` and `.claude/` now match in any ASCII case (`claude.md`); a repository tracking such a file is asked for a review again, once (follow-ups oaken-skiff).
+
 ## v6.38.0
 
 minor: greenbelay reads the `greenlift` spelling beside the `relais` one of every name it reads from relais: the `mcp__greenlift__*` tools (`install` adds a second `PreToolUse` block for `mcp__greenlift__run`; run it again to get it), the plugin's messages, the `greenlift-reviewer-*` and `greenlift-review` agents, the `greenlift programme`, `status` and `events` commands, `greenlift.toml` (`relais.toml` is read only when there is none), and `greenlift` or `relais` as one repository name in a ticket key and a ticket's `repos`. Where both are present greenlift wins (follow the relais rename, relais-modularise pale-glen).
