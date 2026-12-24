@@ -99,11 +99,11 @@ symlink first: writing through it would block on FIFO `b`): exit 1 and
 
 | Check | Input | Expected | Observed |
 |---|---|---|---|
-| write-time through the binary | sidecar swapped from a valid document to `[]` between the binary's two reads | exit 1; stderr `not recorded (… is not a JSON object); the audit above is complete; to start a new baseline …: rm <fp.json> && greenbelay output-audit … --fingerprint <fp.json>` | pending |
-| pre-run, same path | `fp.json` holding `[]` | exit 1; the same remedy text | pending |
-| no write over the sidecar | after the write-time run | `fp.json` is still a symlink to `b`, and `b` is still a FIFO (a write goes through the link and renames over `b`) | pending |
-| suite | `cargo test --test output_audit_fingerprint`, then `cargo test --workspace` | pass | pending |
-| the test can fail | temporarily pass `rerun("--rebaseline")` to `write_failure_note` in `src/main.rs`, run the new test, revert | fails on the remedy comparison | pending |
+| write-time through the binary | sidecar swapped from a valid document to `[]` between the binary's two reads | exit 1; stderr `not recorded (… is not a JSON object); the audit above is complete; to start a new baseline …: rm <fp.json> && greenbelay output-audit … --fingerprint <fp.json>` | exit 1, stdout non-empty, all three substrings present; test passes |
+| pre-run, same path | `fp.json` holding `[]` | exit 1; the same remedy text | remedy strings equal (`assert_eq!`) |
+| no write over the sidecar | after the write-time run | `fp.json` is still a symlink to `b`, and `b` is still a FIFO (a write goes through the link and renames over `b`) | `read_link` is `b`, `b` is a FIFO |
+| suite | `cargo test --test output_audit_fingerprint`, then `cargo test --workspace` | pass | new test passes, 50/50 repeated runs; workspace: see Outcome |
+| the test can fail | temporarily pass `rerun("--rebaseline")` to `write_failure_note` in `src/main.rs`, run the new test, revert | failed at the `assert_eq!` (remedy ended `--rebaseline`); reverted |
 
 ## Code review
 
