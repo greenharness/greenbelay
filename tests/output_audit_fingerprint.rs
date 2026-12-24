@@ -497,33 +497,57 @@ fn a_full_stdout_keeps_the_notice_without_the_complete_claim() {
 #[cfg(unix)]
 const STEP: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Kills `child` and fails with its stderr: a step blocked past [`STEP`].
+/// The binary under test, killed and reaped if the test unwinds before it
+/// exits: `Child` does not kill on drop, and a binary left blocked on a FIFO
+/// would outlive the test.
 #[cfg(unix)]
-fn stuck(mut child: std::process::Child, what: &str) -> ! {
-    let _ = child.kill(); // it may have exited already
-    let out = child.wait_with_output().unwrap();
-    panic!("{what} within {STEP:?}; stderr: {}", stderr(&out));
+struct Running(Option<std::process::Child>);
+
+#[cfg(unix)]
+impl Running {
+    fn child(&mut self) -> &mut std::process::Child {
+        self.0.as_mut().expect("the binary is still owned")
+    }
+
+    /// Waits for the binary's exit and output, taking it out of the guard.
+    fn output(&mut self) -> Output {
+        let child = self.0.take().expect("the binary is still owned");
+        child.wait_with_output().unwrap()
+    }
+
+    /// Kills the binary and fails with its stderr: a step blocked past
+    /// [`STEP`].
+    fn stuck(&mut self, what: &str) -> ! {
+        let _ = self.child().kill(); // it may have exited already
+        let out = self.output();
+        panic!("{what} within {STEP:?}; stderr: {}", stderr(&out));
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill(); // it may have exited already
+            let _ = child.wait(); // only reaps it: the test has already failed
+        }
+    }
 }
 
 /// Opens the FIFO `path` for writing, which blocks until the binary opens it
 /// for reading. The open runs on a thread so a binary that never reads it
 /// fails the test; the thread ends with the test process.
 #[cfg(unix)]
-fn open_fifo_for_write(
-    path: &Path,
-    child: std::process::Child,
-) -> (std::fs::File, std::process::Child) {
+fn open_fifo_for_write(path: &Path, running: &mut Running) -> std::fs::File {
     let (tx, rx) = std::sync::mpsc::channel();
     let owned = path.to_path_buf();
     std::thread::spawn(move || {
-        let _ = tx.send(std::fs::OpenOptions::new().write(true).open(owned));
+        let opened = std::fs::OpenOptions::new().write(true).open(owned);
+        let _ = tx.send(opened); // the receiver is gone only once its deadline failed the test
     });
     match rx.recv_timeout(STEP) {
-        Ok(file) => (file.unwrap(), child),
-        Err(_) => stuck(
-            child,
-            &format!("the binary did not read {}", path.display()),
-        ),
+        Ok(file) => file.unwrap(),
+        Err(_) => running.stuck(&format!("the binary did not read {}", path.display())),
     }
 }
 
@@ -574,29 +598,30 @@ fn a_sidecar_damaged_during_the_run_gets_the_pre_run_remedy() {
     }
     std::fs::remove_file(&fp).unwrap();
     std::os::unix::fs::symlink(&a, &fp).unwrap();
-    let child = dir
-        .command(&transcripts, &["--fingerprint", fp_arg])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let (mut first, child) = open_fifo_for_write(&a, child);
+    let mut running = Running(Some(
+        dir.command(&transcripts, &["--fingerprint", fp_arg])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    ));
+    let mut first = open_fifo_for_write(&a, &mut running);
     first.write_all(&good).unwrap();
     let next = dir.0.join("fp.next");
     std::os::unix::fs::symlink(&b, &next).unwrap();
     std::fs::rename(&next, &fp).unwrap();
     drop(first); // EOF: the first read ends with the good document
-    let (mut second, mut child) = open_fifo_for_write(&b, child);
+    let mut second = open_fifo_for_write(&b, &mut running);
     second.write_all(b"[]").unwrap();
     drop(second);
     let started = std::time::Instant::now();
-    while child.try_wait().unwrap().is_none() {
+    while running.child().try_wait().unwrap().is_none() {
         if started.elapsed() > STEP {
-            stuck(child, "the binary did not exit");
+            running.stuck("the binary did not exit");
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    let late = child.wait_with_output().unwrap();
+    let late = running.output();
 
     let err = stderr(&late);
     assert_eq!(late.status.code(), Some(1), "{err}");
