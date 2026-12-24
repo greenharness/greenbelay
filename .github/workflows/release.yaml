@@ -105,7 +105,7 @@ jobs:
     name: ${{ matrix.target }}
     needs: guard
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       # One broken target must not hide the others: a partial release is
       # something to see in full, not to discover one platform at a time.
@@ -126,9 +126,9 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
           - target: aarch64-apple-darwin
-            os: macos-latest
+            os: macos-15-intel
           - target: x86_64-apple-darwin
-            os: macos-latest
+            os: macos-15-intel
           - target: x86_64-pc-windows-msvc
             os: windows-latest
     steps:
@@ -176,7 +176,7 @@ jobs:
       - name: The packaged binary runs, and still says no
         # Every target but the Intel Mac, which has no runner to execute it:
         # both Linux builds now run on a runner of their own architecture.
-        if: matrix.target != 'x86_64-apple-darwin'
+        if: matrix.target != 'aarch64-apple-darwin'
         run: |
           set -euo pipefail
           version="${{ needs.guard.outputs.version }}"
@@ -209,6 +209,17 @@ jobs:
             echo "::error::the packaged binary did not refuse a piped push"; exit 1; }
           echo "the packaged binary runs and still decides"
 
+      # The Intel runner cannot execute it. Apple Silicon refuses a binary with
+      # no valid signature, so check what can be checked here.
+      - name: The arm64 macOS binary is signed for Apple Silicon
+        if: matrix.target == 'aarch64-apple-darwin'
+        run: |
+          set -euo pipefail
+          for bin in greenbelay; do
+            bin="target/${{ matrix.target }}/release/$bin"
+            [ "$(lipo -archs "$bin")" = arm64 ]
+            codesign --verify --verbose "$bin"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
@@ -764,7 +775,7 @@ jobs:
     name: brew can install what was published
     needs: [guard, publish-tap]
     if: github.ref_type == 'tag'
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 20
     permissions:
       contents: read
