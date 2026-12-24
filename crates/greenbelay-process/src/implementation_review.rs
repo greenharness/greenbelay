@@ -34,8 +34,9 @@
 //! `work.implementation-review-binding`): a conflict-free rebase onto a
 //! moved `main` changes the tree, not the diff the reviewer read. The patch
 //! is `git diff --binary <merge-base> <pushed> -- . ':!docs/plans'` hashed by
-//! `git patch-id --verbatim`; the rules are `AGENTS.md`, `CLAUDE.md`,
-//! `GEMINI.md`, `.adr.yaml`, `.adr/` and `.claude/` in the pushed tree. A pass is filed
+//! `git patch-id --verbatim`; the rules are `AGENTS.md`, `AGENTS.override.md`,
+//! `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`, `.adr.yaml`, `.adr/` and
+//! `.claude/` in the pushed tree, matched in any ASCII case. A pass is filed
 //! under `by-patch/` too, and a hit there is journalled `reviewed-by-patch`.
 //! When the branch changes the root `CHANGELOG.md`, the pass is also filed
 //! under a release-notes-tolerant key ([`notes_patch`]): a release that only
@@ -83,8 +84,16 @@ const PROFILE_KEY: &str = " profile=";
 // ---------------------------------------------------------------- the tree
 
 /// The files whose content a review was read against, besides the diff:
-/// the repository's active rules.
-const RULE_FILES: &[&[u8]] = &[b"AGENTS.md", b"CLAUDE.md", b"GEMINI.md", b".adr.yaml"];
+/// the repository's active rules. Lowercase: [`RuleFiles::covers`] matches a
+/// path in any ASCII case, as a case-insensitive filesystem opens it.
+const RULE_FILES: &[&[u8]] = &[
+    b"agents.md",
+    b"agents.override.md",
+    b"claude.md",
+    b"claude.local.md",
+    b"gemini.md",
+    b".adr.yaml",
+];
 const RULE_DIRS: &[&[u8]] = &[b".adr/", b".claude/"];
 
 /// What a pass carries over to another tree: the branch patch and the
@@ -424,7 +433,8 @@ const RULE_PACKS: &[u8] = b".adr/packs/";
 
 /// [`rules_fingerprint`] without the vendored packs (ADR-0118): what a
 /// profile's judged carry needs unchanged, since a seat reads AGENTS.md,
-/// CLAUDE.md, GEMINI.md, `.claude/` and the repository's own records whole.
+/// AGENTS.override.md, CLAUDE.md, CLAUDE.local.md, GEMINI.md, `.claude/` and
+/// the repository's own records whole, whatever the case of their names.
 pub fn rules_other_fingerprint(repo: &Path, rev: &str) -> Result<String, String> {
     rule_files_fingerprint(repo, rev, RuleFiles::OutsidePacks)
 }
@@ -438,7 +448,9 @@ enum RuleFiles {
 
 impl RuleFiles {
     fn covers(self, path: &[u8]) -> bool {
-        let rule = RULE_FILES.contains(&path) || RULE_DIRS.iter().any(|d| path.starts_with(d));
+        let path = path.to_ascii_lowercase();
+        let rule =
+            RULE_FILES.contains(&path.as_slice()) || RULE_DIRS.iter().any(|d| path.starts_with(d));
         match self {
             RuleFiles::All => rule,
             RuleFiles::OutsidePacks => rule && !path.starts_with(RULE_PACKS),
@@ -4610,13 +4622,68 @@ mod tests {
             ("CLAUDE.md", true),
             ("GEMINI.md", true),
             (".adr.yaml", true),
+            ("claude.md", true),
+            ("CLAUDE.local.md", true),
+            ("Agents.md", true),
+            ("AGENTS.override.md", true),
+            (".ADR.yaml", true),
+            (".Claude/rules.md", true),
             ("docs/GEMINI.md", false),
+            ("docs/claude.md", false),
+            ("claude-notes.md", false),
+            (".claudette/x.md", false),
             ("README.md", false),
         ] {
             for files in [RuleFiles::All, RuleFiles::OutsidePacks] {
                 assert_eq!(files.covers(path.as_bytes()), expected, "{path}");
             }
         }
+        assert!(RuleFiles::All.covers(b".ADR/packs/x.pack"));
+        assert!(!RuleFiles::OutsidePacks.covers(b".ADR/packs/x.pack"));
+    }
+
+    #[test]
+    fn root_instruction_files_in_any_case_move_both_fingerprints() {
+        let dir =
+            std::env::temp_dir().join(format!("greenbelay-rule-files-case-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir); // absent on a first run, which is fine
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&dir)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.email", "t@example.com"]);
+        git(&["config", "user.name", "t"]);
+        // A developer's own ignore file must not drop CLAUDE.local.md.
+        git(&["config", "core.excludesFile", "/dev/null"]);
+        let commit = |path: &str| {
+            std::fs::write(dir.join(path), "x\n").unwrap();
+            git(&["add", "-A"]);
+            git(&["commit", "-qm", path]);
+        };
+        let both = |rev: &str| {
+            (
+                rules_fingerprint(&dir, rev).unwrap(),
+                rules_other_fingerprint(&dir, rev).unwrap(),
+            )
+        };
+        commit("a.rs");
+        for path in ["claude.md", "CLAUDE.local.md"] {
+            commit(path);
+            let (parent, child) = (both("HEAD~1"), both("HEAD"));
+            assert_ne!(parent.0, child.0, "{path}");
+            assert_ne!(parent.1, child.1, "{path}");
+        }
+        commit("README.md");
+        assert_eq!(both("HEAD~1"), both("HEAD"));
+        let _ = std::fs::remove_dir_all(&dir); // best effort: a temp dir
     }
 
     #[test]
