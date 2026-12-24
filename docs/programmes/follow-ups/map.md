@@ -83,6 +83,8 @@ Reached when no ticket here is open.
   nothing, and a stalled release is [t47](t47-release-reruns-unacquired-macos.md) (#492).
 
 ## Handoff
+2026-12-24: frozen-moon closed (#651): an integration test in `tests/output_audit_fingerprint.rs` (unix only) damages the sidecar while the binary runs, so the write-time remedy line equals the pre-run one; the unit test alone was not enough. Filed nothing: the session reported no leftovers. Nothing in Not yet specified or Out of scope changed.
+
 2026-12-24: oaken-skiff closed (#652): the rules fingerprint takes a root rule file, `.adr/` and `.claude/` in any ASCII case, and `CLAUDE.local.md` and `AGENTS.override.md` too; `RuleFiles::covers` compares the ASCII-lowercased path, and `root_instruction_files_in_any_case_move_both_fingerprints` shows that a root `claude.md` or `CLAUDE.local.md` change moves both fingerprints. Filed nothing; its session reported no leftovers. Nothing in Not yet specified or Out of scope changed.
 
 2026-12-23: t103 closed (#636): a sidecar found damaged at write time (`WriteError::Damaged`) prints the same `rm <sidecar> && <rerun>` remedy as the pre-run case, through the shared `damaged_remedy` helper; `without_complete_claim` drops "the audit above is complete" on a stdout failure and keeps the remedy. Filed frozen-moon (drive the write-time damaged-sidecar path through the binary, the integration gap t103 left, `afk`). The local full `cargo test --workspace` gap is sunlit-pillar's, already open. Nothing in Not yet specified or Out of scope changed.
