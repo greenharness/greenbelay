@@ -2586,6 +2586,78 @@ fn a_missing_sibling_checkout_holds_naming_the_path() {
 }
 
 #[test]
+fn either_spelling_of_the_map_repository_finds_the_others_checkout() {
+    for (key, sibling) in [("relais", "greenlift"), ("greenlift", "relais")] {
+        let w = World::new(&format!("prog-renamed-{sibling}"));
+        sibling_map(
+            &w,
+            sibling,
+            &[
+                ("docs/programmes/p/map.md", APPROVED_MAP),
+                ("docs/programmes/p/t01.md", OPEN_TICKET),
+            ],
+        );
+        let key = format!("{key}:p/t01");
+        land_plan_naming(&w, &key);
+        assert_covered(&w, &key);
+    }
+}
+
+/// `greenlift` beside the primary checkout wins over a `relais` beside the
+/// worktree itself: both parents are tried for one name before the other.
+#[test]
+fn the_greenlift_sibling_wins_over_the_relais_one() {
+    let w = World::new("prog-renamed-both");
+    sibling_map(
+        &w,
+        "greenlift",
+        &[
+            ("docs/programmes/p/map.md", APPROVED_MAP),
+            ("docs/programmes/p/t01.md", OPEN_TICKET),
+        ],
+    );
+    let elsewhere = w.root.join("elsewhere");
+    std::fs::create_dir_all(elsewhere.join("relais/.git")).unwrap();
+    let wt = elsewhere.join("app-wt-t01");
+    git(
+        &w.work,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feat/wt",
+            &wt.display().to_string(),
+            "main",
+        ],
+    );
+    let w = World {
+        root: w.root.clone(),
+        work: wt,
+    };
+    land_plan_naming(&w, "relais:p/t01");
+    let (out, err) = push_of(&w, "feat/wt");
+    assert!(!out.contains("greenbelay/push-preview"), "{out} {err}");
+    assert!(!err.contains("cause:"), "{err}");
+}
+
+#[test]
+fn a_leftover_greenlift_directory_does_not_hide_the_relais_checkout() {
+    let w = World::new("prog-renamed-leftover");
+    sibling_map(
+        &w,
+        "relais",
+        &[
+            ("docs/programmes/p/map.md", APPROVED_MAP),
+            ("docs/programmes/p/t01.md", OPEN_TICKET),
+        ],
+    );
+    std::fs::create_dir_all(w.root.join("greenlift")).unwrap();
+    land_plan_naming(&w, "relais:p/t01");
+    assert_covered(&w, "relais:p/t01");
+}
+
+#[test]
 fn a_worktree_elsewhere_finds_the_map_beside_its_primary_checkout() {
     let w = World::new("prog-wt-elsewhere");
     sibling_map(

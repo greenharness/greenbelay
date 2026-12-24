@@ -18,6 +18,7 @@ use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 use crate::repo_read::{checkout_names, first_plan, git};
+use greenbelay_guard::plan_root::{directory_names, same_repository};
 
 /// Why a programme ticket does not cover a push, and what to do about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -539,31 +540,34 @@ pub(crate) fn programme_of(repo: &Path, commit: &str) -> Result<Option<Pass>, Ca
     };
     let (map_repo, slug, id) = parse_ticket_key(&key)?;
     let names = checkout_names(repo);
-    let dir = if names.iter().any(|n| n == map_repo) {
+    let dir = if names.iter().any(|n| same_repository(n, map_repo)) {
         repo.to_path_buf()
     } else {
         // Beside this checkout, then beside its primary checkout: a ticket
         // worktree may live elsewhere (a temp directory) while the
         // repositories sit side by side.
-        let mut tried: Vec<PathBuf> = Vec::new();
-        if let Some(p) = repo.parent() {
-            tried.push(p.join(map_repo));
-        }
-        if let Some(common) = git(
+        let primary_parent = git(
             repo,
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        ) {
-            let common = PathBuf::from(common.trim());
-            if common.file_name().is_some_and(|n| n == ".git") {
-                if let Some(p) = common.parent().and_then(Path::parent) {
-                    let candidate = p.join(map_repo);
-                    if !tried.contains(&candidate) {
-                        tried.push(candidate);
-                    }
+        )
+        .map(|common| PathBuf::from(common.trim()))
+        .filter(|common| common.file_name().is_some_and(|n| n == ".git"))
+        .and_then(|common| {
+            common
+                .parent()
+                .and_then(Path::parent)
+                .map(Path::to_path_buf)
+        });
+        let mut tried: Vec<PathBuf> = Vec::new();
+        for name in directory_names(map_repo) {
+            for parent in repo.parent().into_iter().chain(primary_parent.as_deref()) {
+                let candidate = parent.join(name);
+                if !tried.contains(&candidate) {
+                    tried.push(candidate);
                 }
             }
         }
-        match tried.iter().find(|d| d.is_dir()) {
+        match tried.iter().find(|d| d.join(".git").exists()) {
             Some(d) => d.clone(),
             None => {
                 let paths: Vec<String> = tried.iter().map(|d| d.display().to_string()).collect();
@@ -654,7 +658,10 @@ fn ticket_covers(text: &str, at: &str, names: &[String]) -> Result<(), Cause> {
     let repos = pair(&pairs, "repos")
         .and_then(toml_strings)
         .ok_or_else(|| programme_cause(format!("the ticket {at} has no valid `repos` list")))?;
-    if repos.iter().any(|r| names.iter().any(|n| n == r)) {
+    if repos
+        .iter()
+        .any(|r| names.iter().any(|n| same_repository(n, r)))
+    {
         Ok(())
     } else {
         let me = names.first().map(String::as_str).unwrap_or("?");
@@ -688,6 +695,28 @@ mod tests {
         assert_eq!(programme_branch("refs/heads/prog/A/t01"), None);
         assert_eq!(programme_branch("refs/heads/feat/x"), None);
         assert_eq!(programme_branch("refs/tags/prog/p/t01"), None);
+    }
+
+    #[test]
+    fn relais_and_greenlift_are_one_repository_in_a_tickets_repos() {
+        for listed in ["relais", "greenlift"] {
+            let ticket = format!("+++\nstatus = \"open\"\nrepos = [\"{listed}\"]\n+++\n# T\n");
+            for me in ["relais", "greenlift"] {
+                assert!(
+                    ticket_covers(&ticket, "t.md", &[me.to_string()]).is_ok(),
+                    "{listed} {me}"
+                );
+            }
+            assert!(ticket_covers(&ticket, "t.md", &["app".to_string()]).is_err());
+        }
+    }
+
+    #[test]
+    fn a_renamed_map_repository_is_looked_for_as_greenlift_first() {
+        assert_eq!(directory_names("relais"), ["greenlift", "relais"]);
+        assert_eq!(directory_names("greenlift"), ["greenlift", "relais"]);
+        assert_eq!(directory_names("app"), ["app"]);
+        assert!(!same_repository("app", "relais"));
     }
 
     #[test]

@@ -136,6 +136,8 @@ pub fn reviewer(agent: &crate::lsp::Agent) -> bool {
                 || kind == "interface-review"
                 || kind.starts_with("code-review-")
                 || kind.starts_with("plan-review-")
+                || kind.starts_with("greenlift-reviewer-")
+                || kind == "greenlift-review"
                 || kind.starts_with("relais-reviewer-")
                 || kind == "relais-review"
         }
@@ -205,6 +207,8 @@ mod tests {
             "plan-review-language",
             "relais:relais-reviewer-opus-medium",
             "relais-review",
+            "greenlift:greenlift-reviewer-opus-medium",
+            "greenlift-review",
         ] {
             assert!(named(kind), "{kind}");
         }
@@ -213,6 +217,7 @@ mod tests {
             "general-purpose",
             "Explore",
             "relais:relais-worker-sonnet-medium",
+            "greenlift:greenlift-worker-sonnet-medium",
         ] {
             assert!(!named(kind), "{kind}");
         }

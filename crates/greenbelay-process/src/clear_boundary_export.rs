@@ -1037,7 +1037,7 @@ impl Exporter<'_> {
                     );
                 }
             }
-            "mcp__relais__decide" => {
+            name if relais_messages::is_decide_tool(name) => {
                 if let Some(run) = block.pointer("/input/run").and_then(Value::as_str) {
                     kept.insert("input".to_string(), json!({ "run": run }));
                 }
@@ -1132,24 +1132,25 @@ fn replay_difference(kind: &Kind, replay: &crate::clear_boundary::Replay) -> Opt
 /// parts [`RelaisFlight`](crate::clear_boundary::RelaisFlight) reads, an
 /// injected prompt its marker, anything else a placeholder.
 fn trim_text(text: &str) -> String {
-    use relais_messages::{
-        EXITED, FINISHED, PLUGIN_MESSAGE_PREFIX, RUN_ID, SUCCESSOR, WITHOUT_OUTCOME,
-    };
-    if let Some(message) = text.strip_prefix(PLUGIN_MESSAGE_PREFIX) {
+    use relais_messages::{FINISHED, SUCCESSOR, WITHOUT_OUTCOME};
+    if let Some((framed, message)) = relais_messages::plugin_message(text) {
         let mut kept = String::new();
         if message.contains(SUCCESSOR) {
             kept.push_str(SUCCESSOR);
             kept.push('\n');
         }
-        if let Some(id) = word_after(message, RUN_ID).filter(|id| id.starts_with("run-")) {
-            kept.push_str(&format!("{RUN_ID}{id}"));
+        if let Some((spelling, id)) = framed.run_in(message) {
+            kept.push_str(&format!("{}{id}", spelling.run_id));
             if let Some(state) = word_after(message, FINISHED) {
                 kept.push_str(&format!(" {FINISHED}{state}"));
             }
-        } else if message.contains(EXITED) && message.contains(WITHOUT_OUTCOME) {
-            kept.push_str(&format!("{EXITED} {WITHOUT_OUTCOME}"));
+        } else if let Some(spelling) = framed
+            .exit_in(message)
+            .filter(|_| message.contains(WITHOUT_OUTCOME))
+        {
+            kept.push_str(&format!("{} {WITHOUT_OUTCOME}", spelling.exited));
         }
-        return format!("{PLUGIN_MESSAGE_PREFIX}{kept}");
+        return format!("{}{kept}", framed.plugin_message_prefix);
     }
     if text.starts_with("<task-notification>") {
         return "<task-notification>".to_string();
@@ -1175,14 +1176,7 @@ fn result_stub(part: &Value) -> &'static str {
             .join("\n"),
         _ => String::new(),
     };
-    if text
-        .trim_start()
-        .starts_with(relais_messages::STARTED_PREFIX)
-    {
-        relais_messages::STARTED_PREFIX
-    } else {
-        ""
-    }
+    relais_messages::started(&text).map_or("", |spelling| spelling.started_prefix)
 }
 
 /// The fixture's text: its members, then one entry per line.
@@ -1643,6 +1637,60 @@ mod tests {
             (1, 0, 0)
         );
         assert_eq!(judge_case(&world.text("abcd1234-1794960484")), Ok(true));
+    }
+
+    #[test]
+    fn a_greenlift_transcript_exports_with_its_names_and_replays_the_same() {
+        let finished = prompt(
+            "m1",
+            "The greenlift plugin sent a message:\ngreenlift run run-1 finished: \
+             needs_decision\nsecret detail",
+        );
+        let exited = prompt(
+            "m2",
+            "The greenlift plugin sent a message:\ngreenlift exited with code 1 \
+             without an outcome",
+        );
+        let entries = vec![
+            prompt("p0", "go"),
+            tool_use("s0", "mcp__greenlift__run", json!({"plan": "x"})),
+            tool_result("s1", "t-s0", "Started greenlift run run-1\nmore"),
+            tool_use("s2", "mcp__greenlift__run", json!({"plan": "y"})),
+            tool_result("s3", "t-s2", "Started greenlift run run-2"),
+            exited,
+            finished,
+            tool_use("d0", "mcp__greenlift__decide", json!({"run": "run-0"})),
+            bash("b1", "git worktree remove /tmp/wt"),
+        ];
+        let world = World::new(
+            "greenlift",
+            &entries,
+            &[line(
+                1_794_960_484,
+                "watched",
+                "pending relais run-1 needs_decision uuid=b1",
+            )],
+        );
+        let report = export(&world.options);
+        assert_eq!((report.written, report.replay_differs), (1, 0));
+        let text = world.text("abcd1234-1794960484");
+        for kept in [
+            "mcp__greenlift__run",
+            "mcp__greenlift__decide",
+            "The greenlift plugin sent a message:",
+            "Started greenlift run",
+            "greenlift run run-1 finished: needs_decision",
+            "greenlift exited without an outcome",
+        ] {
+            assert!(text.contains(kept), "{kept}: {text}");
+        }
+        assert!(!text.contains("secret detail") && !text.contains("mcp__relais"));
+        assert_eq!(judge_case(&text), Ok(false), "the run still waits");
+        let fixture = world.fixture("abcd1234-1794960484");
+        let exported: Vec<Value> = fixture["entries"].as_array().expect("entries").clone();
+        let flight = crate::clear_boundary::relais_flight(&exported);
+        assert_eq!(flight, crate::clear_boundary::relais_flight(&entries));
+        assert_eq!((flight.pending, flight.waiting.len()), (0, 1));
     }
 
     #[test]

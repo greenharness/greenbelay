@@ -50,6 +50,9 @@ const EVIDENCE_MEASURED: &str = "2026-11-30";
 /// Surveyed commands: a program basename and the operands that follow it.
 const SURVEYS: &[(&str, &[&str])] = &[
     ("greenbelay", &["board"]),
+    ("greenlift", &["programme", "frontier"]),
+    ("greenlift", &["programme", "list"]),
+    ("greenlift", &["programme", "next"]),
     ("relais", &["programme", "frontier"]),
     ("relais", &["programme", "list"]),
     ("relais", &["programme", "next"]),

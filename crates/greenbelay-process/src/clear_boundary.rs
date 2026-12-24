@@ -1417,14 +1417,12 @@ impl RelaisFlight {
 
     /// What one relais plugin message changes: a successor launched adds a
     /// run, a run finished or relais exited takes one off.
-    fn apply(&mut self, message: &str) {
-        use relais_messages::{
-            EXITED, FINISHED, RUN_ID, SUCCESSOR, WAITING_STATES, WITHOUT_OUTCOME,
-        };
+    fn apply(&mut self, message: &str, framed: relais_messages::Spelling) {
+        use relais_messages::{FINISHED, SUCCESSOR, WAITING_STATES, WITHOUT_OUTCOME};
         if message.contains(SUCCESSOR) {
             self.pending += 1;
         }
-        if let Some(id) = word_after(message, RUN_ID).filter(|id| id.starts_with("run-")) {
+        if let Some((_, id)) = framed.run_in(message) {
             if let Some(state) = word_after(message, FINISHED) {
                 self.pending = self.pending.saturating_sub(1);
                 self.waiting.retain(|(waiting, _)| waiting != id);
@@ -1432,7 +1430,7 @@ impl RelaisFlight {
                     self.waiting.push((id.to_string(), state.to_string()));
                 }
             }
-        } else if message.contains(EXITED) && message.contains(WITHOUT_OUTCOME) {
+        } else if framed.exit_in(message).is_some() && message.contains(WITHOUT_OUTCOME) {
             self.pending = self.pending.saturating_sub(1);
         }
     }
@@ -1446,21 +1444,99 @@ impl RelaisFlight {
 /// not recognised, which the plan's Decision log names as the one contract
 /// to recheck at each relais release.
 pub(crate) mod relais_messages {
-    /// The engine's frame around a message the relais plugin sent.
-    pub const PLUGIN_MESSAGE_PREFIX: &str = "The relais plugin sent a message:\n";
-    /// The start of an `mcp__relais__run` result that started a run.
-    pub const STARTED_PREFIX: &str = "Started relais run";
+    use super::word_after;
+
+    /// One spelling of the wording: relais, or greenlift, the name it takes.
+    /// Both are read.
+    #[derive(Debug, PartialEq, Eq)]
+    pub struct Wording {
+        /// The engine's frame around a message the plugin sent.
+        pub plugin_message_prefix: &'static str,
+        /// The start of a `run` tool result that started a run.
+        pub started_prefix: &'static str,
+        /// Followed by the run id, in `<name> run <id> finished: <state>`.
+        pub run_id: &'static str,
+        /// `<name> exited [with code N] without an outcome`.
+        pub exited: &'static str,
+        pub run_tool: &'static str,
+        pub decide_tool: &'static str,
+    }
+
+    pub type Spelling = &'static Wording;
+
+    pub const GREENLIFT: Wording = Wording {
+        plugin_message_prefix: "The greenlift plugin sent a message:\n",
+        started_prefix: "Started greenlift run",
+        run_id: "greenlift run ",
+        exited: "greenlift exited",
+        run_tool: "mcp__greenlift__run",
+        decide_tool: "mcp__greenlift__decide",
+    };
+
+    pub const RELAIS: Wording = Wording {
+        plugin_message_prefix: "The relais plugin sent a message:\n",
+        started_prefix: "Started relais run",
+        run_id: "relais run ",
+        exited: "relais exited",
+        run_tool: "mcp__relais__run",
+        decide_tool: "mcp__relais__decide",
+    };
+
+    /// greenlift first: it wins where both are present.
+    const SPELLINGS: [Spelling; 2] = [&GREENLIFT, &RELAIS];
+
     /// A plugin message launching a successor run.
     pub const SUCCESSOR: &str = "launches successor";
-    /// Followed by the run id, in `relais run <id> finished: <state>`.
-    pub const RUN_ID: &str = "relais run ";
     /// Followed by the run's final state.
     pub const FINISHED: &str = "finished: ";
-    /// `relais exited [with code N] without an outcome`.
-    pub const EXITED: &str = "relais exited";
     pub const WITHOUT_OUTCOME: &str = "without an outcome";
     /// States a finished run waits on this session in.
     pub const WAITING_STATES: [&str; 3] = ["needs_review", "needs_decision", "interrupted"];
+
+    pub fn is_run_tool(name: &str) -> bool {
+        SPELLINGS.iter().any(|s| s.run_tool == name)
+    }
+
+    pub fn is_decide_tool(name: &str) -> bool {
+        SPELLINGS.iter().any(|s| s.decide_tool == name)
+    }
+
+    /// The spelling of a plugin message's frame, and the message inside it.
+    pub fn plugin_message(text: &str) -> Option<(Spelling, &str)> {
+        SPELLINGS.iter().find_map(|s| {
+            text.strip_prefix(s.plugin_message_prefix)
+                .map(|message| (*s, message))
+        })
+    }
+
+    /// The spelling of the start a tool result's text opens with.
+    pub fn started(text: &str) -> Option<Spelling> {
+        SPELLINGS
+            .into_iter()
+            .find(|s| text.trim_start().starts_with(s.started_prefix))
+    }
+
+    impl Wording {
+        /// This spelling, then the others: the frame's own wording is read
+        /// before a phrase the message merely quotes.
+        fn first(&'static self) -> impl Iterator<Item = Spelling> {
+            std::iter::once(self).chain(SPELLINGS.into_iter().filter(move |s| *s != self))
+        }
+
+        /// The run a message names, with the spelling that named it.
+        pub fn run_in<'a>(&'static self, message: &'a str) -> Option<(Spelling, &'a str)> {
+            self.first().find_map(|s| {
+                word_after(message, s.run_id)
+                    .filter(|id| id.starts_with("run-"))
+                    .map(|id| (s, id))
+            })
+        }
+
+        /// The spelling in which the message says the plugin's process exited.
+        pub fn exit_in(&'static self, message: &str) -> Option<Spelling> {
+            self.first().find(|s| message.contains(s.exited))
+        }
+    }
 }
 
 fn result_text(block: &Value) -> String {
@@ -1504,7 +1580,7 @@ pub fn relais_flight(entries: &[Value]) -> RelaisFlight {
                     if let Some(id) = block["id"].as_str() {
                         tool_names.insert(id.to_string(), name.to_string());
                     }
-                    if name == "mcp__relais__decide" {
+                    if relais_messages::is_decide_tool(name) {
                         if let Some(run) = block["input"]["run"].as_str() {
                             flight.waiting.retain(|(waiting, _)| waiting != run);
                         }
@@ -1512,12 +1588,12 @@ pub fn relais_flight(entries: &[Value]) -> RelaisFlight {
                 }
             }
             "user" => {
-                if let Some(message) = entry
+                if let Some((framed, message)) = entry
                     .pointer("/message/content")
                     .and_then(Value::as_str)
-                    .and_then(|text| text.strip_prefix(relais_messages::PLUGIN_MESSAGE_PREFIX))
+                    .and_then(relais_messages::plugin_message)
                 {
-                    flight.apply(message);
+                    flight.apply(message, framed);
                     continue;
                 }
                 for block in blocks(entry) {
@@ -1525,10 +1601,8 @@ pub fn relais_flight(entries: &[Value]) -> RelaisFlight {
                         && block["tool_use_id"]
                             .as_str()
                             .and_then(|id| tool_names.get(id))
-                            .is_some_and(|name| name == "mcp__relais__run")
-                        && result_text(block)
-                            .trim_start()
-                            .starts_with(relais_messages::STARTED_PREFIX);
+                            .is_some_and(|name| relais_messages::is_run_tool(name))
+                        && relais_messages::started(&result_text(block)).is_some();
                     if started {
                         flight.pending += 1;
                     }
@@ -2094,7 +2168,8 @@ pub(crate) fn work_in(entries: &[Value]) -> bool {
         .flat_map(blocks)
         .filter(|block| block["type"].as_str() == Some("tool_use"))
         .any(|block| match block["name"].as_str().unwrap_or("") {
-            "Edit" | "Write" | "NotebookEdit" | "mcp__relais__run" => true,
+            "Edit" | "Write" | "NotebookEdit" => true,
+            name if relais_messages::is_run_tool(name) => true,
             "Bash" => block
                 .pointer("/input/command")
                 .and_then(Value::as_str)
@@ -3348,6 +3423,73 @@ mod tests {
         ];
         entries.extend(extra);
         relais_flight(&entries)
+    }
+
+    /// The same transcript with every relais name in the greenlift spelling.
+    fn as_greenlift(entries: &[Value]) -> Vec<Value> {
+        entries
+            .iter()
+            .map(|entry| {
+                serde_json::from_str(&entry.to_string().replace("relais", "greenlift"))
+                    .expect("still JSON")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_greenlift_transcript_reads_as_the_relais_one() {
+        let start = vec![
+            prompt("p"),
+            tool_use("r1", "mcp__relais__run"),
+            tool_result("r1", STARTED),
+        ];
+        let after = [
+            vec![],
+            vec![plugin_message("relais run run-1 finished: accepted.")],
+            vec![plugin_message("relais run run-1 finished: needs_review.")],
+            vec![
+                plugin_message("relais run run-1 finished: needs_decision."),
+                tool_use("d", "mcp__relais__decide"),
+            ],
+            vec![
+                plugin_message("relais run run-1 finished: needs_decision."),
+                decide("run-1"),
+            ],
+            vec![plugin_message(
+                "relais exited with code 1 without an outcome",
+            )],
+            vec![plugin_message("relais launches successor run-2")],
+        ];
+        for extra in after {
+            let mut relais = start.clone();
+            relais.extend(extra);
+            let greenlift = as_greenlift(&relais);
+            assert!(greenlift.iter().all(|e| !e.to_string().contains("relais")));
+            assert_eq!(relais_flight(&greenlift), relais_flight(&relais));
+            assert_eq!(work_in(&greenlift), work_in(&relais));
+        }
+        assert!(work_in(&as_greenlift(&start)));
+        assert_eq!(relais_flight(&as_greenlift(&start)).pending, 1);
+    }
+
+    #[test]
+    fn a_greenlift_frame_reads_its_own_run_before_a_quoted_relais_one() {
+        let mut entries = as_greenlift(&[
+            prompt("p"),
+            tool_use("r1", "mcp__relais__run"),
+            tool_result("r1", STARTED),
+        ]);
+        entries.push(as_greenlift(&[plugin_message("x")]).remove(0));
+        entries[3]["message"]["content"] = json!(
+            "The greenlift plugin sent a message:\nrelais run run-9 is quoted; \
+             greenlift run run-1 finished: needs_review."
+        );
+        let flight = relais_flight(&entries);
+        assert_eq!(flight.pending, 0);
+        assert_eq!(
+            flight.waiting,
+            [("run-1".to_string(), "needs_review".to_string())]
+        );
     }
 
     #[test]

@@ -189,6 +189,57 @@ fn a_failing_setup_argv_keeps_the_worktree_and_exits_one() {
     );
 }
 
+/// A start over `files`, each a setup table running the given program.
+fn start_with_setups(tag: &str, files: &[(&str, &str)]) -> (Output, World) {
+    let world = World::new(tag);
+    for (file, program) in files {
+        commit_file(
+            &world.repo,
+            file,
+            &format!("[[verification.profiles.default.setup]]\nargv = [\"{program}\"]\n"),
+        );
+    }
+    git(&world.repo, &["push", "-q", "origin", "main"]);
+    let out = world.start("t1", "feat/s", &[]);
+    (out, world)
+}
+
+#[test]
+fn greenlift_toml_is_read_as_relais_toml_and_wins_over_it() {
+    for (tag, files) in [
+        ("gl-only", &[("greenlift.toml", "false")][..]),
+        (
+            "gl-wins",
+            &[("relais.toml", "relais-setup"), ("greenlift.toml", "false")][..],
+        ),
+    ] {
+        let (out, _world) = start_with_setups(tag, files);
+        assert_eq!(code(&out), 1, "{}", String::from_utf8_lossy(&out.stderr));
+        let doc = json(&out);
+        assert_eq!(doc["failed_argv"][0], "false", "{tag}");
+        assert_eq!(doc["bootstrap"], "declared");
+    }
+}
+
+#[test]
+fn an_unreadable_greenlift_toml_is_named_and_does_not_fall_back() {
+    let world = World::new("gl-unreadable");
+    commit_file(
+        &world.repo,
+        "relais.toml",
+        "[[verification.profiles.default.setup]]\nargv = [\"false\"]\n",
+    );
+    // A directory: present, and not readable as a file.
+    std::fs::create_dir(world.repo.join("greenlift.toml")).unwrap();
+    commit_file(&world.repo, "greenlift.toml/keep", "x");
+    git(&world.repo, &["push", "-q", "origin", "main"]);
+    let out = world.start("t1", "feat/u", &[]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(code(&out), 1, "{err}");
+    assert_eq!(json(&out)["reason"], "setup unreadable");
+    assert!(err.contains("cannot read greenlift.toml:"), "{err}");
+}
+
 #[test]
 fn an_unreachable_origin_exits_three() {
     let world = World::new("offline");
@@ -608,6 +659,19 @@ fn a_setup_table_start_cannot_read_stops_instead_of_guessing() {
     let out = world.start("t1", "feat/u", &[]);
     assert_eq!(code(&out), 1, "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(json(&out)["reason"], "setup unreadable");
+}
+
+#[test]
+fn an_unreadable_relais_toml_is_named_and_not_skipped() {
+    let world = World::new("rl-unreadable");
+    // A directory: present, and not readable as a file.
+    std::fs::create_dir(world.repo.join("relais.toml")).unwrap();
+    commit_file(&world.repo, "relais.toml/keep", "x");
+    git(&world.repo, &["push", "-q", "origin", "main"]);
+    let out = world.start("t1", "feat/u", &[]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(code(&out), 1, "{err}");
+    assert!(err.contains("cannot read relais.toml:"), "{err}");
 }
 
 #[test]

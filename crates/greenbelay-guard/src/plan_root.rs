@@ -56,6 +56,33 @@ impl RootSource {
 /// Where one `repos=` name lives. The config key's subsection keeps the
 /// name's case, so any valid name can be configured.
 pub fn locate(root: &Path, name: &str) -> PathBuf {
+    directory_names(name)
+        .into_iter()
+        .map(|candidate| place(root, candidate))
+        .find(|dir| dir.join(".git").exists())
+        .unwrap_or_else(|| place(root, name))
+}
+
+/// relais is being renamed to greenlift: the two names are one repository.
+const RENAMED: [&str; 2] = ["greenlift", "relais"];
+
+/// The names a repository may be checked out under, in the order they are
+/// tried: `greenlift` first for the renamed pair.
+pub fn directory_names(name: &str) -> Vec<&str> {
+    if RENAMED.contains(&name) {
+        RENAMED.to_vec()
+    } else {
+        vec![name]
+    }
+}
+
+/// Whether two names are one repository's.
+pub fn same_repository(a: &str, b: &str) -> bool {
+    directory_names(a).contains(&b)
+}
+
+/// Where `name` is configured to be, or `name` under `root`.
+fn place(root: &Path, name: &str) -> PathBuf {
     let key = format!("{}plan-review.{name}.path", crate::names::CONFIG_PREFIX);
     match crate::git::output(&["config", "--get", "--type=path", &key]) {
         Some(o) if o.code == 0 && !o.stdout.is_empty() => PathBuf::from(o.stdout),
@@ -116,6 +143,28 @@ pub fn resolved_root() -> Option<(PathBuf, RootSource)> {
 /// The directory `repos=` names resolve under.
 pub fn root() -> Option<PathBuf> {
     resolved_root().map(|(path, _)| path)
+}
+
+#[cfg(test)]
+mod renamed_tests {
+    use super::*;
+
+    #[test]
+    fn a_renamed_checkout_is_found_under_either_name() {
+        let root = std::env::temp_dir().join(format!("gb-renamed-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("greenlift/.git")).expect("mkdir");
+        assert_eq!(locate(&root, "relais"), root.join("greenlift"));
+        // A plain leftover directory does not shadow the checkout.
+        std::fs::create_dir_all(root.join("relais")).expect("mkdir");
+        assert_eq!(locate(&root, "relais"), root.join("greenlift"));
+        // With both checked out, greenlift wins for either name.
+        std::fs::create_dir_all(root.join("relais/.git")).expect("mkdir");
+        assert_eq!(locate(&root, "relais"), root.join("greenlift"));
+        assert_eq!(locate(&root, "grh"), root.join("grh"));
+        assert!(same_repository("relais", "greenlift"));
+        assert!(!same_repository("relais", "grh"));
+        let _ = std::fs::remove_dir_all(&root); // temp-dir cleanup: a leftover only costs disk
+    }
 }
 
 #[cfg(test)]

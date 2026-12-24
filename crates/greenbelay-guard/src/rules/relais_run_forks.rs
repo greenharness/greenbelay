@@ -31,6 +31,13 @@ pub const RULE: Rule = Rule {
 
 /// The tool this rule is about.
 pub const TOOL: &str = "mcp__relais__run";
+/// The same tool under the name relais takes; both are judged.
+pub const GREENLIFT_TOOL: &str = "mcp__greenlift__run";
+
+/// Whether a tool name is the run tool, under either spelling.
+pub fn is_run_tool(name: &str) -> bool {
+    name == TOOL || name == GREENLIFT_TOOL
+}
 
 fn examine(_parsed: &Parsed) -> Option<Finding> {
     None

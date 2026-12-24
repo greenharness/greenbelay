@@ -1743,8 +1743,8 @@ edit, agent, lsp, web, mcp, other-tool, unmatched), apart from subagents,
 beside the token usage the transcripts report, by model. Bash results are
 also broken down by command family (the program, plus the subcommand for
 git, gh, kubectl, cargo, npm, pnpm, docker, brew, greenbelay, greengate,
-relais and amont), for the main conversation and for subagents. Bash file
-dumps (`cat`, `sed -n`, `head`, `tail`, read as `whole-file-dump` reads
+greenlift, relais and amont), for the main conversation and for subagents. Bash
+file dumps (`cat`, `sed -n`, `head`, `tail`, read as `whole-file-dump` reads
 them) are broken down by class: one or many whole files, one or many
 windows, or mixed, marked `(mixed output)` when another clause also prints,
 with the results over 8 KiB, those with long lines (average over 400 B),
