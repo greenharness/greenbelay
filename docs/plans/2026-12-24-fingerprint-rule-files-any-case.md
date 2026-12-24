@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/oaken-skiff-fingerprint-root-rule-files-whatever-their-case
 repos: [greenbelay]
 adrs: []
@@ -64,7 +64,7 @@ again, once.
 
 ## Phases
 
-- [ ] Phase 1 — the match, its tests, the list in the doc (both places), in the module header and in the `rules_other_fingerprint` comment, and the release note (the new names, the any-case match, and who is asked for a review again, once): `crates/greenbelay-process/src/implementation_review.rs`, `docs/implementation-review.md`, `CHANGELOG.md`
+- [x] Phase 1 — the match, its tests, the list in the doc (both places), in the module header and in the `rules_other_fingerprint` comment, and the release note (the new names, the any-case match, and who is asked for a review again, once): `crates/greenbelay-process/src/implementation_review.rs`, `docs/implementation-review.md`, `CHANGELOG.md`
 
 ## Verification
 
@@ -82,6 +82,26 @@ again, once.
   `CLAUDE.local.md`.
 - Both tests fail on the old match.
 - `cargo test -p greenbelay-process`: the other tests still pass.
+
+## Observed
+
+| input | expected | actual |
+| --- | --- | --- |
+| `-- root_instruction_files`, old match put back | 2 fail | exit 101, 2 failed, both on `claude.md` |
+| the same, new match | 2 pass | exit 0, 2 passed |
+| whole suite, `amont run --stamp pre-commit-cargo-test` in the relais run | pass | first pass cut at its 20 min limit under load, no test failed; the retry passed, stamped |
+| rules sha of this repository, 6.38.0 binary and this build | equal | `4fce976edd9b` from both |
+
+## Decision log
+
+- decided-by: agent (ADR-0080): `.adr/` and `.claude/` match in any case too, and `AGENTS.override.md` counts; the ticket names neither.
+- relais run-6635a90832ef4-17680 (sonnet), accepted on attempt 1; a missing blank line in the changelog fixed by hand.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes; one finding, this plan not closed, fixed here (84k tokens, 25 s). Candidate ruled fine.
+- backend (sonnet): approve, no finding (72k tokens, 47 s).
+- lang:rust (sonnet): approve, no finding (51k tokens, 17 s).
 
 ## Full reviews (reference)
 
