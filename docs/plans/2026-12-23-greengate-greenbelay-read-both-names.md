@@ -26,3 +26,12 @@ Pointer: the plan is in relais. This repository's slice: phase 2, then its relea
   (`guidance.generated-block-rides-the-change`).
 - The plan-root locator also finds a renamed checkout, so `canonical:
   relais:<path>` resolves after the rename.
+- decided-by: agent (ADR-0080): a `greenlift` checkout under the plan root wins
+  over a configured `plan-review.relais.path`, as "greenlift wins" says; no
+  machine sets that key.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes, read errors, `canonical:`, decision line fixed; Delta found one test gap, fixed; confirming Delta approve. 166k+49k+47k.
+- backend (sonnet): approve-with-changes ×3; `.git` lookup and read errors fixed; deliberate: configured path outranked (above). 97k+29k+27k.
+- lang:rust (sonnet): approve-with-changes, enum and helper fixed; Delta approve. 69k+17k.
