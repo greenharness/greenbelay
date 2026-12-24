@@ -740,12 +740,15 @@ fn start(options: &Options) -> Outcome {
     });
     let mut stopped: Option<&str> = None;
     if options.bootstrap {
-        let (steps, how, file) = bootstrap_steps(&path);
+        let (steps, how) = match bootstrap_steps(&path) {
+            Bootstrap::Run(steps, how) => (steps, how),
+            Bootstrap::Unreadable(why) => {
+                say(&format!("{why}; run it by hand, or fix the table"));
+                stopped = Some("setup unreadable");
+                (Vec::new(), "declared but unreadable")
+            }
+        };
         facts["bootstrap"] = json!(how);
-        if how == "declared but unreadable" {
-            say(&format!("{file} declares a setup this verb cannot read (one-line `argv = [\"...\"]` only); run it by hand, or fix the table"));
-            stopped = Some("setup unreadable");
-        }
         for argv in steps {
             say(&format!("bootstrap: {}", argv.join(" ")));
             let ok = run_setup(&path, &argv);
@@ -902,28 +905,33 @@ fn interrupted(repo: &Path, path: &Path, branch: &str, base: &str, name: &str) -
     )
 }
 
-/// The bootstrap argv list, where it came from, and the toml file looked at:
-/// the default profile setup of `greenlift.toml`, or of `relais.toml` when
-/// there is no `greenlift.toml`; else the lockfiles present (`detected`), else
-/// nothing.
-fn bootstrap_steps(path: &Path) -> (Vec<Vec<String>>, &'static str, &'static str) {
-    let mut file = "greenlift.toml";
-    let text = match std::fs::read_to_string(path.join(file)) {
-        Ok(text) => Some(text),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            file = "relais.toml";
-            std::fs::read_to_string(path.join(file)).ok()
-        }
-        Err(_) => return (Vec::new(), "declared but unreadable", file),
-    };
-    if let Some(text) = text {
+/// Where the bootstrap came from, or why the declared one cannot be run.
+enum Bootstrap {
+    Run(Vec<Vec<String>>, &'static str),
+    /// A toml file that is there and cannot be run as declared.
+    Unreadable(String),
+}
+
+/// The bootstrap argv list: the default profile setup of `greenlift.toml`, or
+/// of `relais.toml` when there is no `greenlift.toml`; else the lockfiles
+/// present (`detected`), else nothing. Only an absent file moves on.
+fn bootstrap_steps(path: &Path) -> Bootstrap {
+    for file in ["greenlift.toml", "relais.toml"] {
+        let text = match std::fs::read_to_string(path.join(file)) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Bootstrap::Unreadable(format!("cannot read {file}: {error}")),
+        };
         let (declared, unreadable) = declared_setup(&text);
         if unreadable {
-            return (Vec::new(), "declared but unreadable", file);
+            return Bootstrap::Unreadable(format!(
+                "{file} declares a setup this verb cannot read (one-line `argv = [\"...\"]` only)"
+            ));
         }
         if !declared.is_empty() {
-            return (declared, "declared", file);
+            return Bootstrap::Run(declared, "declared");
         }
+        break;
     }
     const TABLE: [(&str, &[&str]); 6] = [
         ("pnpm-lock.yaml", &["pnpm", "install", "--frozen-lockfile"]),
@@ -939,7 +947,7 @@ fn bootstrap_steps(path: &Path) -> (Vec<Vec<String>>, &'static str, &'static str
         .map(|(_, argv)| argv.iter().map(|s| (*s).to_string()).collect())
         .collect();
     let how = if steps.is_empty() { "none" } else { "detected" };
-    (steps, how, file)
+    Bootstrap::Run(steps, how)
 }
 
 /// The `argv` of each `[[verification.profiles.default.setup]]` table, and

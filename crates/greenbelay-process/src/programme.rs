@@ -18,6 +18,7 @@ use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 use crate::repo_read::{checkout_names, first_plan, git};
+use greenbelay_guard::plan_root::{directory_names, same_repository};
 
 /// Why a programme ticket does not cover a push, and what to do about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -200,24 +201,6 @@ fn valid_key_part(part: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
         && part != "."
         && part != ".."
-}
-
-/// The two names of one repository, the one that wins first.
-const RENAMED: [&str; 2] = ["greenlift", "relais"];
-
-/// Whether two names are one repository's.
-fn same_repository(a: &str, b: &str) -> bool {
-    a == b || (RENAMED.contains(&a) && RENAMED.contains(&b))
-}
-
-/// The directory names a map repository may be checked out under, in the
-/// order they are tried.
-fn directory_names(map_repo: &str) -> Vec<&str> {
-    if RENAMED.contains(&map_repo) {
-        RENAMED.to_vec()
-    } else {
-        vec![map_repo]
-    }
 }
 
 /// `<map-repo>:<slug>/<id>`, each part valid.
@@ -584,7 +567,7 @@ pub(crate) fn programme_of(repo: &Path, commit: &str) -> Result<Option<Pass>, Ca
                 }
             }
         }
-        match tried.iter().find(|d| d.is_dir()) {
+        match tried.iter().find(|d| d.join(".git").exists()) {
             Some(d) => d.clone(),
             None => {
                 let paths: Vec<String> = tried.iter().map(|d| d.display().to_string()).collect();

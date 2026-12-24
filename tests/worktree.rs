@@ -237,7 +237,7 @@ fn an_unreadable_greenlift_toml_is_named_and_does_not_fall_back() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(code(&out), 1, "{err}");
     assert_eq!(json(&out)["reason"], "setup unreadable");
-    assert!(err.contains("greenlift.toml declares a setup"), "{err}");
+    assert!(err.contains("cannot read greenlift.toml:"), "{err}");
 }
 
 #[test]
@@ -659,6 +659,19 @@ fn a_setup_table_start_cannot_read_stops_instead_of_guessing() {
     let out = world.start("t1", "feat/u", &[]);
     assert_eq!(code(&out), 1, "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(json(&out)["reason"], "setup unreadable");
+}
+
+#[test]
+fn an_unreadable_relais_toml_is_named_and_not_skipped() {
+    let world = World::new("rl-unreadable");
+    // A directory: present, and not readable as a file.
+    std::fs::create_dir(world.repo.join("relais.toml")).unwrap();
+    commit_file(&world.repo, "relais.toml/keep", "x");
+    git(&world.repo, &["push", "-q", "origin", "main"]);
+    let out = world.start("t1", "feat/u", &[]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(code(&out), 1, "{err}");
+    assert!(err.contains("cannot read relais.toml:"), "{err}");
 }
 
 #[test]

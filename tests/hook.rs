@@ -4819,6 +4819,7 @@ fn relais_run_forks_advises_the_same_on_the_greenlift_tool() {
     let reply = send_with_global_err(&payload.to_string(), "");
     forks_expect_primary(&reply, cwd);
     assert!(forks_row("rfgreen1", "relais run primary auto"));
+    let _ = std::fs::remove_dir_all(&repo.root); // temp-dir cleanup: a leftover dir only costs disk, and forks_repo starts from a fresh name
 }
 
 #[test]

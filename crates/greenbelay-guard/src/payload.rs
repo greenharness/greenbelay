@@ -694,10 +694,7 @@ pub fn parse(raw: &str) -> Event {
         Some("PreToolUse")
             if v.get("tool_name")
                 .and_then(|x| x.as_str())
-                .is_some_and(|name| {
-                    name == crate::rules::relais_run_forks::TOOL
-                        || name == crate::rules::relais_run_forks::GREENLIFT_TOOL
-                }) =>
+                .is_some_and(crate::rules::relais_run_forks::is_run_tool) =>
         {
             let input = v.get("tool_input");
             let field = |key: &str| {
