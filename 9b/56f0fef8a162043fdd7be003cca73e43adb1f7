@@ -1,0 +1,18 @@
+greengate-provenance-v1
+commit ab8ea0416a40320a56d200804195d51af44e0f6c
+tree 9b56f0fef8a162043fdd7be003cca73e43adb1f7
+canon acdacbcafc23b63f929b5cb07dd748366ebf0e8e
+patch 85ce0ac2999cc2b58178edd3622402fe9b476ff7
+plan docs/plans/2026-12-24-fingerprint-rule-files-any-case.md 3556ece9f89567bea90e00b687c8cfebc1aaddaf7337e6c9460a5c3346e08287
+review reviewed d6589e0ed43e61f7b7b86a55477fb6b6e9ca48c49761d6fbebc717a99b357fd2
+code-review backend reviewed d6589e0ed43e61f7b7b86a55477fb6b6e9ca48c49761d6fbebc717a99b357fd2
+code-review lang:rust reviewed d6589e0ed43e61f7b7b86a55477fb6b6e9ca48c49761d6fbebc717a99b357fd2
+preview not-required
+producer greenbelay 6.38.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABA3+H7C4e5l3DxkUX2M24CQK4sZkUEwTye5/6BaMZhbK
+xCXY1FgSq4WZpo1bMDd/p64+oxi+IM7eIOw6ka2INzDw==
+-----END SSH SIGNATURE-----
