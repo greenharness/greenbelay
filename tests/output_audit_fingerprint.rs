@@ -492,3 +492,146 @@ fn a_full_stdout_keeps_the_notice_without_the_complete_claim() {
     assert!(err.contains("cannot write the audit"), "{err}");
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
+
+/// How long a step of the mid-run test may block before it fails.
+#[cfg(unix)]
+const STEP: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The binary under test, killed and reaped if the test unwinds before it
+/// exits: `Child` does not kill on drop, and a binary left blocked on a FIFO
+/// would outlive the test.
+#[cfg(unix)]
+struct Running(Option<std::process::Child>);
+
+#[cfg(unix)]
+impl Running {
+    fn child(&mut self) -> &mut std::process::Child {
+        self.0.as_mut().expect("the binary is still owned")
+    }
+
+    /// Waits for the binary's exit and output, taking it out of the guard.
+    fn output(&mut self) -> Output {
+        let child = self.0.take().expect("the binary is still owned");
+        child.wait_with_output().unwrap()
+    }
+
+    /// Kills the binary and fails with its stderr: a step blocked past
+    /// [`STEP`].
+    fn stuck(&mut self, what: &str) -> ! {
+        let _ = self.child().kill(); // it may have exited already
+        let out = self.output();
+        panic!("{what} within {STEP:?}; stderr: {}", stderr(&out));
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill(); // it may have exited already
+            let _ = child.wait(); // only reaps it: the test has already failed
+        }
+    }
+}
+
+/// Opens the FIFO `path` for writing, which blocks until the binary opens it
+/// for reading. The open runs on a thread so a binary that never reads it
+/// fails the test; the thread ends with the test process.
+#[cfg(unix)]
+fn open_fifo_for_write(path: &Path, running: &mut Running) -> std::fs::File {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let owned = path.to_path_buf();
+    std::thread::spawn(move || {
+        let opened = std::fs::OpenOptions::new().write(true).open(owned);
+        let _ = tx.send(opened); // the receiver is gone only once its deadline failed the test
+    });
+    match rx.recv_timeout(STEP) {
+        Ok(file) => file.unwrap(),
+        Err(_) => running.stuck(&format!("the binary did not read {}", path.display())),
+    }
+}
+
+/// The remedy of a damaged sidecar: from `to start a new baseline` to the
+/// end of its line.
+#[cfg(unix)]
+fn remedy_in(text: &str) -> String {
+    text.lines()
+        .find_map(|line| {
+            line.find("to start a new baseline")
+                .map(|at| line[at..].to_string())
+        })
+        .unwrap_or_else(|| panic!("no remedy in: {text}"))
+}
+
+/// The sidecar damaged while the binary runs, between the read that judges
+/// it before the audit and the read before the write: the write-time note
+/// gives the remedy the pre-run refusal gives (ticket frozen-moon). The
+/// sidecar is a symlink to FIFO `a`, which answers the first read with a
+/// good document; the link is moved to FIFO `b` before `a` closes, so the
+/// second read can only be `b`'s, and `b` answers it with `[]`.
+#[cfg(unix)]
+#[test]
+fn a_sidecar_damaged_during_the_run_gets_the_pre_run_remedy() {
+    use std::io::Write as _;
+    use std::os::unix::fs::FileTypeExt;
+    let dir = Dir::new("damage-late");
+    let transcripts = dir.0.join("transcripts");
+    let fp = dir.sidecar();
+    let fp_arg = fp.to_str().unwrap();
+
+    // A good document of this build's recipe.
+    let baseline = dir.run(&transcripts, &["--fingerprint", fp_arg]);
+    assert_eq!(baseline.status.code(), Some(0), "{}", stderr(&baseline));
+    let good = std::fs::read(&fp).unwrap();
+
+    // Damaged before the run: the remedy to compare with.
+    std::fs::write(&fp, "[]").unwrap();
+    let pre = dir.run(&transcripts, &["--fingerprint", fp_arg]);
+    assert_eq!(pre.status.code(), Some(1), "{}", stderr(&pre));
+    let pre_remedy = remedy_in(&stderr(&pre));
+
+    // Damaged during the run.
+    let (a, b) = (dir.0.join("a.fifo"), dir.0.join("b.fifo"));
+    for fifo in [&a, &b] {
+        let made = Command::new("mkfifo").arg(fifo).status().unwrap();
+        assert!(made.success(), "mkfifo {}", fifo.display());
+    }
+    std::fs::remove_file(&fp).unwrap();
+    std::os::unix::fs::symlink(&a, &fp).unwrap();
+    let mut running = Running(Some(
+        dir.command(&transcripts, &["--fingerprint", fp_arg])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    ));
+    let mut first = open_fifo_for_write(&a, &mut running);
+    first.write_all(&good).unwrap();
+    let next = dir.0.join("fp.next");
+    std::os::unix::fs::symlink(&b, &next).unwrap();
+    std::fs::rename(&next, &fp).unwrap();
+    drop(first); // EOF: the first read ends with the good document
+    let mut second = open_fifo_for_write(&b, &mut running);
+    second.write_all(b"[]").unwrap();
+    drop(second);
+    let started = std::time::Instant::now();
+    while running.child().try_wait().unwrap().is_none() {
+        if started.elapsed() > STEP {
+            running.stuck("the binary did not exit");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let late = running.output();
+
+    let err = stderr(&late);
+    assert_eq!(late.status.code(), Some(1), "{err}");
+    assert!(!late.stdout.is_empty(), "the audit is printed");
+    assert!(err.contains("not recorded ("), "{err}");
+    assert!(err.contains("is not a JSON object"), "{err}");
+    assert!(err.contains("; the audit above is complete; "), "{err}");
+    assert_eq!(remedy_in(&err), pre_remedy);
+    // Nothing was written: a write goes through the link and would put a
+    // regular file over `b`.
+    assert_eq!(std::fs::read_link(&fp).unwrap(), b);
+    assert!(std::fs::symlink_metadata(&b).unwrap().file_type().is_fifo());
+}
