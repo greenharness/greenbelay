@@ -83,6 +83,8 @@ Reached when no ticket here is open.
   nothing, and a stalled release is [t47](t47-release-reruns-unacquired-macos.md) (#492).
 
 ## Handoff
+2026-12-25: filed sienna-garnet (`worktree start` never probes a vendored pack: `pack_probe` looks for a root `greentopo.pack`, `afk`), found while closing #540, whose t63 to t66 were filed again on main and are closed there. Its t67 (should start refresh the pack) is not refiled: decisions' t02 audit already keeps the pack check a probe. Nothing in Not yet specified or Out of scope changed.
+
 2026-12-25: filed mystic-rudder (afk, greenbelay: warn on an unbraced `$name:` followed by a letter in Bash commands), from homelab an-t200's Resolution (PR 1811): zsh read `$NS:flux-…` as modifiers. First filed as t58 on #511, an id since taken by another ticket, so it is refiled under a forge-held id. Nothing in Not yet specified or Out of scope changed.
 
 2026-12-24: frozen-moon closed (#651): an integration test in `tests/output_audit_fingerprint.rs` (unix only) damages the sidecar while the binary runs, so the write-time remedy line equals the pre-run one; the unit test alone was not enough. Filed nothing: the session reported no leftovers. Nothing in Not yet specified or Out of scope changed.
