@@ -71,6 +71,10 @@ Reached when no ticket here is open.
   curly quotes): `Ruling::contradicts_clause` drops a `violation` whose clause
   opens `none`/`n/a` followed by ` - …`, ` – …`, ` — …` or ` (…)`, and treats
   curly quotes like straight ones; `no` keeps its narrow form (#466).
+- [t40](t40-ruling-does-not-read-stdin.md): a `fine` clause is dropped only
+  for the reviewer's own non-reading (`not read` first, or `did not read`,
+  `didn't read`, `have not read`, `haven't read`); `does not read stdin` is
+  kept, and the local corpus holds no such `fine` record (#470).
 
 - [t43](t43-rollup-same-second-watermark.md): the roll-up's `E <ts> <digests>`
   line names the records folded at the watermark second, so a record in a
