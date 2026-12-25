@@ -15,6 +15,7 @@ From t89 (PR #598). Four signal tests in `tests/worktree.rs` failed in a queued 
 
 - `tests/worktree.rs`: the signal tests, starting near line 799 (the helper that sends `signal` to a child) and the named tests at lines 1025 and 1037 (`a_sigint_during_start_fetch_stops_the_group_and_dies_by_the_signal`, `a_sigint_during_finish_fetch_stops_the_group_and_dies_by_the_signal`). The other two failing tests are in the same signal group; list them from the test names in the file.
 - The failure output of a full `cargo test --workspace` run in the background, if one is kept; otherwise reproduce it by running the workspace tests in the background the same way.
+- The likely cause, from ornery-bluff (PR #644): the tests fail when the background run ignores SIGINT, since a child inherits the ignored disposition. The candidate fix resets SIGINT to the default before exec, as `tests/review_brief.rs` does.
 
 ## Answer looks like
 
