@@ -87,6 +87,8 @@ Reached when no ticket here is open.
   nothing, and a stalled release is [t47](t47-release-reruns-unacquired-macos.md) (#492).
 
 ## Handoff
+2026-12-26: landed the stranded t57 fold (#529), rebased onto main; its unallocated t60 was renamed spare-marmot (hitl: re-run two greentopo checks by a person). Nothing in Not yet specified or Out of scope changed beyond that fold.
+
 2026-12-25: filed sienna-garnet (`worktree start` never probes a vendored pack: `pack_probe` looks for a root `greentopo.pack`, `afk`), found while closing #540, whose t63 to t66 were filed again on main and are closed there. Its t67 (should start refresh the pack) is not refiled: decisions' t02 audit already keeps the pack check a probe. Nothing in Not yet specified or Out of scope changed.
 
 2026-12-25: filed mystic-rudder (afk, greenbelay: warn on an unbraced `$name:` followed by a letter in Bash commands), from homelab an-t200's Resolution (PR 1811): zsh read `$NS:flux-…` as modifiers. First filed as t58 on #511, an id since taken by another ticket, so it is refiled under a forge-held id. Nothing in Not yet specified or Out of scope changed.
@@ -151,7 +153,7 @@ Reached when no ticket here is open.
 
 2026-12-15: t58 closed (#528): `plan-apply` and `implementation-review record` take the ledger lock through `lock_ledger` within the same 30 s bound, and the lock holder writes its pid to `outcomes.jsonl.lock.holder`. Filed t61 (the held-lock tests hang rather than fail if the bound is reverted, the reviewer note #528 carried) and t62 (the `greensummit/push-gate` status never posted on #528; it merged on its 10 checks). Nothing in Not yet specified or Out of scope changed.
 
-2026-12-15: t57 closed (#526): `review-brief` never embeds a rule's body; the cut at "validated by" came from the hand-pasted `interface-review` prompt, not from greenbelay. Filed t60 (hitl: re-run two greentopo checks the implementation review asked a person to run). Recorded in Not yet specified: whether the cut recurs. Nothing in Out of scope changed.
+2026-12-15: t57 closed (#526): `review-brief` never embeds a rule's body; the cut at "validated by" came from the hand-pasted `interface-review` prompt, not from greenbelay. Filed spare-marmot (hitl: re-run two greentopo checks the implementation review asked a person to run). Recorded in Not yet specified: whether the cut recurs. Nothing in Out of scope changed.
 
 2026-12-15: t53 closed (#520): `plan-review record` takes the ledger lock within a bound and exits 1 naming the holder. Filed t58 (the same bound for `plan_apply` and `implementation-review record`), the follow-up its Resolution left unfiled. Nothing in Not yet specified or Out of scope changed.
 
