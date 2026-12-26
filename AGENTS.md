@@ -87,6 +87,7 @@ message it asks for, or change what it asks for — `greengate setup`, or
 Commit and push run no test suite here: `greengate.conf` skips
 `cargo-test` (decisions ADR-0100). Run the tests that cover your change
 while you work, for example `cargo test -p <crate>` or
-`cargo test --workspace --all-features <filter>`. CI runs the full
-`cargo test --workspace --all-features` on every pull request, and a pull
-request merges only once that is green.
+`cargo test --workspace --all-features <filter>`. A pull request's CI only
+verifies the push gate's note (`greensummit/push-gate`, its green); the full
+suite runs on three platforms on each push to main, which posts
+`greensummit/main-tests`.
