@@ -87,6 +87,8 @@ Reached when no ticket here is open.
   nothing, and a stalled release is [t47](t47-release-reruns-unacquired-macos.md) (#492).
 
 ## Handoff
+2026-12-26: landed the stranded t57 fold (#529), rebased onto main; its unallocated t60 was renamed spare-marmot (afk: re-run two read-only greentopo checks). Nothing in Not yet specified or Out of scope changed beyond that fold.
+
 2026-12-25: filed sienna-garnet (`worktree start` never probes a vendored pack: `pack_probe` looks for a root `greentopo.pack`, `afk`), found while closing #540, whose t63 to t66 were filed again on main and are closed there. Its t67 (should start refresh the pack) is not refiled: decisions' t02 audit already keeps the pack check a probe. Nothing in Not yet specified or Out of scope changed.
 
 2026-12-25: filed mystic-rudder (afk, greenbelay: warn on an unbraced `$name:` followed by a letter in Bash commands), from homelab an-t200's Resolution (PR 1811): zsh read `$NS:flux-…` as modifiers. First filed as t58 on #511, an id since taken by another ticket, so it is refiled under a forge-held id. Nothing in Not yet specified or Out of scope changed.
@@ -150,6 +152,8 @@ Reached when no ticket here is open.
 2026-12-16: t31 closed (#531): from 2026-12-09 to 2026-12-16, 434 drift advices carried 15 listed paths and 749 counted changes (529 plugin refresh, 220 branch or greengate keys); no write fell outside the cut keys, so a live plugin refresh and greengate change only the cut keys. Filed nothing: the Resolution names no follow-up, and its approximate counts are a caveat on the answer, not an open question. Nothing in Not yet specified or Out of scope changed.
 
 2026-12-15: t58 closed (#528): `plan-apply` and `implementation-review record` take the ledger lock through `lock_ledger` within the same 30 s bound, and the lock holder writes its pid to `outcomes.jsonl.lock.holder`. Filed t61 (the held-lock tests hang rather than fail if the bound is reverted, the reviewer note #528 carried) and t62 (the `greensummit/push-gate` status never posted on #528; it merged on its 10 checks). Nothing in Not yet specified or Out of scope changed.
+
+2026-12-15: t57 closed (#526): `review-brief` never embeds the body of `design-system.every-measure-is-a-token`, only its statement; the cut at "validated by" came from the hand-pasted `interface-review` prompt, not from greenbelay. Filed spare-marmot (afk: re-run the two greentopo checks the implementation review asked for). Recorded in Not yet specified: whether the cut recurs. Nothing in Out of scope changed.
 
 2026-12-15: t53 closed (#520): `plan-review record` takes the ledger lock within a bound and exits 1 naming the holder. Filed t58 (the same bound for `plan_apply` and `implementation-review record`), the follow-up its Resolution left unfiled. Nothing in Not yet specified or Out of scope changed.
 
@@ -236,6 +240,9 @@ exit 75 and on a heavy `now` run), from greengate host-slot-admission t41.
 
 - Whether the resume check should also read `implement <plan> in <repo>`
   prompts, and which record a plan maps to.
+- Whether the `interface-review` cut of `design-system.every-measure-is-a-token`
+  recurs. If it does, the exact text pasted into that agent's prompt is the
+  evidence to capture: greenbelay does not produce that text (t57).
 
 ## Out of scope
 
