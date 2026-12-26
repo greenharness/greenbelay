@@ -87,6 +87,7 @@ Reached when no ticket here is open.
   nothing, and a stalled release is [t47](t47-release-reruns-unacquired-macos.md) (#492).
 
 ## Handoff
+2026-12-26: sable-puzzle closed (#658): keep both ADR-0118 carries; records-moved held 15 pushes, rules-moved 0, over 3.3 live days. Filed dear-plains (a regenerated `HEADS.md` blocks the rules-moved carry, `afk`) and dulcet-book (recount rules-moved a week after that fix, blocked by dear-plains, `afk`). Nothing in Not yet specified or Out of scope changed.
 2026-12-26: landed the stranded t57 fold (#529), rebased onto main; its unallocated t60 was renamed spare-marmot (afk: re-run two read-only greentopo checks). Nothing in Not yet specified or Out of scope changed beyond that fold.
 
 2026-12-25: filed sienna-garnet (`worktree start` never probes a vendored pack: `pack_probe` looks for a root `greentopo.pack`, `afk`), found while closing #540, whose t63 to t66 were filed again on main and are closed there. Its t67 (should start refresh the pack) is not refiled: decisions' t02 audit already keeps the pack check a probe. Nothing in Not yet specified or Out of scope changed.
