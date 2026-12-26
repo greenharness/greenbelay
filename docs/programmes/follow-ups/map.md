@@ -151,6 +151,8 @@ Reached when no ticket here is open.
 
 2026-12-16: t31 closed (#531): from 2026-12-09 to 2026-12-16, 434 drift advices carried 15 listed paths and 749 counted changes (529 plugin refresh, 220 branch or greengate keys); no write fell outside the cut keys, so a live plugin refresh and greengate change only the cut keys. Filed nothing: the Resolution names no follow-up, and its approximate counts are a caveat on the answer, not an open question. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-17: filed t63 (`secret-read` misses a secret that a cluster command prints: a pod env listing, `kubectl get secret -o yaml`, `vault token lookup` without `-accessor`). It comes from homelab an-t257, which rotated a token that such a listing printed. Nothing in Not yet specified or Out of scope changed.
+
 2026-12-15: t58 closed (#528): `plan-apply` and `implementation-review record` take the ledger lock through `lock_ledger` within the same 30 s bound, and the lock holder writes its pid to `outcomes.jsonl.lock.holder`. Filed t61 (the held-lock tests hang rather than fail if the bound is reverted, the reviewer note #528 carried) and t62 (the `greensummit/push-gate` status never posted on #528; it merged on its 10 checks). Nothing in Not yet specified or Out of scope changed.
 
 2026-12-15: t57 closed (#526): `review-brief` never embeds the body of `design-system.every-measure-is-a-token`, only its statement; the cut at "validated by" came from the hand-pasted `interface-review` prompt, not from greenbelay. Filed spare-marmot (afk: re-run the two greentopo checks the implementation review asked for). Recorded in Not yet specified: whether the cut recurs. Nothing in Out of scope changed.
