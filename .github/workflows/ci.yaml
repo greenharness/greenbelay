@@ -476,7 +476,7 @@ jobs:
           git config --global init.defaultBranch main
       # The command of the gate whose signature skips it, which `greengate
       # tree-parity` compares: no `--locked` here, job `msrv` holds the
-      # lockfile and is never skipped.
+      # lockfile and no attestation skips it.
       - if: ${{ needs.mode.outputs.mode != 'rnd' && !contains(fromJSON(steps.attest.outputs.gates), 'pre-push-cargo-test') }}
         run: cargo test --workspace --all-features
       # rnd: the only run of this suite, so no attestation skips it; every
