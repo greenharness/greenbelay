@@ -157,6 +157,12 @@ Reached when no ticket here is open.
 
 2026-12-15: t53 closed (#520): `plan-review record` takes the ledger lock within a bound and exits 1 naming the holder. Filed t58 (the same bound for `plan_apply` and `implementation-review record`), the follow-up its Resolution left unfiled. Nothing in Not yet specified or Out of scope changed.
 
+2026-12-14: t50 closed (#513): an own-process integration test
+(`crates/greenbelay-guard/tests/marker_cache.rs`) fails when either
+`marker_changed()` pair in `migrate::run` is removed. Nothing filed: removing
+one call of a pair stays unobservable, the accepted residue its Resolution
+records (as t43's). Nothing in Not yet specified or Out of scope changed.
+
 2026-12-14: t47 closed (#506): a `Release rerun` workflow reruns a Release run's failed jobs once when every failed job was never given a runner; a real failure is never rerun. Filed t54 (a `workflow_dispatch` dry run), t55 (a `concurrency` key on the run id) and t56 (check the workflow's first real stalled release), the three carried or unchecked items in its Resolution. Nothing in Not yet specified or Out of scope changed.
 
 2026-12-14: filed t53 (`plan-review record` hung on a contended ledger and
