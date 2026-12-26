@@ -76,6 +76,11 @@ Reached when no ticket here is open.
   `didn't read`, `have not read`, `haven't read`); `does not read stdin` is
   kept, and the local corpus holds no such `fine` record (#470).
 
+- [t52](t52-fixed-rows-in-reports.md): the weekly roll-up and the `harness.fire`
+  beacon count `fixed` and `fix-dropped` (beacon verdict `warn`, schema
+  unchanged); the 14-day measures read the roll-up's fields, not the beacon
+  (#517); the receiver check is [t58](t58-fixed-beacon-first-real-fire.md).
+
 - [t43](t43-rollup-same-second-watermark.md): the roll-up's `E <ts> <digests>`
   line names the records folded at the watermark second, so a record in a
   split second counts once across a rotation; the cap's silent truncation is
@@ -158,6 +163,8 @@ Reached when no ticket here is open.
 2026-12-15: t53 closed (#520): `plan-review record` takes the ledger lock within a bound and exits 1 naming the holder. Filed t58 (the same bound for `plan_apply` and `implementation-review record`), the follow-up its Resolution left unfiled. Nothing in Not yet specified or Out of scope changed.
 
 2026-12-14: t47 closed (#506): a `Release rerun` workflow reruns a Release run's failed jobs once when every failed job was never given a runner; a real failure is never rerun. Filed t54 (a `workflow_dispatch` dry run), t55 (a `concurrency` key on the run id) and t56 (check the workflow's first real stalled release), the three carried or unchecked items in its Resolution. Nothing in Not yet specified or Out of scope changed.
+
+2026-12-14: t52 closed (#517): the roll-up and the beacon count `fixed` rows. Filed t58 (check one `fixed` call at the receiver after release), the carried item in its Resolution. Not filed: a `fix` beacon verdict, a receiver change the Resolution leaves unmade. Nothing in Not yet specified or Out of scope changed.
 
 2026-12-14: filed t53 (`plan-review record` hung on a contended ledger and
 left a review's findings unrecorded), from skills t10's closure (its session killed
