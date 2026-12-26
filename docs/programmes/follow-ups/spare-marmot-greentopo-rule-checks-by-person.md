@@ -1,6 +1,6 @@
 +++
 type = "task"
-mode = "hitl"
+mode = "afk"
 status = "open"
 blocked_by = []
 repos = ["greenbelay"]
@@ -12,13 +12,16 @@ repos = ["greenbelay"]
 t57 (#526) found that `review-brief` embeds the rule
 `design-system.every-measure-is-a-token` only as its one-line statement, never
 its body. Two facts behind that were checked only in cluster-vision, by the
-session, and the implementation review asked a person to re-run them. Do both
-hold on a second machine or checkout?
+session, and the implementation review asked for them to be re-run. Do both
+hold on a second machine or checkout? Both are read-only commands, so an agent
+runs them (`work.person-decisions`).
 
 ## Look at
 
-Checklist for the person, run in a repository that has greentopo heads (the
-t57 session used cluster-vision):
+Checklist, run in a repository whose `greentopo rules --all` lists
+`design-system.every-measure-is-a-token`, such as cluster-vision (the t57
+session used it). A listing without the rule is the wrong repository, not a
+mismatch:
 
 1. `greentopo rules --level constraint`: the line for
    `design-system.every-measure-is-a-token` reads `constraint <id> <statement>`
