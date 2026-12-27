@@ -13,12 +13,18 @@ type World = {
   files: Map<string, string>
   env: Map<string, string>
   commands: string[]
+  runs: { command: string; args: string }[]
   submitted: string[]
   toasts: string[]
+  logged: string[]
   session: { id: string; draft: string }
+  // While set, a command run other than /clear waits for it: the host's queue.
+  held: Promise<void> | undefined
+  // While set, the UI log waits for it: a failure still being written.
+  uiLogHeld: Promise<void> | undefined
 }
 
-type Refusals = { clear?: true; submit?: true }
+type Refusals = { clear?: true; submit?: true; run?: true; stayAfterClear?: true }
 
 // What the engine does beneath the plugin: a clock the test moves, a file
 // system in memory, a /clear that ends the session and starts another.
@@ -29,9 +35,13 @@ function stage($test: Engine, on: On, refusals: Refusals = {}): World {
     files: new Map(),
     env: new Map([['HOME', '/home/person']]),
     commands: [],
+    runs: [],
     submitted: [],
     toasts: [],
+    logged: [],
     session: { id: sessions[0] ?? 's1', draft: '' },
+    held: undefined,
+    uiLogHeld: undefined,
   }
   on('turn.complete', (_, e) => ({ text: e.answer }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
@@ -41,20 +51,34 @@ function stage($test: Engine, on: On, refusals: Refusals = {}): World {
   on('session.cwd', () => ({ value: '/work/repo' }))
   on('env.get', (_, e) => ({ value: world.env.get(e.name) }))
   on('prompt.read', () => ({ value: { text: world.session.draft, cursor: 0 } }))
-  on('command.register', () => ({ value: { command: 'stay' } }))
+  on('command.register', () => {
+    if (refusals.stayAfterClear && world.session.id !== 's1') throw new Error('register refused')
+    return { value: { command: 'stay' } }
+  })
   on('ui.toast', (_, e) => {
     world.toasts.push(e.text)
     return { value: undefined }
   })
   on('ui.status', () => ({ value: undefined }))
+  on('ui.log', async (_, e) => {
+    world.logged.push(e.text)
+    if (world.uiLogHeld !== undefined) await world.uiLogHeld
+    return { value: undefined }
+  })
   on('fs.exists', (_, e) => ({ value: world.files.has(e.path) }))
   on('fs.read', (_, e) => ({ value: world.files.get(e.path) ?? '' }))
   on('fs.write', (_, e) => {
     world.files.set(e.path, e.text)
     return { value: undefined }
   })
-  on('command.run', { command: 'clear' }, async (_, e) => {
+  on('command.run', async (_, e) => {
     world.commands.push(e.command)
+    if (e.command !== 'clear') {
+      world.runs.push({ command: e.command, args: e.args })
+      if (world.held !== undefined) await world.held
+      if (refusals.run) throw new Error('command refused')
+      return { text: '' }
+    }
     if (refusals.clear) throw new Error('clear refused')
     const ended = world.session.id
     world.session.id = sessions[sessions.indexOf(ended) + 1] ?? 's9'
@@ -84,7 +108,7 @@ function answer($: Engine, text: string, extra: object = {}) {
   } as never)
 }
 
-function logLines(world: World, id: string): { event: string; cause?: string; session: string; cwd: string; prompt?: string; named?: unknown }[] {
+function logLines(world: World, id: string): { v?: number; event: string; cause?: string; session: string; cwd: string; prompt?: string; named?: unknown; successor?: string; failure?: { kind: string; detail?: string } }[] {
   const text = world.files.get(`${STATE_DIR}/clear-relay/${id}.jsonl`) ?? ''
   return text
     .split('\n')
@@ -520,4 +544,192 @@ test('no stateDir: an empty HOME falls through to USERPROFILE', { options: {} },
   world.env.set('USERPROFILE', '/users/person')
   await answer($, LINE)
   expect(logPaths(world)).toEqual(['/users/person/.local/state/greenbelay/clear-relay/s1.jsonl'])
+})
+
+const SLASH_PROMPT = "/loop Babysit the factory's ticket order"
+const SLASH_LINE = `safe to /clear; next: \`${SLASH_PROMPT}\``
+
+test('every line carries the log version', OPTIONS, async ($, on) => {
+  const world = stage($, on)
+  await answer($, LINE)
+  await world.clock.advance(COUNTDOWN_MS)
+  expect(logLines(world, 's1').map(l => l.v)).toEqual([1, 1, 1])
+})
+
+test('the clear and submit lines name the session the clear left behind', OPTIONS, async ($, on) => {
+  const world = stage($, on)
+  await answer($, LINE)
+  await world.clock.advance(COUNTDOWN_MS)
+  const [arm, clear, submit] = logLines(world, 's1')
+  expect(arm?.successor).toBeUndefined()
+  expect(clear?.successor).toBe('s2')
+  expect(submit?.successor).toBe('s2')
+})
+
+test('a slash prompt runs as its command after the clear, never as a submitted text', OPTIONS, async ($, on) => {
+  const world = stage($, on)
+  await answer($, SLASH_LINE)
+  await world.clock.advance(COUNTDOWN_MS)
+  expect(world.commands).toEqual(['clear', 'loop'])
+  expect(world.runs).toEqual([{ command: 'loop', args: "Babysit the factory's ticket order" }])
+  expect(world.submitted).toEqual([])
+  expect(events(world, 's1')).toEqual(['arm', 'clear', 'submit'])
+  expect(logLines(world, 's1')[2]).toMatchObject({ event: 'submit', named: null, successor: 's2' })
+})
+
+test('a bare slash prompt runs its command with no arguments', OPTIONS, async ($, on) => {
+  const world = stage($, on)
+  await answer($, 'safe to /clear; next: `/status`')
+  await world.clock.advance(COUNTDOWN_MS)
+  expect(world.runs).toEqual([{ command: 'status', args: '' }])
+})
+
+for (const name of ['clear', 'reset', 'new', 'exit', 'quit', 'resume', 'continue', 'login', 'logout']) {
+  test(`a /${name} prompt is never run by the relay`, OPTIONS, async ($, on) => {
+    const world = stage($, on)
+    await answer($, `safe to /clear; next: \`/${name} now\``)
+    await world.clock.advance(COUNTDOWN_MS)
+    expect(world.commands).toEqual(['clear'])
+    expect(events(world, 's1')).toEqual(['arm', 'clear', 'failure'])
+    expect(logLines(world, 's1')[2]).toMatchObject({
+      failure: { kind: 'submit-dropped', detail: `a /${name} prompt is never run by the relay` },
+      successor: 's2',
+    })
+  })
+}
+
+test('a refused command run is a failure naming the successor, also in the UI log', OPTIONS, async ($, on) => {
+  const world = stage($, on, { run: true })
+  await answer($, SLASH_LINE)
+  await world.clock.advance(COUNTDOWN_MS)
+  expect(events(world, 's1')).toEqual(['arm', 'clear', 'submit', 'failure'])
+  expect(logLines(world, 's1')[3]).toMatchObject({
+    failure: { kind: 'submit-dropped' },
+    prompt: SLASH_PROMPT,
+    successor: 's2',
+  })
+  expect(world.logged.at(-1)).toContain(SLASH_PROMPT)
+})
+
+test("a handoff that ends the command's own turn arms while the run is still pending", OPTIONS, async ($, on) => {
+  const world = stage($, on)
+  let release = () => {}
+  world.held = new Promise<void>(resolve => {
+    release = resolve
+  })
+  await answer($, SLASH_LINE)
+  await world.clock.advance(COUNTDOWN_MS)
+  expect(world.runs).toHaveLength(1)
+  await world.clock.advance(TWO_MINUTES_MS)
+  await answer($, LINE)
+  expect(events(world, 's2')).toEqual(['arm'])
+  release()
+})
+
+test('after a failure, the next turn settles the failed log once', OPTIONS, async ($, on) => {
+  const world = stage($, on, { submit: true })
+  await answer($, LINE)
+  await world.clock.advance(COUNTDOWN_MS)
+  expect(events(world, 's1')).toEqual(['arm', 'clear', 'failure'])
+  await $.turn.start({ text: 'pasted', turnId: 't2' })
+  await $.turn.start({ text: 'again', turnId: 't3' })
+  expect(events(world, 's1')).toEqual(['arm', 'clear', 'failure', 'disarm'])
+  expect(logLines(world, 's1')[3]).toMatchObject({ event: 'disarm', cause: 'moved-on' })
+})
+
+test('after a failure, a clear settles the failed log', OPTIONS, async ($, on) => {
+  const world = stage($, on, { submit: true })
+  await answer($, LINE)
+  await world.clock.advance(COUNTDOWN_MS)
+  await $.session.end({ reason: 'clear', sessionId: 's2', resume: { sessionId: 's2' } } as never)
+  expect(events(world, 's1')).toEqual(['arm', 'clear', 'failure', 'disarm'])
+})
+
+test('a failure before the clear is settled by the next turn too', OPTIONS, async ($, on) => {
+  const world = stage($, on, { clear: true })
+  await answer($, LINE)
+  await world.clock.advance(COUNTDOWN_MS)
+  await $.turn.start({ text: 'pasted', turnId: 't2' })
+  expect(events(world, 's1')).toEqual(['arm', 'failure', 'disarm'])
+})
+
+test('a refusal after the session moved on is written settled, and leaves the newer relay armed', OPTIONS, async ($, on) => {
+  const world = stage($, on, { run: true })
+  let release = () => {}
+  world.held = new Promise<void>(resolve => {
+    release = resolve
+  })
+  await answer($, SLASH_LINE)
+  await world.clock.advance(COUNTDOWN_MS)
+  await $.turn.start({ text: 'loop turn', turnId: 't2' })
+  await world.clock.advance(TWO_MINUTES_MS)
+  await answer($, LINE)
+  expect(events(world, 's2')).toEqual(['arm'])
+  release()
+  await world.clock.advance(0)
+  expect(events(world, 's1')).toEqual(['arm', 'clear', 'submit', 'failure', 'disarm'])
+  expect(logLines(world, 's1')[4]).toMatchObject({ event: 'disarm', cause: 'moved-on' })
+  await world.clock.advance(COUNTDOWN_MS)
+  expect(events(world, 's2')).toEqual(['arm', 'clear', 'submit'])
+})
+
+test('a refusal after a turn and a clear is written settled', OPTIONS, async ($, on) => {
+  const world = stage($, on, { run: true })
+  let release = () => {}
+  world.held = new Promise<void>(resolve => {
+    release = resolve
+  })
+  await answer($, SLASH_LINE)
+  await world.clock.advance(COUNTDOWN_MS)
+  await $.turn.start({ text: 'loop turn', turnId: 't2' })
+  await $.session.end({ reason: 'clear', sessionId: 's2', resume: { sessionId: 's2' } } as never)
+  release()
+  await world.clock.advance(0)
+  expect(events(world, 's1')).toEqual(['arm', 'clear', 'submit', 'failure', 'disarm'])
+})
+
+test("a late refusal never takes the place of a newer failure's settlement", OPTIONS, async ($, on) => {
+  const world = stage($, on, { run: true, submit: true })
+  let release = () => {}
+  world.held = new Promise<void>(resolve => {
+    release = resolve
+  })
+  await answer($, SLASH_LINE)
+  await world.clock.advance(COUNTDOWN_MS)
+  await $.turn.start({ text: 'loop turn', turnId: 't2' })
+  await world.clock.advance(TWO_MINUTES_MS)
+  await answer($, LINE)
+  await world.clock.advance(COUNTDOWN_MS)
+  expect(events(world, 's2')).toEqual(['arm', 'clear', 'failure'])
+
+  release()
+  await world.clock.advance(0)
+  expect(events(world, 's1')).toEqual(['arm', 'clear', 'submit', 'failure', 'disarm'])
+  expect(events(world, 's2')).toEqual(['arm', 'clear', 'failure'])
+
+  await $.turn.start({ text: 'pasted', turnId: 't3' })
+  expect(events(world, 's2')).toEqual(['arm', 'clear', 'failure', 'disarm'])
+})
+
+test('a /stay that cannot be declared after the clear names the successor', OPTIONS, async ($, on) => {
+  const world = stage($, on, { stayAfterClear: true })
+  await answer($, LINE)
+  await world.clock.advance(COUNTDOWN_MS)
+  const failure = logLines(world, 's1').find(l => l.event === 'failure')
+  expect(failure).toMatchObject({ failure: { kind: 'stay-unregistered' }, successor: 's2' })
+})
+
+test('a turn that starts while a failure is being written settles it at once', OPTIONS, async ($, on) => {
+  const world = stage($, on, { submit: true })
+  let release = () => {}
+  world.uiLogHeld = new Promise<void>(resolve => {
+    release = resolve
+  })
+  await answer($, LINE)
+  await world.clock.advance(COUNTDOWN_MS)
+  await $.turn.start({ text: 'pasted', turnId: 't2' })
+  release()
+  await world.clock.advance(0)
+  expect(events(world, 's1')).toEqual(['arm', 'clear', 'failure', 'disarm'])
+  expect(logLines(world, 's1')[3]).toMatchObject({ event: 'disarm', cause: 'moved-on' })
 })
