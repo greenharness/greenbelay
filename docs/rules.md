@@ -192,8 +192,10 @@ stem, one comma or spaces between them, and any other token making it `null`;
 `named` key. A prompt that is one slash command (`/loop …`) is run as that
 command after the clear instead of submitted as text, since the host submits no
 text that begins with `/`; its `submit` line records the dispatch, `named: null`,
-and a refusal of the run follows it as a `failure`. A `/clear`, `/reset` or
-`/new` prompt is never run: it would clear again.
+and a refusal of the run follows it as a `failure`. A `/clear`, `/reset`,
+`/new`, `/exit`, `/quit`, `/resume`, `/login` or `/logout` prompt is never run:
+each would clear, end or swap the session, or change who is signed in, with
+nobody watching.
 
 Every line carries `v: 1`, the log's format version: a change a reader would
 misread raises it, and relais reads the fields below only at a version it knows

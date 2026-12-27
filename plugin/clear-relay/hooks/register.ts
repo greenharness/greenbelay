@@ -30,8 +30,12 @@ const LOG_VERSION = 1
 // `$.command.run` instead.
 const SLASH = /^\/([A-Za-z0-9][\w:-]*)(?:\s+([\s\S]*))?$/
 
-// Commands that would clear the session again: never run from a relay.
-const CLEARING = new Set(['clear', 'reset', 'new'])
+/** A relay past its clear: the session it left behind is known. */
+type ClearedRelay = Relay & { successor: string }
+
+// Commands a relay never runs: each would clear the session again, end it,
+// swap it for another, or change who is signed in, with nobody watching.
+const REFUSED_COMMANDS = new Set(['clear', 'reset', 'new', 'exit', 'quit', 'resume', 'login', 'logout'])
 
 type State =
   | { kind: 'idle' }
@@ -90,7 +94,7 @@ type Named =
 /** One line of the relay's log. A failure carries the prompt, so it can be pasted from the log. */
 type LogEntry =
   | { event: 'arm' }
-  | { event: 'clear'; successor?: string }
+  | { event: 'clear'; successor: string }
   | { event: 'submit'; named: Named; successor?: string }
   | { event: 'disarm'; cause: DisarmCause }
   | { event: 'failure'; failure: RelayFailure; prompt: string; successor?: string }
@@ -269,23 +273,25 @@ async function reportNearMiss($: Engine, relayer: Relayer, reason: string): Prom
   await log($, relayer, relay, { event: 'near-miss', reason })
 }
 
+/** No countdown and no status line: the relay waits for the next handoff. */
+function goIdle($: Engine, relayer: Relayer): void {
+  relayer.state = { kind: 'idle' }
+  $.ui.status(undefined)
+}
+
 /**
- * Says and logs a relay whose prompt was not sent, and leaves its log to be
- * settled when the session moves on. `isLate`: the relay had already gone
- * idle (a slash command refused after its dispatch), so a newer state is left
- * as it is.
+ * Says and logs a relay whose prompt was not sent, touching no relay state.
+ * When the session already moved on since `movesSince` (a turn or a clear
+ * came while the failure was pending or being written), the log is settled at
+ * once; else the next turn or clear settles it.
  */
-async function fail(
+async function report(
   $: Engine,
   relayer: Relayer,
   relay: Relay,
   failure: RelayFailure,
-  isLate = false,
+  movesSince: number,
 ): Promise<void> {
-  if (!isLate) {
-    relayer.state = { kind: 'idle' }
-    $.ui.status(undefined)
-  }
   const file = await logFile($, relayer, relay.sessionId)
   const said = `clear-relay: ${describe(failure)}. Paste this to carry on (also in ${file}): ${relay.prompt}`
   $.ui.toast(said, { timeoutMs: FAILURE_TOAST_MS })
@@ -296,7 +302,20 @@ async function fail(
     prompt: relay.prompt,
     ...(relay.successor === undefined ? {} : { successor: relay.successor }),
   })
-  relayer.unsettled = { sessionId: relay.sessionId, cwd: relay.cwd }
+  const failed = { sessionId: relay.sessionId, cwd: relay.cwd }
+  // No await between the check and the slot: a move cannot slip between them.
+  if (relayer.moves !== movesSince) {
+    await log($, relayer, failed, { event: 'disarm', cause: 'moved-on' })
+    return
+  }
+  relayer.unsettled = failed
+}
+
+/** A failure while the relay still fires: it goes idle, then reports. */
+async function fail($: Engine, relayer: Relayer, relay: Relay, failure: RelayFailure): Promise<void> {
+  const movesSince = relayer.moves
+  goIdle($, relayer)
+  await report($, relayer, relay, failure, movesSince)
 }
 
 /** Appends `disarm` `moved-on` to the log of a failed relay, once. */
@@ -317,25 +336,24 @@ async function moved($: Engine, relayer: Relayer): Promise<void> {
  * Runs a slash prompt as its command. The host queues the run until the
  * session is idle and may resolve it only after the command's own turn, so
  * the relay goes idle and logs the dispatch first: that turn's handoff can
- * arm. A refusal that comes after the session moved on is logged settled at
- * once, and never touches the newer state.
+ * arm. A refusal reports against the moves counted at dispatch, so one that
+ * comes after the session moved on is logged settled at once, and it never
+ * touches the newer state or the slot of a newer failure.
  */
 async function runCommand(
   $: Engine,
   relayer: Relayer,
-  relay: Relay,
+  relay: ClearedRelay,
   name: string,
   args: string,
 ): Promise<void> {
-  relayer.state = { kind: 'idle' }
-  $.ui.status(undefined)
+  goIdle($, relayer)
   await log($, relayer, relay, { event: 'submit', named: null, successor: relay.successor })
   const movesAtDispatch = relayer.moves
   try {
     await $.command.run({ command: name, args })
   } catch (error) {
-    await fail($, relayer, relay, { kind: 'submit-dropped', detail: String(error) }, true)
-    if (relayer.moves !== movesAtDispatch) await settle($, relayer)
+    await report($, relayer, relay, { kind: 'submit-dropped', detail: String(error) }, movesAtDispatch)
   }
 }
 
@@ -359,6 +377,8 @@ async function fire($: Engine, relayer: Relayer): Promise<void> {
   if (relayer.state.kind !== 'armed') return
   const { relay } = relayer.state
   relayer.state = { kind: 'firing', relay }
+  // The relay as far as it got: past the clear, a failure names the successor.
+  let current: Relay = relay
 
   try {
     const box = await $.prompt.read()
@@ -384,31 +404,32 @@ async function fire($: Engine, relayer: Relayer): Promise<void> {
       await fail($, relayer, relay, { kind: 'clear-timeout' })
       return
     }
-    relay.successor = await $.session.id()
-    await log($, relayer, relay, { event: 'clear', successor: relay.successor })
-    await declareStay($, relayer, relay)
+    const cleared: ClearedRelay = { ...relay, successor: await $.session.id() }
+    current = cleared
+    relayer.state = { kind: 'firing', relay: cleared }
+    await log($, relayer, cleared, { event: 'clear', successor: cleared.successor })
+    await declareStay($, relayer, cleared)
 
-    const slash = SLASH.exec(relay.prompt)
+    const slash = SLASH.exec(cleared.prompt)
     if (slash?.[1] !== undefined) {
       const name = slash[1]
-      if (CLEARING.has(name)) {
-        await fail($, relayer, relay, { kind: 'submit-dropped', detail: `a /${name} prompt would clear again` })
+      if (REFUSED_COMMANDS.has(name)) {
+        await fail($, relayer, cleared, { kind: 'submit-dropped', detail: `a /${name} prompt is never run by the relay` })
         return
       }
-      await runCommand($, relayer, relay, name, slash[2] ?? '')
+      await runCommand($, relayer, cleared, name, slash[2] ?? '')
       return
     }
 
-    const submitted = await $.prompt.submit({ text: relay.prompt })
+    const submitted = await $.prompt.submit({ text: cleared.prompt })
     if (submitted.drop !== undefined) {
-      await fail($, relayer, relay, { kind: 'submit-dropped', detail: String(submitted.drop) })
+      await fail($, relayer, cleared, { kind: 'submit-dropped', detail: String(submitted.drop) })
       return
     }
-    relayer.state = { kind: 'idle' }
-    $.ui.status(undefined)
-    await log($, relayer, relay, { event: 'submit', named: namedWork(relay.prompt), successor: relay.successor })
+    goIdle($, relayer)
+    await log($, relayer, cleared, { event: 'submit', named: namedWork(cleared.prompt), successor: cleared.successor })
   } catch (error) {
-    await fail($, relayer, relay, { kind: 'threw', detail: String(error) })
+    await fail($, relayer, current, { kind: 'threw', detail: String(error) })
   }
 }
 
@@ -425,6 +446,7 @@ async function declareStay($: Engine, relayer: Relayer, relay: Relay): Promise<v
         event: 'failure',
         failure: { kind: 'stay-unregistered', detail: String(error) },
         prompt: relay.prompt,
+        ...(relay.successor === undefined ? {} : { successor: relay.successor }),
       }),
     )
 }
