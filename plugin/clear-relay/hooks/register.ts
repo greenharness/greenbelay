@@ -35,7 +35,7 @@ type ClearedRelay = Relay & { successor: string }
 
 // Commands a relay never runs: each would clear the session again, end it,
 // swap it for another, or change who is signed in, with nobody watching.
-const REFUSED_COMMANDS = new Set(['clear', 'reset', 'new', 'exit', 'quit', 'resume', 'login', 'logout'])
+const REFUSED_COMMANDS = new Set(['clear', 'reset', 'new', 'exit', 'quit', 'resume', 'continue', 'login', 'logout'])
 
 type State =
   | { kind: 'idle' }
@@ -95,7 +95,7 @@ type Named =
 type LogEntry =
   | { event: 'arm' }
   | { event: 'clear'; successor: string }
-  | { event: 'submit'; named: Named; successor?: string }
+  | { event: 'submit'; named: Named; successor: string }
   | { event: 'disarm'; cause: DisarmCause }
   | { event: 'failure'; failure: RelayFailure; prompt: string; successor?: string }
   | { event: 'near-miss'; reason: string }
@@ -348,8 +348,8 @@ async function runCommand(
   args: string,
 ): Promise<void> {
   goIdle($, relayer)
-  await log($, relayer, relay, { event: 'submit', named: null, successor: relay.successor })
   const movesAtDispatch = relayer.moves
+  await log($, relayer, relay, { event: 'submit', named: null, successor: relay.successor })
   try {
     await $.command.run({ command: name, args })
   } catch (error) {

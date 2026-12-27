@@ -20,6 +20,8 @@ type World = {
   session: { id: string; draft: string }
   // While set, a command run other than /clear waits for it: the host's queue.
   held: Promise<void> | undefined
+  // While set, the UI log waits for it: a failure still being written.
+  uiLogHeld: Promise<void> | undefined
 }
 
 type Refusals = { clear?: true; submit?: true; run?: true; stayAfterClear?: true }
@@ -39,6 +41,7 @@ function stage($test: Engine, on: On, refusals: Refusals = {}): World {
     logged: [],
     session: { id: sessions[0] ?? 's1', draft: '' },
     held: undefined,
+    uiLogHeld: undefined,
   }
   on('turn.complete', (_, e) => ({ text: e.answer }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
@@ -57,8 +60,9 @@ function stage($test: Engine, on: On, refusals: Refusals = {}): World {
     return { value: undefined }
   })
   on('ui.status', () => ({ value: undefined }))
-  on('ui.log', (_, e) => {
+  on('ui.log', async (_, e) => {
     world.logged.push(e.text)
+    if (world.uiLogHeld !== undefined) await world.uiLogHeld
     return { value: undefined }
   })
   on('fs.exists', (_, e) => ({ value: world.files.has(e.path) }))
@@ -580,7 +584,7 @@ test('a bare slash prompt runs its command with no arguments', OPTIONS, async ($
   expect(world.runs).toEqual([{ command: 'status', args: '' }])
 })
 
-for (const name of ['clear', 'reset', 'new', 'exit', 'quit', 'resume', 'login', 'logout']) {
+for (const name of ['clear', 'reset', 'new', 'exit', 'quit', 'resume', 'continue', 'login', 'logout']) {
   test(`a /${name} prompt is never run by the relay`, OPTIONS, async ($, on) => {
     const world = stage($, on)
     await answer($, `safe to /clear; next: \`/${name} now\``)
@@ -713,4 +717,19 @@ test('a /stay that cannot be declared after the clear names the successor', OPTI
   await world.clock.advance(COUNTDOWN_MS)
   const failure = logLines(world, 's1').find(l => l.event === 'failure')
   expect(failure).toMatchObject({ failure: { kind: 'stay-unregistered' }, successor: 's2' })
+})
+
+test('a turn that starts while a failure is being written settles it at once', OPTIONS, async ($, on) => {
+  const world = stage($, on, { submit: true })
+  let release = () => {}
+  world.uiLogHeld = new Promise<void>(resolve => {
+    release = resolve
+  })
+  await answer($, LINE)
+  await world.clock.advance(COUNTDOWN_MS)
+  await $.turn.start({ text: 'pasted', turnId: 't2' })
+  release()
+  await world.clock.advance(0)
+  expect(events(world, 's1')).toEqual(['arm', 'clear', 'failure', 'disarm'])
+  expect(logLines(world, 's1')[3]).toMatchObject({ event: 'disarm', cause: 'moved-on' })
 })

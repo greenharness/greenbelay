@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-minor: clear-relay 0.5.0 runs a handoff prompt that is one slash command (`/loop …`) as that command after the clear, where the host refused it as text; it never runs `/clear`, `/reset`, `/new`, `/exit`, `/quit`, `/resume`, `/login` or `/logout`. Its log lines carry `v: 1`, and the `clear`, `submit` and post-clear `failure` lines name the `successor` session, so the relais watch no longer takes a live cleared session for gone; a failed relay's log is settled by the next turn or clear (`disarm` `moved-on`), and every failure also goes to the UI log (follow-ups late-buckle).
+minor: clear-relay 0.5.0 runs a handoff prompt that is one slash command (`/loop …`) as that command after the clear, where the host refused it as text; it never runs `/clear`, `/reset`, `/new`, `/exit`, `/quit`, `/resume`, `/continue`, `/login` or `/logout`. Its log lines carry `v: 1`, and the `clear`, `submit` and post-clear `failure` lines name the `successor` session, so the relais watch no longer takes a live cleared session for gone; a failed relay's log is settled by the next turn or clear (`disarm` `moved-on`), and every failure also goes to the UI log (follow-ups late-buckle).
 
 patch: an implementation-review pass no longer carries over a change to a root `CLAUDE.local.md` or `AGENTS.override.md`, and the root rule files, `.adr/` and `.claude/` now match in any ASCII case (`claude.md`); a repository tracking such a file is asked for a review again, once (follow-ups oaken-skiff).
 

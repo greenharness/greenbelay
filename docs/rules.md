@@ -193,7 +193,7 @@ stem, one comma or spaces between them, and any other token making it `null`;
 command after the clear instead of submitted as text, since the host submits no
 text that begins with `/`; its `submit` line records the dispatch, `named: null`,
 and a refusal of the run follows it as a `failure`. A `/clear`, `/reset`,
-`/new`, `/exit`, `/quit`, `/resume`, `/login` or `/logout` prompt is never run:
+`/new`, `/exit`, `/quit`, `/resume`, `/continue`, `/login` or `/logout` prompt is never run:
 each would clear, end or swap the session, or change who is signed in, with
 nobody watching.
 
