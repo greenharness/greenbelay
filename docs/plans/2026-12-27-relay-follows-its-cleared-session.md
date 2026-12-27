@@ -201,5 +201,6 @@ Planned:
 - Landed: greenbelay #664 (merge ee2d64992), greenlift #1540 (merge 045c64c7aa); tickets late-buckle and sheer-moth closed by them.
 - Released: greenbelay v6.39.0 (release, crates.io, tap; clear-relay 0.5.0), greenlift v0.127.0 (release, tap formula `greenlift` 0.127.0); both release runs concluded `success`.
 - The tick on this machine still runs `relais` 0.125.0 from the old `relais` formula (`relais-tick-loop` calls `relais`), so the watch fix reaches it only when the machine switches to greenlift: relais-modularise `raw-fabric` (hitl, the person's). Until then a stuck relay of a cleared live session can still start a duplicate; clear-relay 0.5.0 removes the cause seen on 2026-12-27 (a slash handoff no longer fails) once `/plugin update clear-relay` is run.
+- Not met: Phase 3's last step, confirming the `greenlift` the tick runs is the new version. It is handed off to relais-modularise `raw-fabric` (the person switches this machine to greenlift), so this plan is done but the watch fix is not live on this machine yet.
 
 <!-- panel: repos=greenbelay,relais adds=contract reviewers=architect,backend,lang:rust,po,tui,unix body-sha=19c425b15f56 -->
