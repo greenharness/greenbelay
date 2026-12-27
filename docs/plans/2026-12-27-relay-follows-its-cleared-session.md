@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: fix/clear-relay-slash-lines
 repos: [greenbelay, relais]
 adrs: []
@@ -122,7 +122,7 @@ relais `greenlift-programme/src/programme/watch/roots.rs` and
   `crates/greenlift/src/cli/programme/watch/roots.rs`,
   `crates/greenlift/tests/programme_watch.rs`, `changes/stuck-relay-successor.md`,
   `docs/programmes/follow-ups/sheer-moth-a-stuck-relay-of-a-cleared-live-session-starts-n.md`
-- [ ] Phase 3 — land: one PR per repository, merged with merge-when-green;
+- [x] Phase 3 — land: one PR per repository, merged with merge-when-green;
   greenbelay first (the field is additive, relais reads it when present, so
   order is not load-bearing). Each PR closes its ticket (`status = "done"`).
   Then release both (`tag-release`) and confirm the `greenlift` the tick runs
@@ -196,8 +196,10 @@ Planned:
 - relais implementation-review (opus): approve; fixed the test that could not fail (mutation-checked), unknown `v` said once; ~152k, 76 s.
 - relais backend, lang:rust, architect (sonnet): approve; unknown `v` relays nothing and says so once, feature Rule updated; deliberate: contract tested on hand-written lines, covered by the live run and pilot; ~432k, 166 s.
 
-Next: Phase 3, land both PRs and release.
-
 ## Outcome
+
+- Landed: greenbelay #664 (merge ee2d64992), greenlift #1540 (merge 045c64c7aa); tickets late-buckle and sheer-moth closed by them.
+- Released: greenbelay v6.39.0 (release, crates.io, tap; clear-relay 0.5.0), greenlift v0.127.0 (release, tap formula `greenlift` 0.127.0); both release runs concluded `success`.
+- The tick on this machine still runs `relais` 0.125.0 from the old `relais` formula (`relais-tick-loop` calls `relais`), so the watch fix reaches it only when the machine switches to greenlift: relais-modularise `raw-fabric` (hitl, the person's). Until then a stuck relay of a cleared live session can still start a duplicate; clear-relay 0.5.0 removes the cause seen on 2026-12-27 (a slash handoff no longer fails) once `/plugin update clear-relay` is run.
 
 <!-- panel: repos=greenbelay,relais adds=contract reviewers=architect,backend,lang:rust,po,tui,unix body-sha=19c425b15f56 -->
