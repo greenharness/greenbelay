@@ -111,13 +111,13 @@ relais `greenlift-programme/src/programme/watch/roots.rs` and
 
 ## Phases
 
-- [ ] Phase 1 — greenbelay: slash prompts run as commands, log names the
+- [x] Phase 1 — greenbelay: slash prompts run as commands, log names the
   successor: `plugin/clear-relay/hooks/register.ts`,
   `plugin/clear-relay/hooks/register.test.ts`, `docs/rules.md`,
   `plugin/clear-relay/.claude-plugin/plugin.json` (version bump), `CHANGELOG.md` (no `changes/`
   directory in greenbelay: a line under `## Unreleased`),
   `docs/programmes/follow-ups/late-buckle-clear-relay-runs-a-slash-next-line-as-a-command.md`
-- [ ] Phase 2 — relais: the stuck-relay fallback asks the successor:
+- [x] Phase 2 — relais: the stuck-relay fallback asks the successor:
   `crates/greenlift-programme/src/programme/watch/roots.rs`,
   `crates/greenlift/src/cli/programme/watch/roots.rs`,
   `crates/greenlift/tests/programme_watch.rs`, `changes/stuck-relay-successor.md`,
@@ -140,8 +140,28 @@ relais `greenlift-programme/src/programme/watch/roots.rs` and
 - 2026-12-27 — a live successor is left alone rather than messaged, because a
   duplicate session costs more than a stalled one and the live one is the
   person's.
+- 2026-12-27 — the live check used a project `/ping` prompt command instead of
+  `/loop`, because `/loop` would leave scheduled wakeups in the scratch session;
+  both run through the same `$.command.run` path.
+- 2026-12-27 — codex#2 (`size_evidence.rs` counts a dispatched slash `submit`
+  even if its run then fails) is kept deliberate: the relay did act on the
+  request, a later refusal is its own `failure` line, and docs/rules.md says the
+  `submit` line records the dispatch.
+- 2026-12-27 — review widened the refused commands to every one that clears,
+  ends or swaps the session or the sign-in (`clear`, `reset`, `new`, `exit`,
+  `quit`, `resume`, `continue`, `login`, `logout`), and made relais skip, and
+  say once, a relay log of a version it does not read.
 
 ## Verification
+
+Observed before the push (2026-12-27):
+
+- Phase 1, live: `claude --plugin-dir <worktree>/plugin/clear-relay` (installed copy disabled, temp `XDG_STATE_HOME`) in tmux; an answer ending ``next: `/ping hello` `` (a project prompt command standing in for `/loop`, which would leave wakeups behind) → the log read `arm`, `clear` with `successor` e5537bfb…, `submit`, all `v: 1`; the new session's transcript shows `/ping` run with args `hello` and the answer `pong hello`; `successor` equals `sessionId` in `~/.claude/sessions/84164.json`. A handoff within 2 minutes did not arm (`MIN_GAP_MS`, as designed); one past it relayed again from e5537bfb… with successor 4f8f545c….
+- Phase 1, unit: `claude plugin test plugin/clear-relay` → 83 pass, 0 fail (73 before review fixes; review added the late-refusal, clear-before-rejection, newer-failure, stay-unregistered, held-`ui.log` cases and the wider refused set).
+- Phase 2: `programme_watch` relay tests 3/3 and `greenlift-programme` roots tests pass; with the successor filter mutated away the new integration test fails (both relays start), restored after.
+- Piloted: the real `4a8a451a….jsonl`, `time` set to now, through the built `greenlift programme watch --all --resume` with the kill switch and the real registry → with `v: 1` and `successor` 0459698b… (pid 32011's current id): no `would relay` line; without `successor`: `would relay 4a8a451a-…: orchestrator stopped`.
+
+Planned:
 
 - Phase 1, live: an interactive session with the worktree's plugin
   (`claude --plugin-dir`) ends an answer with a `/loop` handoff → the loop
@@ -168,6 +188,15 @@ relais `greenlift-programme/src/programme/watch/roots.rs` and
   `GREENLIFT_STATE_DIR` per run holding `orchestrator/stop.json` (the kill
   switch prints `would …` and starts nothing) and the real registry → no
   `would relay 4a8a451a…`; without `successor` → `would relay 4a8a451a…`.
+
+## Implementation review
+
+- greenbelay implementation-review (opus): approve after Delta and confirming Delta; fixed the `fail()` flag argument, late-refusal slot overwrite, clear-before-rejection test; ~146k tokens, 77 s.
+- greenbelay backend, lang:typescript (sonnet): approve; fixed refused commands (+`continue`), moves captured at failure entry, required `successor`, stay-unregistered successor; ~264k, 172 s.
+- relais implementation-review (opus): approve; fixed the test that could not fail (mutation-checked), unknown `v` said once; ~152k, 76 s.
+- relais backend, lang:rust, architect (sonnet): approve; unknown `v` relays nothing and says so once, feature Rule updated; deliberate: contract tested on hand-written lines, covered by the live run and pilot; ~432k, 166 s.
+
+Next: Phase 3, land both PRs and release.
 
 ## Outcome
 
