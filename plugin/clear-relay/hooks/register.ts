@@ -16,7 +16,22 @@ type Relay = {
   prompt: string
   sessionId: string
   cwd: string
+  // The session the clear left behind: the same process under its new id.
+  // Set once the clear has ended; a reader follows it to the live session.
+  successor?: string
 }
+
+// The log's format version, on every line: relais reads `successor` only at
+// this version (ADR-0088). A change a reader would misread bumps it.
+const LOG_VERSION = 1
+
+// A prompt that is one slash command: its name, then everything after it, as
+// typed. The host refuses to submit such a text: it runs through
+// `$.command.run` instead.
+const SLASH = /^\/([A-Za-z0-9][\w:-]*)(?:\s+([\s\S]*))?$/
+
+// Commands that would clear the session again: never run from a relay.
+const CLEARING = new Set(['clear', 'reset', 'new'])
 
 type State =
   | { kind: 'idle' }
@@ -31,6 +46,7 @@ type DisarmCause =
   | 'stay'
   | 'other-ending'
   | 'cleared-by-person'
+  | 'moved-on'
 
 type RelayFailure =
   | { kind: 'clear-refused'; detail: string }
@@ -73,11 +89,15 @@ type Named =
 
 /** One line of the relay's log. A failure carries the prompt, so it can be pasted from the log. */
 type LogEntry =
-  | { event: 'arm' | 'clear' }
-  | { event: 'submit'; named: Named }
+  | { event: 'arm' }
+  | { event: 'clear'; successor?: string }
+  | { event: 'submit'; named: Named; successor?: string }
   | { event: 'disarm'; cause: DisarmCause }
-  | { event: 'failure'; failure: RelayFailure; prompt: string }
+  | { event: 'failure'; failure: RelayFailure; prompt: string; successor?: string }
   | { event: 'near-miss'; reason: string }
+
+/** The log of a relay whose prompt was never sent, to settle once the session moves on. */
+type Unsettled = Pick<Relay, 'sessionId' | 'cwd'>
 
 /**
  * What one registration of the module holds. `register` creates it and every
@@ -90,6 +110,14 @@ type Relayer = {
   state: State
   lastFiredAt: number | undefined
   clearEnded: (() => void) | undefined
+  // The failed relay whose log still ends in `failure`: the next turn or
+  // clear in this process appends `disarm` `moved-on`, so a reader of the log
+  // (the relais watch) never takes it for a stuck relay once the session has
+  // gone on, under whatever id a later clear gives it.
+  unsettled: Unsettled | undefined
+  // Turns started and clears ended in this process: a late failure compares
+  // it with its value at dispatch to tell that the session already moved on.
+  moves: number
   // One write chain per log file: the file is read and rewritten whole, so two
   // overlapping writes would each drop the other's line.
   readonly writes: Map<string, Promise<void>>
@@ -208,6 +236,7 @@ async function log($: Engine, relayer: Relayer, relay: Pick<Relay, 'sessionId' |
     return
   }
   const line = JSON.stringify({
+    v: LOG_VERSION,
     ...entry,
     session: relay.sessionId,
     cwd: relay.cwd,
@@ -240,15 +269,74 @@ async function reportNearMiss($: Engine, relayer: Relayer, reason: string): Prom
   await log($, relayer, relay, { event: 'near-miss', reason })
 }
 
-async function fail($: Engine, relayer: Relayer, relay: Relay, failure: RelayFailure): Promise<void> {
+/**
+ * Says and logs a relay whose prompt was not sent, and leaves its log to be
+ * settled when the session moves on. `isLate`: the relay had already gone
+ * idle (a slash command refused after its dispatch), so a newer state is left
+ * as it is.
+ */
+async function fail(
+  $: Engine,
+  relayer: Relayer,
+  relay: Relay,
+  failure: RelayFailure,
+  isLate = false,
+): Promise<void> {
+  if (!isLate) {
+    relayer.state = { kind: 'idle' }
+    $.ui.status(undefined)
+  }
+  const file = await logFile($, relayer, relay.sessionId)
+  const said = `clear-relay: ${describe(failure)}. Paste this to carry on (also in ${file}): ${relay.prompt}`
+  $.ui.toast(said, { timeoutMs: FAILURE_TOAST_MS })
+  await $.ui.log(said) // outlasts the toast
+  await log($, relayer, relay, {
+    event: 'failure',
+    failure,
+    prompt: relay.prompt,
+    ...(relay.successor === undefined ? {} : { successor: relay.successor }),
+  })
+  relayer.unsettled = { sessionId: relay.sessionId, cwd: relay.cwd }
+}
+
+/** Appends `disarm` `moved-on` to the log of a failed relay, once. */
+async function settle($: Engine, relayer: Relayer): Promise<void> {
+  const unsettled = relayer.unsettled
+  if (unsettled === undefined) return
+  relayer.unsettled = undefined
+  await log($, relayer, unsettled, { event: 'disarm', cause: 'moved-on' })
+}
+
+/** A turn started or a clear ended: the session moved on from any failed relay. */
+async function moved($: Engine, relayer: Relayer): Promise<void> {
+  relayer.moves += 1
+  await settle($, relayer)
+}
+
+/**
+ * Runs a slash prompt as its command. The host queues the run until the
+ * session is idle and may resolve it only after the command's own turn, so
+ * the relay goes idle and logs the dispatch first: that turn's handoff can
+ * arm. A refusal that comes after the session moved on is logged settled at
+ * once, and never touches the newer state.
+ */
+async function runCommand(
+  $: Engine,
+  relayer: Relayer,
+  relay: Relay,
+  name: string,
+  args: string,
+): Promise<void> {
   relayer.state = { kind: 'idle' }
   $.ui.status(undefined)
-  const file = await logFile($, relayer, relay.sessionId)
-  $.ui.toast(
-    `clear-relay: ${describe(failure)}. Paste this to carry on (also in ${file}): ${relay.prompt}`,
-    { timeoutMs: FAILURE_TOAST_MS },
-  )
-  await log($, relayer, relay, { event: 'failure', failure, prompt: relay.prompt })
+  await log($, relayer, relay, { event: 'submit', named: null, successor: relay.successor })
+  const movesAtDispatch = relayer.moves
+  try {
+    await $.command.run({ command: name, args })
+  } catch (error) {
+    await fail($, relayer, relay, { kind: 'submit-dropped', detail: String(error) }, true)
+    if (relayer.moves !== movesAtDispatch) await settle($, relayer)
+  }
 }
 
 function waitForClear($: Engine, relayer: Relayer): { ended: Promise<boolean>; stop: () => void } {
@@ -296,8 +384,20 @@ async function fire($: Engine, relayer: Relayer): Promise<void> {
       await fail($, relayer, relay, { kind: 'clear-timeout' })
       return
     }
-    await log($, relayer, relay, { event: 'clear' })
+    relay.successor = await $.session.id()
+    await log($, relayer, relay, { event: 'clear', successor: relay.successor })
     await declareStay($, relayer, relay)
+
+    const slash = SLASH.exec(relay.prompt)
+    if (slash?.[1] !== undefined) {
+      const name = slash[1]
+      if (CLEARING.has(name)) {
+        await fail($, relayer, relay, { kind: 'submit-dropped', detail: `a /${name} prompt would clear again` })
+        return
+      }
+      await runCommand($, relayer, relay, name, slash[2] ?? '')
+      return
+    }
 
     const submitted = await $.prompt.submit({ text: relay.prompt })
     if (submitted.drop !== undefined) {
@@ -306,7 +406,7 @@ async function fire($: Engine, relayer: Relayer): Promise<void> {
     }
     relayer.state = { kind: 'idle' }
     $.ui.status(undefined)
-    await log($, relayer, relay, { event: 'submit', named: namedWork(relay.prompt) })
+    await log($, relayer, relay, { event: 'submit', named: namedWork(relay.prompt), successor: relay.successor })
   } catch (error) {
     await fail($, relayer, relay, { kind: 'threw', detail: String(error) })
   }
@@ -361,6 +461,8 @@ export const register: Register = (on, options) => {
     state: { kind: 'idle' },
     lastFiredAt: undefined,
     clearEnded: undefined,
+    unsettled: undefined,
+    moves: 0,
     writes: new Map(),
   }
 
@@ -402,6 +504,7 @@ export const register: Register = (on, options) => {
   })
 
   on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) await moved($, relayer)
     if (relayer.state.kind === 'armed') await disarm($, relayer, 'turn-started')
 
     return next(e)
@@ -419,6 +522,7 @@ export const register: Register = (on, options) => {
 
   on('session.end', async ($, e, next) => {
     if (e.reason === 'clear') {
+      await moved($, relayer)
       if (relayer.state.kind === 'armed') await disarm($, relayer, 'cleared-by-person')
       else relayer.clearEnded?.()
     }

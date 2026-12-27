@@ -189,7 +189,21 @@ file); a driver's `resume <repo> <programme> drive: <id>,<id>` prompt (ADR-0092)
 names `{repo, programme, tickets: [...]}` with no `ticket` key, each id a ticket
 stem, one comma or spaces between them, and any other token making it `null`;
 `null` for any other prompt. Lines written before 2026-11-19 have no
-`named` key. A `safe to /clear; parked: …` line has no prompt and is never
+`named` key. A prompt that is one slash command (`/loop …`) is run as that
+command after the clear instead of submitted as text, since the host submits no
+text that begins with `/`; its `submit` line records the dispatch, `named: null`,
+and a refusal of the run follows it as a `failure`. A `/clear`, `/reset` or
+`/new` prompt is never run: it would clear again.
+
+Every line carries `v: 1`, the log's format version: a change a reader would
+misread raises it, and relais reads the fields below only at a version it knows
+(ADR-0088). The `clear` line, the `submit` line and any `failure` after the
+clear carry `successor`, the session id the clear left the same process under,
+so a reader can tell a relay's session is still alive though its logged id is
+gone. After any `failure`, the next turn or clear in that process appends one
+`disarm` with cause `moved-on`: a log whose last line is a `failure` is a relay
+nothing has followed. Every failure is also written to the UI log with its
+prompt. A `safe to /clear; parked: …` line has no prompt and is never
 relayed. To turn the relay off, set the plugin's
 `enabled` setting to false; at stance `observe` no continuation asks for the
 line, so the relay has nothing to act on; at `advise` it acts only when the
