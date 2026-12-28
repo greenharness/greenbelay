@@ -1,7 +1,7 @@
 +++
 type = "task"
 mode = "afk"
-status = "done"
+status = "closed"
 blocked_by = []
 repos = ["greenbelay"]
 +++
@@ -39,3 +39,9 @@ and is logged as a `submit`; any other prompt is submitted as before. The
 `clear`, `submit` and post-clear `failure` lines carry `successor`, the session
 id after the clear, so a reader of the log can follow the live process. Tests in
 `register.test.ts` cover both.
+
+## Resolution
+
+gist: clear-relay 0.5.0 runs a slash handoff prompt as that command and names the `successor` session on its log lines (greenbelay#664, merge `ee2d649`, released in v6.39.0).
+
+decided-by: agent (plan relay-follows-its-cleared-session); reopen: set status = "open" in docs/programmes/follow-ups/late-buckle-clear-relay-runs-a-slash-next-line-as-a-command.md
