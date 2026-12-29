@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+minor: `push-preview` reads a plan's `ticket:` at the pushed commit, so a `ticket:` added in a later commit covers the push and one removed later no longer does; the plan is still the first one the branch adds, and its `## Preview` section is still read as first added. On a `prog/<slug>/<id>` branch the remedy is a new commit that adds the line, or restores a deleted or renamed plan, with no fixup, rebase or force push (follow-ups f426).
+
 ## v6.39.0
 
 minor: clear-relay 0.5.0 runs a handoff prompt that is one slash command (`/loop …`) as that command after the clear, where the host refused it as text; it never runs `/clear`, `/reset`, `/new`, `/exit`, `/quit`, `/resume`, `/continue`, `/login` or `/logout`. Its log lines carry `v: 1`, and the `clear`, `submit` and post-clear `failure` lines name the `successor` session, so the relais watch no longer takes a live cleared session for gone; a failed relay's log is settled by the next turn or clear (`disarm` `moved-on`), and every failure also goes to the UI log (follow-ups late-buckle).

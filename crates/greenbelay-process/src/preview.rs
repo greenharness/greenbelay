@@ -530,8 +530,9 @@ pub enum Needs {
     /// names, when it rejected one: the journal's excerpt (t49).
     Unapproved { mockup: bool, cause: Option<String> },
     /// An unapproved interface change on a drive's `prog/<slug>/<id>`
-    /// branch whose first plan names no `ticket:`: the plan is the fix, not a
-    /// person's approval, which a drive cannot ask for (t33).
+    /// branch whose first plan, as the pushed commit holds it, names no
+    /// `ticket:` or is not there: the plan is the fix, not a person's
+    /// approval, which a drive cannot ask for (t33).
     TicketPlan {
         mockup: bool,
         /// The journal excerpt: `ticket-plan-missing <branch>` or

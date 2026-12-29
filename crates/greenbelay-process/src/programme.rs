@@ -1,6 +1,6 @@
 //! The programme-ticket pass of the preview gate (ADR-0098): whether the
-//! branch's first landed plan names an open ticket of an approved or standing
-//! programme map.
+//! branch's first landed plan, as the pushed commit holds it, names an open
+//! ticket of an approved or standing programme map.
 //!
 //! The front matter of a map and of a ticket is read with a deliberate TOML
 //! subset: bare keys; basic strings without escapes; single- or multi-line
@@ -400,11 +400,12 @@ pub(crate) fn programme_branch(dst: &str) -> Option<(&str, &str)> {
     (valid_key_part(slug) && valid_key_part(id)).then_some((slug, id))
 }
 
-/// A drive's branch, `prog/<slug>/<id>`, whose first plan names no
-/// `ticket:` (t33): the cause and the plan remedy, never the person-approval
-/// one, which a drive cannot follow. Call it only when [`programme_of`] gave
-/// `Ok(None)`. `None` for any other branch, and whenever the base or the
-/// merge-base cannot be read: the generic remedy then stays.
+/// A drive's branch, `prog/<slug>/<id>`, whose first plan, as the pushed
+/// commit holds it, names no `ticket:` or is not there (t33): the cause and
+/// the plan remedy, never the person-approval one, which a drive cannot
+/// follow. Call it only when [`programme_of`] gave `Ok(None)`. `None` for any
+/// other branch, and whenever the base, the merge-base or the plan's presence
+/// cannot be read: the generic remedy then stays.
 pub(crate) fn missing_ticket_plan(repo: &Path, dst: &str, commit: &str) -> Option<Cause> {
     let (slug, id) = programme_branch(dst)?;
     let base = greenbelay_guard::stale::remote_of(repo)
@@ -430,38 +431,52 @@ pub(crate) fn missing_ticket_plan(repo: &Path, dst: &str, commit: &str) -> Optio
         ),
     };
     let branch = format!("prog/{slug}/{id}");
-    let cause = format!(
+    let mut cause = format!(
         "No plan on {branch} names its ticket, so the programme pass cannot cover this push."
     );
+    let land = format!("Then land again: amont land (or git push <remote> {branch}).{where_map}");
     let fix = match first_plan(repo, &from, commit) {
         None => format!(
             "Add docs/plans/<YYYY-MM-DD>-<plan-slug>.md as the branch's first plan, with \
-             `ticket: {key}` in its front matter, and commit it.\n\
-             Then land again: amont land (or git push <remote> {branch}).{where_map}"
+             `ticket: {key}` in its front matter, and commit it.\n{land}"
         ),
         Some((added, path)) => {
-            // `programme_of` also answers `Ok(None)` when the plan cannot be
-            // read: say nothing about a plan that cannot be read, or that
-            // names a ticket after all.
-            let text =
-                greenbelay_guard::git::stdout_in(repo, &["show", &format!("{added}:{path}")])?;
-            let (front, _) = crate::plans::split_front_matter(&text);
-            if crate::plans::field(front, "ticket").is_some_and(|k| !k.is_empty()) {
-                return None;
-            }
-            let sha = short_sha(&added);
-            let merge_base = short_sha(&from);
             let word = shell_word(&path);
-            format!(
-                "The programme pass reads {path} as the commit that added it ({sha}), so a later \
-                 edit does not count. Add `ticket: {key}` to its front matter in that commit:\n  \
-                 git add {word}\n  git commit --fixup={sha}\n  \
-                 GIT_SEQUENCE_EDITOR=true git rebase -i --autosquash {merge_base}\n\
-                 If the rebase stops on a conflict, resolve it or run git rebase --abort; push \
-                 only once git status is clean.\n\
-                 Then land again: amont land (or git push --force-with-lease <remote> {branch} \
-                 if the branch is already on the remote).{where_map}"
-            )
+            let commit_plan = format!(
+                "  git add {word}\n  git commit -m 'docs(plan): name the ticket' -- {word}"
+            );
+            match pushed_text(repo, commit, &path) {
+                Some(text) => {
+                    // `programme_of` answers `Err`, not `Ok(None)`, for a
+                    // ticket it rejects: say nothing about a plan naming one.
+                    if ticket_line(&text).is_some() {
+                        return None;
+                    }
+                    format!(
+                        "The programme pass reads {path} as the pushed commit holds it. Add \
+                         `ticket: {key}` to its front matter, then commit it:\n{commit_plan}\n{land}"
+                    )
+                }
+                None => {
+                    // Absent only when the probe succeeds and lists nothing: a
+                    // plan that is there but cannot be read gets no remedy.
+                    let listed =
+                        greenbelay_guard::git::stdout_in(repo, &["ls-tree", commit, "--", &path])?;
+                    if !listed.is_empty() {
+                        return None;
+                    }
+                    cause.push_str(&format!(
+                        " The branch's first plan, {path}, is not in the pushed commit."
+                    ));
+                    let sha = short_sha(&added);
+                    format!(
+                        "Restore {path}: a new plan file would not be the branch's first one.\n  \
+                         git checkout {sha} -- {word}\n\
+                         Add `ticket: {key}` to its front matter if it is missing, then commit \
+                         it:\n{commit_plan}\n{land}"
+                    )
+                }
+            }
         }
     };
     Some(Cause {
@@ -469,6 +484,18 @@ pub(crate) fn missing_ticket_plan(repo: &Path, dst: &str, commit: &str) -> Optio
         fix,
         drive: None,
     })
+}
+
+/// The text of `path` in `commit`; `None` when it is not there or cannot be
+/// read.
+fn pushed_text(repo: &Path, commit: &str, path: &str) -> Option<String> {
+    greenbelay_guard::git::stdout_in(repo, &["show", &format!("{commit}:{path}")])
+}
+
+/// The non-empty `ticket:` of a plan's front matter.
+fn ticket_line(plan: &str) -> Option<String> {
+    let (front, _) = crate::plans::split_front_matter(plan);
+    crate::plans::field(front, "ticket").filter(|k| !k.is_empty())
 }
 
 /// `s` as one POSIX shell word: as it is when it holds only safe bytes,
@@ -509,8 +536,8 @@ fn key_repo_name(repo: &Path) -> Option<String> {
     primary.into_iter().chain(names).find(|n| valid_key_part(n))
 }
 
-/// Whether the branch's first landed plan names an open ticket of an
-/// approved or standing programme map (ADR-0098).
+/// Whether the branch's first landed plan, as the pushed `commit` holds it,
+/// names an open ticket of an approved or standing programme map (ADR-0098).
 ///
 /// `Ok(None)` when the plan names no `ticket:` (or there is no plan to read):
 /// the other paths decide, silently. `Err` when it names one that does not
@@ -527,15 +554,13 @@ pub(crate) fn programme_of(repo: &Path, commit: &str) -> Result<Option<Pass>, Ca
     let Some(from) = git(repo, &["merge-base", &base, commit]) else {
         return Ok(None);
     };
-    let Some((added, path)) = first_plan(repo, &from, commit) else {
+    let Some((_, path)) = first_plan(repo, &from, commit) else {
         return Ok(None);
     };
-    let Some(text) = greenbelay_guard::git::stdout_in(repo, &["show", &format!("{added}:{path}")])
-    else {
+    let Some(text) = pushed_text(repo, commit, &path) else {
         return Ok(None);
     };
-    let (front, _) = crate::plans::split_front_matter(&text);
-    let Some(key) = crate::plans::field(front, "ticket").filter(|k| !k.is_empty()) else {
+    let Some(key) = ticket_line(&text) else {
         return Ok(None);
     };
     let (map_repo, slug, id) = parse_ticket_key(&key)?;
