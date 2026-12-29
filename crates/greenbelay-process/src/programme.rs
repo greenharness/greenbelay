@@ -449,7 +449,7 @@ pub(crate) fn missing_ticket_plan(repo: &Path, dst: &str, commit: &str) -> Optio
                 Some(text) => {
                     // `programme_of` answers `Err`, not `Ok(None)`, for a
                     // ticket it rejects: say nothing about a plan naming one.
-                    if ticket_line(&text).is_some() {
+                    if ticket_key(&text).is_some() {
                         return None;
                     }
                     format!(
@@ -470,7 +470,9 @@ pub(crate) fn missing_ticket_plan(repo: &Path, dst: &str, commit: &str) -> Optio
                     ));
                     let sha = short_sha(&added);
                     format!(
-                        "Restore {path}: a new plan file would not be the branch's first one.\n  \
+                        "Restore {path}: a new plan file would not be the branch's first one. This \
+                         restores it as first added: carry over any later edits, and remove a \
+                         renamed copy.\n  \
                          git checkout {sha} -- {word}\n\
                          Add `ticket: {key}` to its front matter if it is missing, then commit \
                          it:\n{commit_plan}\n{land}"
@@ -492,8 +494,8 @@ fn pushed_text(repo: &Path, commit: &str, path: &str) -> Option<String> {
     greenbelay_guard::git::stdout_in(repo, &["show", &format!("{commit}:{path}")])
 }
 
-/// The non-empty `ticket:` of a plan's front matter.
-fn ticket_line(plan: &str) -> Option<String> {
+/// The non-empty `ticket:` value of a plan's front matter.
+fn ticket_key(plan: &str) -> Option<String> {
     let (front, _) = crate::plans::split_front_matter(plan);
     crate::plans::field(front, "ticket").filter(|k| !k.is_empty())
 }
@@ -560,7 +562,7 @@ pub(crate) fn programme_of(repo: &Path, commit: &str) -> Result<Option<Pass>, Ca
     let Some(text) = pushed_text(repo, commit, &path) else {
         return Ok(None);
     };
-    let Some(key) = ticket_line(&text) else {
+    let Some(key) = ticket_key(&text) else {
         return Ok(None);
     };
     let (map_repo, slug, id) = parse_ticket_key(&key)?;

@@ -688,8 +688,9 @@ enum Blocker {
     /// The plan names a ticket the pass rejects; the person-approval remedy
     /// stays beside its fix.
     Ticket(Cause),
-    /// A drive's `prog/<slug>/<id>` branch whose first plan names no
-    /// `ticket:`: the plan is the fix, not a person's approval (t33).
+    /// A drive's `prog/<slug>/<id>` branch whose first plan, as the pushed
+    /// commit holds it, names no `ticket:` or is not there: the plan is the
+    /// fix, not a person's approval (t33).
     MissingPlan(Cause),
 }
 
