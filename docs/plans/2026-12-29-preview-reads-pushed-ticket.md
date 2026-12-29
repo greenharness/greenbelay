@@ -75,6 +75,16 @@ On a `prog/<slug>/<id>` branch with no ticket, the remedy follows the same read:
 - `cargo test` and `cargo clippy --all-targets -- -D warnings` pass.
 - kb-vision `feat/triage-inbox` (2a87178): the installed push-preview hook, fed `git push origin feat/triage-inbox`, raises no finding, with the installed `greenbelay --version` (6.32.0 or later) and the diff listing the artboard files both recorded. Nothing is pushed: the triage-inbox map marks that branch superseded.
 
+## Handoff
+
+2026-12-29, held. Phase 1 is committed (`fix: preview reads the ticket as pushed`).
+
+- Why held: relais `run-663c9f2186aee-13e6d` ended `budget_exhausted` (wall clock). Its `pre-commit-cargo-test` check hit the 20 min limit, no exit code, on a loaded host. Its candidate patch was applied by hand.
+- Observed: `cargo test --locked --features test-hooks --test quiet --test preview` passes (344 s). The worker reports clippy `-D warnings` clean and the new tests failing with the old read restored.
+- Observed: the hook built from this tree, greenbelay 6.39.0, on kb-vision `feat/triage-inbox` journals `no_interface_change`.
+- Not done: the whole `cargo test` suite, the implementation review and `lang:rust`/backend/unix profiles, the PR, the merge, the ticket Resolution in decisions.
+- Next: run the reviews on this tree, `amont land`, open the PR, then close the ticket.
+
 ## Decision log
 
 - 2026-12-29 — the evidence read stays at the first add while the ticket read moves, because only the former is bound to the person's approval (decided-by: agent, ADR-0080).
