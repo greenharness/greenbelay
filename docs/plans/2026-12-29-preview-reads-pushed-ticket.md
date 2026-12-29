@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f426-greenbelay-preview-reads-ticket-at-pushed-commit
 repos: [greenbelay]
 adrs: [ADR-0098]
@@ -61,7 +61,7 @@ On a `prog/<slug>/<id>` branch with no ticket, the remedy follows the same read:
 
 ## Phases
 
-- [ ] Phase 1 — read the ticket at the pushed commit, align the drive remedy and its tests, note it: `crates/greenbelay-process/src/programme.rs`, `crates/greenbelay-process/src/preview.rs` (doc comments only), `tests/preview.rs`, `CHANGELOG.md`
+- [x] Phase 1 — read the ticket at the pushed commit, align the drive remedy and its tests, note it: `crates/greenbelay-process/src/programme.rs`, `crates/greenbelay-process/src/preview.rs` (doc comments only), `tests/preview.rs`, `CHANGELOG.md`
 
 ## Verification
 
@@ -75,19 +75,27 @@ On a `prog/<slug>/<id>` branch with no ticket, the remedy follows the same read:
 - `cargo test` and `cargo clippy --all-targets -- -D warnings` pass.
 - kb-vision `feat/triage-inbox` (2a87178): the installed push-preview hook, fed `git push origin feat/triage-inbox`, raises no finding, with the installed `greenbelay --version` (6.32.0 or later) and the diff listing the artboard files both recorded. Nothing is pushed: the triage-inbox map marks that branch superseded.
 
-## Handoff
-
-2026-12-29, held. Phase 1 is committed (`fix: preview reads the ticket as pushed`).
-
-- Why held: relais `run-663c9f2186aee-13e6d` ended `budget_exhausted` (wall clock). Its `pre-commit-cargo-test` check hit the 20 min limit, no exit code, on a loaded host. Its candidate patch was applied by hand.
-- Observed: `cargo test --locked --features test-hooks --test quiet --test preview` passes (344 s). The worker reports clippy `-D warnings` clean and the new tests failing with the old read restored.
-- Observed: the hook built from this tree, greenbelay 6.39.0, on kb-vision `feat/triage-inbox` journals `no_interface_change`.
-- Not done: the whole `cargo test` suite, the implementation review and `lang:rust`/backend/unix profiles, the PR, the merge, the ticket Resolution in decisions.
-- Next: run the reviews on this tree, `amont land`, open the PR, then close the ticket.
-
 ## Decision log
 
 - 2026-12-29 — the evidence read stays at the first add while the ticket read moves, because only the former is bound to the person's approval (decided-by: agent, ADR-0080).
+
+## Observed
+
+All on the final code tree (`9b6d114ddc7a`), 2026-12-29.
+
+| Verification entry | Run | Observed |
+|---|---|---|
+| late `ticket:` covers; closed ticket holds; deleted plan holds; remedies followed cover; removed line | `cargo test --locked --workspace --all-features` | passed, 972.9 s |
+| new tests fail with the old read | `programme_of` temporarily reading `{added}:{path}` (the worker's report) | six new tests failed |
+| clippy | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings` | passed |
+| kb-vision `feat/triage-inbox` | installed `/usr/local/bin/greenbelay` 6.39.0 fed `git push origin feat/triage-inbox`, isolated HOME | `push-preview unconfirmed no_interface_change`; diff lists `docs/mockups/triage/{HealthReports,Mobile,Palette,Review,Today}.dc.html`, `proposal.html` |
+
+## Implementation review
+
+- implementation-review: approve-with-changes, then delta approve-with-changes (record only, filled here); 119k, 68 s; delta 37k, 34 s.
+- backend: approve-with-changes, delta approve; restore remedy now says it restores as first added. 67k, 60 s.
+- lang:rust: approve-with-changes, delta approve; doc comment fixed, `ticket_key` renamed. 61k, 40 s.
+- unix: approve-with-changes, delta approve. 55k, 24 s.
 
 ## Full reviews (reference)
 
