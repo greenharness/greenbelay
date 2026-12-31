@@ -135,4 +135,31 @@ no edit and `plan-panel` can print `panel=delta`; the release note says so.
   number counts twice, and no plan goes from `seats=paths` to `seats=areas`
   unless one of its heading phases names no file.
 
+## Full reviews (reference)
+
+See the reviews file linked above.
+
+### Handoff
+
+2026-12-31, held: relais run-663e6a315497f-15ca7 ended blocked (baseline_unrunnable).
+
+- Phase 1 is implemented and committed (`fix: read phase headings as plan phases`).
+- The run's full test suite passed its 1200 s wall limit twice on the candidate
+  and also on the base, on a loaded host (load 22 to 47). The logs up to the
+  cut show no failing test; the fmt, clippy and other checks passed.
+- Observed by hand: the `file_types`, `plan_text`, `plan_review`, `plan_time`
+  and `plan_phases` unit tests and `--test plan_review` (68 passed) are green.
+- Observed: the f276 plan prints `seats=paths`, `phases:2` and four seats, with
+  no architect or po.
+- Observed, 6.40.0 against this tree on copies of 1,465 plans: of 1,307 without
+  a phase heading, all have the same stdout and exit status, 19 differ only by
+  the new advice. Of 158 with one, 45 go from areas to paths, 77 stay on paths,
+  5 stay on areas, 31 exit 1 in both binaries (cause not checked), and none
+  goes from paths to areas.
+- Not done: the bound on `phases:` against distinct numbers was not computed; no
+  implementation review ran; no pull request is open; the ticket is open.
+- Next: a relais `verify` run on this candidate when the load is low (or accept
+  the hand checks), then F4b with backend, lang:rust and tui, `amont land`, the
+  pull request, merge, and the ticket's Resolution on the decisions branch.
+
 <!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=aeac9dbbb1ae -->
