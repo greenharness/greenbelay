@@ -1589,7 +1589,7 @@ fn a_plan_is_seated_from_the_files_its_phases_name_not_every_area() {
     // A numbered list is no phase: the advice names the two accepted forms.
     let (_, err) = panel(&NO_PATHS.replace("- [ ] Phase 1", "1. Phase 1"));
     assert!(
-        err.lines().any(|l| l == "greenbelay: plan-panel: no phase read under ## Phases; write each as a \"- \" item or a \"### Phase <n>\" heading, with its files in backticks; this panel was seated from the repositories' areas"),
+        err.lines().any(|l| l == "greenbelay: plan-panel: no phase read under ## Phases; write each as a \"- \" item or a \"### Phase 1\" heading (numbered in digits), with its files in backticks; this panel was seated from the repositories' areas"),
         "{err}"
     );
 

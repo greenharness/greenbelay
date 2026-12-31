@@ -2173,7 +2173,7 @@ pub const NAME_THE_FILES: &str = "name the files each phase touches in backticks
 
 /// Said in place of [`NAME_THE_FILES`] when `## Phases` has text and no phase
 /// is read from it: the form is what is wrong.
-const NAME_THE_PHASES: &str = "no phase read under ## Phases; write each as a \"- \" item or a \"### Phase <n>\" heading, with its files in backticks";
+const NAME_THE_PHASES: &str = "no phase read under ## Phases; write each as a \"- \" item or a \"### Phase 1\" heading (numbered in digits), with its files in backticks";
 
 impl Seating {
     /// The advice whenever the seats came from areas: naming each phase
