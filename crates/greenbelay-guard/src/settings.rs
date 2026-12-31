@@ -505,6 +505,8 @@ pub const TARGETS: &[(&str, Option<&str>)] = &[
     ),
     // `agent-preferred-model`: a subagent launch, as `Agent` or as `Task`.
     ("PreToolUse", Some("Agent|Task")),
+    // `review-without-features`: a reviewer resumed with a new message.
+    ("PreToolUse", Some("SendMessage")),
     // The turn ending: the one moment a plan left open can be seen.
     ("Stop", None),
 ];

@@ -70,6 +70,7 @@ pub mod push_preflight;
 pub mod read_unbounded_large;
 pub mod relais_run_forks;
 pub mod release_tag_push;
+pub mod review_without_features;
 pub mod rewrite;
 pub mod screenshot_in_main_session;
 pub mod secret_read;

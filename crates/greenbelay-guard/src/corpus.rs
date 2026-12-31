@@ -224,6 +224,10 @@ const EMBEDDED: &[(&str, &str)] = &[
         include_str!("../tests/corpus/agent-preferred-model.cases"),
     ),
     (
+        "review-without-features",
+        include_str!("../tests/corpus/review-without-features.cases"),
+    ),
+    (
         "lint-suppression-added",
         include_str!("../tests/corpus/lint-suppression-added.cases"),
     ),

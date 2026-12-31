@@ -914,6 +914,7 @@ fn delta_repo(name: &str, fix: &[(&str, &str)]) -> (PathBuf, String) {
         .unwrap();
     let reviewed = String::from_utf8(out.stdout).unwrap().trim().to_string();
     for (path, body) in fix {
+        std::fs::create_dir_all(repo.join(path).parent().unwrap()).unwrap();
         std::fs::write(repo.join(path), body).unwrap();
     }
     git(&repo, &["add", "."]);
@@ -2714,4 +2715,93 @@ fn an_interdiff_brief_carries_the_block_built_from_the_whole_branch() {
         !text.contains("The features block classes the whole branch"),
         "{text}"
     );
+}
+
+/// A delta brief of a mapped repository carries the features heading: the
+/// head is still an ancestor, or was rebased away, greencrag is absent, or a
+/// profile reads it.
+#[cfg(unix)]
+#[test]
+fn an_interdiff_of_a_mapped_repository_always_carries_the_features_heading() {
+    let bin = scratch("interdiff-features-bin");
+    fake_greentopo(&bin, BRIEF_GREENTOPO);
+    let heading = "\n# Features for the changed paths\n";
+    let absent = bin.join("no-greencrag");
+    let mapped = |name: &str| delta_repo(name, &[("features/a.md", "# A\n"), ("a.txt", "three\n")]);
+    let brief = |repo: &std::path::Path, head: &str, more: &[&str]| {
+        let mut cmd = greenbelay_command();
+        cmd.args(["review-brief", "-C", repo.to_str().unwrap()]);
+        cmd.args(["--base", "main", "--interdiff", head]);
+        cmd.args(more);
+        let inherited = std::env::var_os("PATH").unwrap_or_default();
+        let mut dirs = vec![bin.to_path_buf()];
+        dirs.extend(std::env::split_paths(&inherited));
+        cmd.env("PATH", std::env::join_paths(dirs).unwrap());
+        cmd.env("GREENBELAY_GREENSPOTTER", bin.join("greenspotter"));
+        cmd.env("GREENBELAY_GREENCRAG", &absent);
+        cmd.env("CLAUDE_CONFIG_DIR", bin.join("config"));
+        let out = cmd.output().expect("greenbelay runs");
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+
+    let (repo, reviewed) = mapped("interdiff-features");
+    let text = brief(&repo, &reviewed, &[]);
+    assert!(text.contains(heading), "{text}");
+    assert!(text.contains("drift | unverifiable |"), "{text}");
+    let text = brief(&repo, &reviewed, &["--profile", "backend"]);
+    assert!(text.contains(heading), "{text}");
+
+    let (repo, reviewed) = mapped("interdiff-features-rebased");
+    git(&repo, &["checkout", "-q", "main"]);
+    std::fs::write(repo.join("b.txt"), "main moved\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "main"]);
+    git(&repo, &["checkout", "-q", "feat"]);
+    git(&repo, &["rebase", "-q", "main"]);
+    let text = brief(&repo, &reviewed, &[]);
+    assert!(text.contains("between its branch patch"), "{text}");
+    assert!(text.contains(heading), "{text}");
+}
+
+/// Git cannot list the changed paths: the delta brief still carries the
+/// block, degraded, and says why on stderr.
+#[cfg(unix)]
+#[test]
+fn an_interdiff_whose_changed_paths_git_cannot_list_carries_the_degraded_block() {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = scratch("interdiff-unlisted-bin");
+    fake_greentopo(&bin, BRIEF_GREENTOPO);
+    let (repo, reviewed) = delta_repo(
+        "interdiff-unlisted",
+        &[("features/a.md", "# A\n"), ("a.txt", "three\n")],
+    );
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let real = std::env::split_paths(&inherited)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .expect("git on PATH");
+    let git = bin.join("git");
+    std::fs::write(
+        &git,
+        format!(
+            "#!/bin/sh\ncase \" $* \" in *\" --name-only \"*) echo 'no list' >&2; exit 128;; esac\nexec '{}' \"$@\"\n",
+            real.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = interdiff(&bin, &repo, &reviewed);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        text.contains("\n# Features for the changed paths\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("drift | unverifiable | none | all changed paths | git could not list the changed paths: "),
+        "{text}"
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("features block unverifiable: "), "{err}");
 }

@@ -36,11 +36,52 @@ const MAX_TOKENS: usize = 2_000;
 /// holds-until: a tokenizer is in the tree, or Phase 2's measure on real
 /// briefs says bytes/4 is off by more than a quarter.
 const BYTES_PER_TOKEN: usize = 4;
-/// Paths under these prefixes have no feature by design: they are product
-/// documents, not product code, so `unmapped:` does not count them (test
-/// code is excluded too, by [`is_test_path`]).
+/// Paths under these prefixes have no feature by design: documents, the map
+/// itself, and repository configuration, not product code, so `unmapped:`
+/// does not count them (test code and [`CONFIG_FILES`] are excluded too).
 /// holds-until: greencrag's `for` grows an ignore setting (then this moves there).
-const EXCLUDED_PREFIXES: [&str; 3] = ["docs/", "changes/", ".adr/"];
+const EXCLUDED_PREFIXES: [&str; 10] = [
+    "docs/",
+    "changes/",
+    ".adr/",
+    "features/",
+    ".github/",
+    ".forgejo/",
+    ".gitea/",
+    ".circleci/",
+    ".cargo/",
+    ".claude/",
+];
+/// Build and repository configuration, manifests and lockfiles, excluded by
+/// file name in any directory.
+/// holds-until: greencrag's `for` grows an ignore setting (then this moves there).
+const CONFIG_FILES: [&str; 25] = [
+    "Makefile",
+    ".gitlab-ci.yml",
+    "greengate.conf",
+    "greengate.pack",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "relais.toml",
+    "greenlift.toml",
+    "greenspotter.toml",
+    "greenharness.toml",
+    ".adr.yaml",
+    ".gitignore",
+    ".gitattributes",
+    "rust-toolchain.toml",
+    "Cargo.toml",
+    "Cargo.lock",
+    "package.json",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "yarn.lock",
+    "go.mod",
+    "go.sum",
+    "pyproject.toml",
+    "uv.lock",
+];
 /// Bytes of greencrag's stderr a notice keeps.
 const NOTICE_CAUSE_BYTES: usize = 200;
 /// Bytes of one greencrag answer that are read.
@@ -89,6 +130,8 @@ pub enum Degrade {
     Timeout { secs: u64 },
     /// The deadline was already gone before a `show` started.
     Deadline,
+    /// Git could not list the changed paths, so greencrag was never asked.
+    Unlisted(String),
     /// Reading or writing the child's pipes failed.
     Io(String),
     /// The answer was not the JSON that was asked for.
@@ -141,6 +184,10 @@ impl Degrade {
             }
             Degrade::Timeout { secs } => format!("greencrag timed out after {secs} s"),
             Degrade::Deadline => "the deadline passed".to_string(),
+            Degrade::Unlisted(why) => format!(
+                "git could not list the changed paths: {}",
+                one_line(why, NOTICE_CAUSE_BYTES)
+            ),
             Degrade::Io(why) => format!(
                 "greencrag's pipes failed: {}",
                 one_line(why, NOTICE_CAUSE_BYTES)
@@ -180,7 +227,7 @@ impl Degrade {
             Degrade::Timeout { secs } => format!(
                 "Run `time {by_hand}` from the repository root to see where it stalls (no answer within {secs} s), {rerun}"
             ),
-            Degrade::Deadline => format!("Rerun `{BIN} review-brief`."),
+            Degrade::Deadline | Degrade::Unlisted(_) => format!("Rerun `{BIN} review-brief`."),
             Degrade::Io(_) => format!(
                 "Rerun `{BIN} review-brief`; if the pipes fail again, run `{by_hand}` from the repository root."
             ),
@@ -441,14 +488,19 @@ fn fetch(
     })
 }
 
-/// A path no feature owns by design: a document (an [`EXCLUDED_PREFIXES`]
-/// prefix) or test code ([`is_test_path`]). Neither is product code, and a
-/// feature map maps only product code, so `unmapped:` lists neither; the
-/// closing line counts both as `excluded`.
+/// A path no feature owns by design: a document or repository configuration
+/// (an [`EXCLUDED_PREFIXES`] prefix or a [`CONFIG_FILES`] name) or test code
+/// ([`is_test_path`]). None is product code, and a feature map maps only
+/// product code, so `unmapped:` lists none; the closing line counts them as
+/// `excluded`.
 fn is_excluded(path: &str) -> bool {
     EXCLUDED_PREFIXES
         .iter()
         .any(|prefix| path.starts_with(prefix))
+        || path
+            .rsplit('/')
+            .next()
+            .is_some_and(|file| CONFIG_FILES.contains(&file))
         || is_test_path(path)
 }
 
@@ -519,7 +571,8 @@ fn id_line(feature: &ForFeature) -> String {
     )
 }
 
-const HEADING: &str = "# Features for the changed paths\n\n";
+/// The line that opens the block. `review-without-features` looks for it.
+pub(crate) const HEADING: &str = "# Features for the changed paths";
 
 fn closing(matched: usize, unmapped: usize, excluded: usize, state: &str) -> String {
     format!(
@@ -529,7 +582,7 @@ fn closing(matched: usize, unmapped: usize, excluded: usize, state: &str) -> Str
 
 /// The block for what greencrag said. Pure: no process, no clock.
 fn render(fetched: &Fetched) -> String {
-    let mut out = format!("{HEADING}{LEAD}\n");
+    let mut out = format!("{HEADING}\n\n{LEAD}\n");
     let cap = MAX_TOKENS;
     let mut ids_only: Vec<&ForFeature> = Vec::new();
     let mut gaps = Vec::new();
@@ -597,7 +650,7 @@ fn render(fetched: &Fetched) -> String {
 /// The block for a map that could not be read: the lead and one line.
 fn render_degraded(why: &Degrade) -> String {
     format!(
-        "{HEADING}{LEAD}\ndrift | unverifiable | none | all changed paths | {}\n{}",
+        "{HEADING}\n\n{LEAD}\ndrift | unverifiable | none | all changed paths | {}\n{}",
         why.cause(),
         closing(0, 0, 0, &format!("unverifiable ({})", why.cause()))
     )
@@ -610,6 +663,30 @@ pub fn features(repo: &Path, paths: &[Vec<u8>]) -> FeaturesBlock {
     match program() {
         Ok(program) => features_with(&program, repo, paths, DEADLINE),
         Err(why) => degraded(why, &Program::OnPath),
+    }
+}
+
+/// [`features`] over what listing the changed paths answered. A git error
+/// still writes the block, degraded: a brief of a repository with a map never
+/// lacks it.
+pub(crate) fn features_of_listing(
+    repo: &Path,
+    listed: Result<&[Vec<u8>], String>,
+) -> FeaturesBlock {
+    match listed {
+        Ok(paths) => features(repo, paths),
+        Err(error) => {
+            let notice = format!(
+                "features block unverifiable: {}",
+                one_line(&error, NOTICE_CAUSE_BYTES)
+            );
+            let why = Degrade::Unlisted(error);
+            FeaturesBlock {
+                text: render_degraded(&why),
+                notice: Some(notice),
+                state: MapState::Unverifiable(why),
+            }
+        }
     }
 }
 
@@ -649,7 +726,8 @@ pub(crate) fn features_with(
 }
 
 /// The product paths among `paths` (as git printed them): what
-/// [`is_excluded`] leaves. Documents and test code are not product code.
+/// [`is_excluded`] leaves. Documents, the map, configuration and test code are not product
+/// code.
 pub(crate) fn product_paths(paths: &[Vec<u8>]) -> Vec<Vec<u8>> {
     paths
         .iter()
@@ -879,7 +957,7 @@ mod tests {
     }
 
     #[test]
-    fn is_excluded_takes_documents_and_test_code_only() {
+    fn documents_and_test_code_are_excluded_and_near_misses_are_not() {
         for (path, excluded) in [
             ("docs/a.md", true),
             ("tests/a.rs", true),
@@ -895,6 +973,32 @@ mod tests {
             ("src/lib.rs", false),
         ] {
             assert_eq!(is_excluded(path), excluded, "{path}");
+        }
+    }
+
+    #[test]
+    fn configuration_and_the_map_are_excluded_and_near_misses_are_not() {
+        let unmatched = [
+            "features/x.md",
+            "Makefile",
+            ".github/workflows/ci.yaml",
+            "crates/a/Cargo.toml",
+            "src/a.rs",
+        ]
+        .map(String::from)
+        .to_vec();
+        let text = render(&fetched(0, unmatched));
+        assert_eq!(text.matches("\nunmapped: ").count(), 1, "{text}");
+        assert!(text.contains("unmapped: src/a.rs\n"), "{text}");
+        assert!(text.contains("unmapped 1; excluded 4;"), "{text}");
+        for near in [
+            "src/features/a.rs",
+            "src/Makefile.rs",
+            "src/cargo/x.rs",
+            "a/.github/x.yaml",
+            "featuresx/a.md",
+        ] {
+            assert!(!is_excluded(near), "{near}");
         }
     }
 

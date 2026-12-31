@@ -29,6 +29,15 @@ else
 fi
 "#;
 
+/// Owns `Makefile` and `Cargo.toml` when asked about them.
+const STUB_OWNS_CONFIG: &str = r#"#!/bin/sh
+if tr '\0' '\n' | grep -qE '^(Makefile|Cargo.toml)$'; then
+  printf '%s' '{"schema":"greencrag.for/1","features":[{"id":"work-tick","title":"Tick","file":"features/work-tick.md","matched_code":["Makefile"]}],"unmatched_paths":[],"skipped":[]}'
+else
+  printf '%s' '{"schema":"greencrag.for/1","features":[],"unmatched_paths":[],"skipped":[]}'
+fi
+"#;
+
 const STUB_FAILS: &str = "#!/bin/sh\necho 'map broken' >&2\nexit 3\n";
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -316,6 +325,19 @@ fn code_no_feature_owns_and_documents_are_counted_unowned() {
             ("docs/guide.md", "g\n"),
             ("src/tests/a.rs", "t\n"),
         ],
+    );
+    assert_eq!(world.push(&repo), Said::Silent);
+    let lines = world.journal();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(outcome(&lines[0]), "unowned", "{}", lines[0]);
+}
+
+#[test]
+fn a_branch_changing_only_build_configuration_is_unowned() {
+    let world = World::new("config", STUB_OWNS_CONFIG);
+    let repo = world.mapped(
+        "app",
+        &[("Makefile", "all:\n"), ("Cargo.toml", "[package]\n")],
     );
     assert_eq!(world.push(&repo), Said::Silent);
     let lines = world.journal();

@@ -257,6 +257,17 @@ pub struct AgentLaunch {
     pub permission_mode: String,
 }
 
+/// A `SendMessage` call about to run.
+pub struct SendMessage {
+    pub to: String,
+    pub message: String,
+    /// The session's transcript: a subagent's metadata sits beside it.
+    pub transcript: Option<PathBuf>,
+    pub cwd: PathBuf,
+    pub session: String,
+    pub permission_mode: String,
+}
+
 /// The text a write tool was handed, before anything is applied.
 pub enum Change {
     /// `Write`: the whole new content.
@@ -369,6 +380,8 @@ pub enum Event {
     /// An `Agent` or `Task` launch about to run: `agent-preferred-model`
     /// judges it.
     PreAgent(Box<AgentLaunch>),
+    /// A `SendMessage` about to run: `review-without-features` judges it.
+    PreSend(Box<SendMessage>),
     /// An LSP tool call that has run: recorded, never spoken to.
     PostLsp(Box<LspCall>),
     /// A prompt the person submitted: the one moment a typed approval of a
@@ -747,6 +760,27 @@ pub fn parse(raw: &str) -> Event {
                 model: text("model").filter(|m| !m.trim().is_empty()),
                 prompt: text("prompt").unwrap_or_default(),
                 tool_input: input.cloned().unwrap_or(serde_json::Value::Null),
+                cwd: cwd.clone(),
+                session: str_at("session_id"),
+                permission_mode: str_at("permission_mode"),
+            }))
+        }
+        Some("PreToolUse")
+            if v.get("tool_name").and_then(|x| x.as_str()) == Some("SendMessage") =>
+        {
+            let text = |key: &str| {
+                v.get("tool_input")
+                    .and_then(|fields| fields.get(key))
+                    .and_then(|value| value.as_str())
+                    .map(str::to_string)
+            };
+            let (Some(to), Some(message)) = (text("to"), text("message")) else {
+                return Event::NotOurs;
+            };
+            Event::PreSend(Box::new(SendMessage {
+                to,
+                message,
+                transcript: transcript(),
                 cwd: cwd.clone(),
                 session: str_at("session_id"),
                 permission_mode: str_at("permission_mode"),

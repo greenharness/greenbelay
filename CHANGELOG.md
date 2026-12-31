@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+minor: new rule `review-without-features` (`deny`) refuses an `implementation-review` launch or `SendMessage` resume on a repository with `features/` when neither the message nor a file it names has the line `# Features for the changed paths`; `install` adds a `PreToolUse` block for `SendMessage`, so run it again. `review-brief --interdiff` writes a degraded features block where git cannot list the changed paths, and `unmapped:` (with `features-unsynced`) no longer counts `features/`, CI and tool directories, or build and repository configuration files.
+
 minor: `push-preview` reads a plan's `ticket:` at the pushed commit, so a `ticket:` added in a later commit covers the push and one removed later no longer does; the plan is still the first one the branch adds, and its `## Preview` section is still read as first added. On a `prog/<slug>/<id>` branch the remedy is a new commit that adds the line, or restores a deleted or renamed plan, with no fixup, rebase or force push (follow-ups f426).
 
 ## v6.39.0
