@@ -2124,7 +2124,7 @@ impl ProfileGate<'_> {
                     });
                 }
                 Standing::Reworked(agent, verdict) => reworked.push(format!(
-                    "the code review of {} tree {} by {agent} said {verdict}, and no delta followed.",
+                    "the code review of {} tree {} by {agent} (`--profile {profile}`) said {verdict}, and no delta followed.",
                     self.name,
                     short(self.tree)
                 )),
@@ -2166,6 +2166,8 @@ impl ProfileGate<'_> {
                 .collect();
             reason.push_str(&format!(" Their briefs: {}.", briefs.join(", ")));
         }
+        reason.push(' ');
+        reason.push_str(LAUNCH_PROMPT_SHAPE);
         Err(Judged::Profiles {
             reason,
             excerpt: format!(
@@ -2180,6 +2182,10 @@ impl ProfileGate<'_> {
         })
     }
 }
+
+/// The end of every per-profile refusal: what a launch prompt must carry for
+/// the run to count, so a brief kept in a file still binds.
+const LAUNCH_PROMPT_SHAPE: &str = "Start each launch prompt with its brief's `<<<TREE …>>>` line, its `<<<RULES …>>>` line if it has one, and exactly one `Profile: <role>` line (`<role>` is the brief's `--profile` value), copied above any heading, fence or diff (the brief itself opens with a heading); the rest of the brief may be a file the prompt names.";
 
 /// The start of a `none —` reason that claims the change copies a registered
 /// block.

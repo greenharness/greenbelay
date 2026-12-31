@@ -3966,6 +3966,108 @@ fn an_agent_labelled_with_another_profile_or_two_labels_count_for_nothing() {
     }
 }
 
+/// How every per-profile refusal ends.
+const LAUNCH_PROMPT_SHAPE: &str = "Start each launch prompt with its brief's `<<<TREE …>>>` line, its `<<<RULES …>>>` line if it has one, and exactly one `Profile: <role>` line (`<role>` is the brief's `--profile` value), copied above any heading, fence or diff (the brief itself opens with a heading); the rest of the brief may be a file the prompt names.";
+
+/// An approved implementation review, and a `code-review-backend` run
+/// launched with `prompt` when there is one.
+fn pushed_with_backend_prompt(w: &World, repo: &Path, prompt: Option<&str>) -> Said {
+    let mut t = Transcript::default();
+    t.review(
+        w,
+        AGENT,
+        &w.block(repo),
+        "Verdict: approve",
+        Done::Foreground,
+    );
+    if let Some(prompt) = prompt {
+        t.profile_review(w, "code-review-backend", prompt, "Verdict: approve");
+    }
+    let transcript = w.transcript("t", &t);
+    w.push(repo, "s1", Some(&transcript))
+}
+
+#[test]
+fn a_brief_named_as_a_file_counts_under_the_prompts_header_lines() {
+    let w = World::new("profile-brief-file");
+    let repo = w.repo("app");
+    declare(&w, &repo, "- app: backend");
+    let tree = w.tree(&repo);
+    let prompt = format!(
+        "{}\nProfile: backend\nRead your full brief at /tmp/x.md\n",
+        w.block(&repo)
+    );
+    assert_eq!(
+        pushed_with_backend_prompt(&w, &repo, Some(&prompt)),
+        Said::Silent
+    );
+    assert!(profile_pass_file(&w, "backend", "app", &tree).is_file());
+}
+
+#[test]
+fn a_refused_missing_profile_says_what_the_launch_prompt_must_carry() {
+    let cases = [
+        ("profile-shape-none", None::<fn(&str) -> String>),
+        (
+            "profile-shape-file-only",
+            Some(|_: &str| "Read your full brief at /tmp/x.md\n".to_string()),
+        ),
+        (
+            "profile-shape-heading",
+            Some(|block: &str| {
+                format!("# Implementation review brief\n{block}\nProfile: backend\n")
+            }),
+        ),
+    ];
+    for (name, prompt) in cases {
+        let w = World::new(name);
+        let repo = w.repo("app");
+        declare(&w, &repo, "- app: backend");
+        let prompt = prompt.map(|of| of(&w.block(&repo)));
+        let said = pushed_with_backend_prompt(&w, &repo, prompt.as_deref());
+        let text = advised(&said);
+        assert!(
+            text.contains("missing code review of app tree")
+                && text.contains(": code-review-backend (declared in"),
+            "{name}: {text}"
+        );
+        assert!(text.ends_with(LAUNCH_PROMPT_SHAPE), "{name}: {text}");
+    }
+}
+
+#[test]
+fn a_rework_only_refusal_names_the_role_and_the_prompt_shape_once() {
+    let w = World::new("profile-shape-rework");
+    let repo = w.repo("app");
+    declare(&w, &repo, "- app: backend");
+    let mut t = Transcript::default();
+    t.review(
+        &w,
+        AGENT,
+        &w.block(&repo),
+        "Verdict: approve",
+        Done::Foreground,
+    );
+    t.profile_review(
+        &w,
+        "code-review-backend",
+        &profile_prompt(&w, &repo, "Profile: backend"),
+        "Verdict: rework",
+    );
+    let transcript = w.transcript("t", &t);
+    let said = w.push(&repo, "s1", Some(&transcript));
+    let text = advised(&said);
+    assert!(
+        text.contains(
+            "by code-review-backend (`--profile backend`) said rework, and no delta followed."
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("missing code review"), "{text}");
+    assert!(text.ends_with(LAUNCH_PROMPT_SHAPE), "{text}");
+    assert_eq!(text.matches(LAUNCH_PROMPT_SHAPE).count(), 1, "{text}");
+}
+
 #[test]
 fn a_profile_that_said_rework_is_not_a_pass() {
     let w = World::new("profile-rework");
@@ -3989,7 +4091,7 @@ fn a_profile_that_said_rework_is_not_a_pass() {
     let said = w.push(&repo, "s1", Some(&transcript));
     let text = advised(&said);
     assert!(
-        text.contains("by code-review-backend said rework"),
+        text.contains("by code-review-backend (`--profile backend`) said rework"),
         "{text}"
     );
 
