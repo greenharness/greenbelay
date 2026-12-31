@@ -1001,10 +1001,9 @@ fn record_with_one_bad_role_writes_nothing_and_refuses_on_one_line() {
     assert_eq!(o.status.code(), Some(1), "{}", err(&o));
     assert!(out(&o).is_empty());
     assert_eq!(err(&o).lines().count(), 1, "{}", err(&o));
-    assert!(
-        err(&o).contains("is not a reviewer of this plan; one of `backend`"),
-        "{}",
-        err(&o)
+    assert_eq!(
+        err(&o),
+        "greenbelay: finding 1: \"nope\\nx\" is not a reviewer of this plan; one of `backend`, `unix`\n"
     );
     assert!(w.rows().is_empty());
 }
