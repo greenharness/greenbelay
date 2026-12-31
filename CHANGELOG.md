@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+patch: `plan-panel` reads a `### Phase <n>` heading under `## Phases` as a phase, so such a plan is seated from the files it names, and a plan with no phase read is told the two accepted forms; a heading plan reviewed before the upgrade can be asked for a delta because its slice sha can move (follow-ups f442).
+
 ## v6.40.0
 
 minor: new rule `review-without-features` (`deny`) refuses an `implementation-review` launch or `SendMessage` resume on a repository with `features/` when neither the message nor a file it names has the line `# Features for the changed paths`; `install` adds a `PreToolUse` block for `SendMessage`, so run it again. `review-brief --interdiff` writes a degraded features block where git cannot list the changed paths, and `unmapped:` (with `features-unsynced`) no longer counts `features/`, CI and tool directories, or build and repository configuration files.

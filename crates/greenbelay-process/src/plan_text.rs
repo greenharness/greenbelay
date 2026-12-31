@@ -485,6 +485,25 @@ mod slice_tests {
     }
 
     #[test]
+    fn a_heading_slice_keeps_the_decision_and_the_phases_later_text() {
+        let plan = "## Phases\n### Phase 1\n`src/a.rs` first.\n- \u{1f9d1} decide: x.\nlater rust.\n### Phase 2\n`web/b.ts`.\n- \u{1f9d1} decide: y.\nlater ts.\n";
+        let s = slice(plan, rust).unwrap();
+        assert!(s.text.contains("later rust"), "{}", s.text);
+        assert!(s.text.contains("decide: x") && s.text.contains("decide: y"));
+        assert!(!s.text.contains("later ts"), "{}", s.text);
+    }
+
+    /// The sha the build before phase headings gave this bullet plan.
+    #[test]
+    fn a_bullet_plans_slice_sha_is_unchanged() {
+        let plan = "# T\n\n## Goal\nG.\n\n## Phases\nPreamble.\n- [ ] Phase 1 — `src/a.rs`: release.\n\n#### Detail\nmore.\n- \u{1f9d1} decide: x.\n- [ ] Phase 2 — `web/b.ts`: ts work.\n\n## Verification\n- v.\n";
+        assert_eq!(
+            sha(plan),
+            "4830aa7ef5781239abf4e97d8d8870982cec2fabd2f886eea8a9a002c1e8c1f4"
+        );
+    }
+
+    #[test]
     fn an_edit_outside_the_slice_keeps_its_sha() {
         let base = sha(PLAN);
         for (a, b) in [

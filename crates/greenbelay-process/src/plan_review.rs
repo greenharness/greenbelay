@@ -2117,8 +2117,12 @@ pub enum SeatSource {
     /// naming one.
     Paths,
     /// Every area of the plan's repositories: the Phases name no path, or
-    /// the `unnamed` phases name none while others do.
-    Areas { unnamed: Vec<String> },
+    /// the `unnamed` phases name none while others do. `no_phase_read`:
+    /// `## Phases` has text and none of it is a phase.
+    Areas {
+        unnamed: Vec<String>,
+        no_phase_read: bool,
+    },
 }
 
 impl SeatSource {
@@ -2161,14 +2165,27 @@ pub struct Advice {
 
 pub const NAME_THE_FILES: &str = "name the files each phase touches in backticks under ## Phases";
 
+/// Said in place of [`NAME_THE_FILES`] when `## Phases` has text and no phase
+/// is read from it: the form is what is wrong.
+pub const NAME_THE_PHASES: &str = "no phase read under ## Phases; write each as a \"- \" item or a \"### Phase <n>\" heading, with its files in backticks";
+
 impl Seating {
     /// The advice whenever the seats came from areas: naming each phase
     /// that names no file, when others do.
     pub fn advice(&self) -> Option<Advice> {
-        let SeatSource::Areas { unnamed } = &self.source else {
+        let SeatSource::Areas {
+            unnamed,
+            no_phase_read,
+        } = &self.source
+        else {
             return None;
         };
-        let tail = format!("{NAME_THE_FILES}; this panel was seated from the repositories' areas");
+        let remedy = if *no_phase_read {
+            NAME_THE_PHASES
+        } else {
+            NAME_THE_FILES
+        };
+        let tail = format!("{remedy}; this panel was seated from the repositories' areas");
         Some(match unnamed.as_slice() {
             [] => Advice {
                 text: tail,
@@ -2223,7 +2240,10 @@ pub fn seat(machine: &Meta, body: &str, trees: Vec<(String, RepoTree)>) -> Seati
     if named.is_empty() || !unnamed.is_empty() {
         return Seating {
             classes: in_todays_names(areas.iter().cloned()),
-            source: SeatSource::Areas { unnamed },
+            source: SeatSource::Areas {
+                unnamed,
+                no_phase_read: phases.is_empty() && file_types::phases_section_has_text(body),
+            },
             areas,
             repos: trees
                 .into_iter()
@@ -2456,14 +2476,19 @@ pub fn counts(text: &str, repos: &[String], round1: Option<&str>) -> Counts {
                 .paths
                 .iter()
                 .any(|p| VERSION_FILES.contains(&p.rsplit('/').next().unwrap_or(p)));
-            let said = lines
-                .get(s.lines.start..s.lines.end.min(lines.len()))
-                .is_some_and(|ls| {
-                    ls.iter().any(|l| {
-                        l.to_lowercase()
-                            .split(|c: char| !c.is_alphanumeric())
-                            .any(|w| w == "release")
-                    })
+            // A decision nested in the phase speaks for the person, not it.
+            let decided = |i: &usize| {
+                spans
+                    .iter()
+                    .any(|d| d.label.is_empty() && d.lines.contains(i))
+            };
+            let said = (s.lines.start..s.lines.end.min(lines.len()))
+                .filter(|i| !decided(i))
+                .any(|i| {
+                    lines[i]
+                        .to_lowercase()
+                        .split(|c: char| !c.is_alphanumeric())
+                        .any(|w| w == "release")
                 });
             named || said
         })
@@ -2675,6 +2700,35 @@ mod tests {
             "{none}"
         );
         assert!(!resolve_role("a\nb", &two).unwrap_err().contains('\n'));
+    }
+
+    /// The f276 plan of trade-agents wrote its phases as headings.
+    #[test]
+    fn a_plan_of_phase_headings_is_seated_from_its_paths() {
+        let body = "## Phases\n\n### Phase 1: read the setting\n\n`tests/unit/test_settings.py` covers it first.\n\n### Phase 2: use it\n\n`tests/unit/test_settings.py` covers the use.\n";
+        let tree = super::RepoTree {
+            areas: ["cli", "contract", "lang:python"].map(String::from).into(),
+            paths: vec!["tests/unit/test_settings.py".into()],
+        };
+        let seating = super::seat(&super::Meta::default(), body, vec![("r".into(), tree)]);
+        assert_eq!(seating.source, super::SeatSource::Paths);
+        assert_eq!(
+            seating.classes.into_iter().collect::<Vec<_>>(),
+            vec!["cli", "lang:python"]
+        );
+    }
+
+    #[test]
+    fn a_mid_phase_decision_is_counted_once_and_says_no_release() {
+        let plan = "## Phases\n\n### Phase 1\n`a.rs`\n- \u{1f9d1} release now?\n  a release or not\n\nthen `b.rs`\n";
+        let token = counts(plan, &["r".to_string()], None).to_string();
+        assert!(
+            token.starts_with("counts=repos:1,phases:1,prs:1,releases:0,person:1,"),
+            "{token}"
+        );
+        let said = plan.replace("then `b.rs`", "then release");
+        let token = counts(&said, &["r".to_string()], None).to_string();
+        assert!(token.contains(",releases:1,"), "{token}");
     }
 
     /// `steps:N` sits after `words:` (and its round-1 suffix) and before
