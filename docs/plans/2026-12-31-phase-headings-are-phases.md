@@ -176,8 +176,14 @@ See the reviews file linked above.
 
 Merged in #676 on 2026-12-31 (merge commit 5499da621). On the merged head,
 `cargo test -p greenbelay-process` and `cargo test --test plan_review` passed,
-and `greensummit/push-gate` was green. The full workspace suite was not run
-locally: the repository is in `rnd` mode, so main runs it after the merge. The
-ticket's Resolution on the decisions branch is still open.
+and `greensummit/push-gate` was green. No local run of the full workspace
+suite finished: relais run-663e6a315497f-15ca7 hit its 1200 s limit twice on
+the candidate and also on the base, with no failing test in the logs up to the
+cut. The repository is in `rnd` mode, so main runs the suite after the merge.
+The ticket's Resolution on the decisions branch is still open.
+
+- 2026-12-31 — this plan has a second, docs-only pull request, an exception to
+  one implementation pull request per repository: #676 merged with the plan
+  still `active` and held, and this one closes it.
 
 <!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=aeac9dbbb1ae -->
