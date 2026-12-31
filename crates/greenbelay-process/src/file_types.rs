@@ -165,11 +165,11 @@ pub fn misplaced_steps_headings(body: &str) -> Vec<usize> {
     scan(body).misplaced
 }
 
-/// Whether `## Phases` holds text, comment lines aside, and neither a phase
-/// nor a decision is read from it: its phases are in a form that is not one.
+/// Whether `## Phases` holds text, comment lines aside, and no phase is read
+/// from it, decisions or not: its phases are in a form that is not one.
 pub(crate) fn no_phase_read(body: &str) -> bool {
     let read = scan(body);
-    read.has_text && read.spans.is_empty()
+    read.has_text && read.spans.iter().all(|span| span.label.is_empty())
 }
 
 /// One flag per line of `body`: true for the lines of a steps block (its
@@ -854,9 +854,11 @@ mod heading_tests {
     }
 
     #[test]
-    fn text_with_no_phase_or_decision_is_no_phase_read() {
+    fn text_with_no_phase_is_no_phase_read_decisions_or_not() {
         assert!(no_phase_read("## Phases\n\n1. build `a.rs`\n"));
-        assert!(!no_phase_read("## Phases\n\n- \u{1f9d1} which?\n"));
+        assert!(no_phase_read(
+            "## Phases\n\n1. build `a.rs`\n- \u{1f9d1} which?\n"
+        ));
         assert!(!no_phase_read("## Phases\n\n<!-- panel: repos=r -->\n"));
     }
 

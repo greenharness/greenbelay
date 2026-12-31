@@ -2123,7 +2123,7 @@ pub enum SeatSource {
 /// Why a plan's Phases did not seat its panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unseated {
-    /// `## Phases` has text and none of it is a phase or a decision.
+    /// `## Phases` has text and none of it is a phase.
     NoPhaseRead,
     /// No phase names a path.
     NoPathNamed,
