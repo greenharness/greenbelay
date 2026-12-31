@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f505-greenbelay-size-summary-plan-pass-counts
 repos: [greenbelay]
 adrs: []
@@ -22,3 +22,6 @@ f313's plan recorded only "ok" for its test runs. Record the pass counts measure
 
 ## Verification
 Counts on `ae7622bf7`: size_summary 6 + 2 passed; `--test hook size` 12 passed; full run 1478 passed, 0 failed, 1 ignored over 64 binaries.
+
+## Implementation review
+Skipped: docs-only change to a plan; no code in the diff.
