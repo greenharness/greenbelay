@@ -582,6 +582,15 @@ review's own `by-tree/` files are unchanged. A missing profile is refused:
 missing code review of <repo> tree <12 hex>: <agent> [--lang <x>], … (declared in <plan path>). Launch them on this tree, or narrow ## Code review with a reason.
 ```
 
+The message then lists each missing profile's brief (`Their briefs: …`). A
+`rework` with no counted delta is refused too, naming the role
+(``by <agent> (`--profile <role>`) said <verdict>, and no delta followed.``).
+Both refusals end with:
+
+```
+Start each launch prompt with its brief's `<<<TREE …>>>` line, its `<<<RULES …>>>` line if it has one, and exactly one `Profile: <role>` line (`<role>` is the brief's `--profile` value), copied above any heading, fence or diff (the brief itself opens with a heading); the rest of the brief may be a file the prompt names. A `SendMessage` delta opens the same way; it may leave the `Profile:` line out.
+```
+
 The person's Overrule of a profile's `rework` uses
 `[implementation-review <repo>@<sha64> profile=<role>]` and writes that
 profile's pass only.
