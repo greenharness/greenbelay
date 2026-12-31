@@ -137,10 +137,11 @@ no edit and `plan-panel` can print `panel=delta`; the release note says so.
 
 ### Observed (2026-12-31)
 
-- `cargo test -p greenbelay-process --lib` and `--test plan_review` pass; they
+- `cargo test -p greenbelay-process --lib`: 580 passed, 0 failed.
+  `--test plan_review`: 68 passed, 0 failed, 1 ignored. They
   hold the f276-shaped `seat` test and every unit case listed above.
 - The f276 plan: `seats=paths`, `phases:2`, four seats, no architect or po.
-- 6.40.0 against this tree, on copies of 1,466 plans. The 1,308 without a phase
+- 6.40.0 against this tree, on copies of 1,468 plans. The 1,310 without a phase
   heading give the same stdout and exit status; 19 also get the new advice. Of
   the 158 with one: 45 go from areas to paths, 77 stay on paths, 5 stay on areas,
   none goes from paths to areas, and 31 exit 1 in both (20 have no machine
@@ -155,12 +156,21 @@ no edit and `plan-panel` can print `panel=delta`; the release note says so.
   instead of `"### Phase <n>" heading`, because `### Phase two` is not read.
 - 2026-12-31 — a dotted number (`Phase 1.2`) is a phase of its own, because it
   would have folded into `Phase 1`.
+- 2026-12-31 — an item `- Phase 1` after a steps block that follows
+  `### Phase 1` counts again, because items after the block read as today.
 - 2026-12-31 — the branch also refreshes the vendored decisions pack, which
   worktree-task's Start asks of every task branch.
 
 ## Full reviews (reference)
 
 See the reviews file linked above.
+
+## Implementation review
+
+- implementation-review (opus): round 1 approve-with-changes (117k, 60 s), delta approve-with-changes (55k), confirming delta approve-with-changes (39k), its one finding fixed here.
+- code-review backend: approve-with-changes (59k), delta approve; bold and dotted numbers fixed.
+- code-review lang:rust: approve-with-changes (66k), delta approve; `deliberate:` the state of `scan` stays in commented locals, to leave the item path as it was.
+- code-review tui: approve-with-changes (46k), delta approve; advice and doc wording fixed.
 
 ### Handoff
 
