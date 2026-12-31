@@ -113,9 +113,10 @@ pub struct Phase {
 
 /// The phases of a plan body and the paths each names. A phase is a
 /// top-level list item under `## Phases`, labelled by its own `Phase <n>`
-/// or else by its place (`phase 3`); its continuation lines belong to it. A
-/// `🧑` decision is not a phase. Only Phases count: Context and evidence
-/// cite files a plan does not change.
+/// or else by its place (`phase 3`), its continuation lines included; or a
+/// `### Phase <n>` heading with everything under it. A `🧑` decision is not a
+/// phase. Only Phases count: Context and evidence cite files a plan does not
+/// change.
 pub fn phases(body: &str) -> Vec<Phase> {
     phase_spans(body)
         .into_iter()
@@ -127,10 +128,12 @@ pub fn phases(body: &str) -> Vec<Phase> {
         .collect()
 }
 
-/// One top-level item of `## Phases` and the lines it covers, as indices
-/// into `body.lines()`: from its own line to the next top-level item or the
-/// end of the section, so its continuation lines and fenced examples are its
-/// own. A `🧑` decision has an empty label.
+/// One phase or decision of `## Phases` and the lines it covers, as indices
+/// into `body.lines()`, so its continuation lines and fenced examples are its
+/// own. A `🧑` decision has an empty label. A top-level item runs to the next
+/// item or the end of the section; a `### Phase <n>` heading to the next such
+/// heading, `### 🧑` heading or the section's end. A `- 🧑` bullet under a
+/// phase heading is a span nested in the phase's, listed after it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhaseSpan {
     pub label: String,
@@ -138,9 +141,9 @@ pub struct PhaseSpan {
     pub lines: std::ops::Range<usize>,
 }
 
-/// Every top-level item of `## Phases`, `🧑` decisions included, with the
-/// lines each covers. The section's text before its first item belongs to
-/// no item. [`phases`] is this without the decisions.
+/// Every phase and decision of `## Phases`, with the lines each covers. The
+/// section's text before the first one belongs to none. [`phases`] is this
+/// without the decisions.
 pub fn phase_spans(body: &str) -> Vec<PhaseSpan> {
     scan(body).spans
 }
@@ -162,6 +165,13 @@ pub fn misplaced_steps_headings(body: &str) -> Vec<usize> {
     scan(body).misplaced
 }
 
+/// Whether `## Phases` holds text, comment lines aside, and no phase is read
+/// from it, decisions or not: its phases are in a form that is not one.
+pub(crate) fn no_phase_read(body: &str) -> bool {
+    let read = scan(body);
+    read.has_text && read.spans.iter().all(|span| span.label.is_empty())
+}
+
 /// One flag per line of `body`: true for the lines of a steps block (its
 /// heading and the lines under it, up to the next heading or the next phase
 /// or decision item). `next_open` and `phase_count` skip them, so the block
@@ -175,15 +185,65 @@ struct Scan {
     steps: Vec<String>,
     misplaced: Vec<usize>,
     steps_mask: Vec<bool>,
+    has_text: bool,
+}
+
+/// `text` without a leading `[ ] `/`[x] ` checkbox.
+fn without_checkbox(text: &str) -> &str {
+    let text = text.trim_start();
+    ["[ ] ", "[x] ", "[X] "]
+        .iter()
+        .find_map(|checkbox| text.strip_prefix(checkbox))
+        .unwrap_or(text)
+        .trim_start()
 }
 
 fn item_text(line: &str) -> &str {
-    let after_marker = line[2..].trim_start();
-    ["[ ] ", "[x] ", "[X] "]
-        .iter()
-        .find_map(|checkbox| after_marker.strip_prefix(checkbox))
-        .unwrap_or(after_marker)
-        .trim_start()
+    without_checkbox(&line[2..])
+}
+
+/// The label an item or heading gives itself: `Phase <n>` for text that
+/// starts with `Phase `.
+fn own_label(text: &str) -> Option<String> {
+    let number: String = text
+        .strip_prefix("Phase ")?
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .collect();
+    Some(format!("Phase {number}"))
+}
+
+/// The number a phase gives itself, dots kept (`1.2`), emphasis around it
+/// ignored (`**Phase 1**`). `None` for text that starts with no `Phase <n>`.
+fn own_number(text: &str) -> Option<&str> {
+    let after = text
+        .trim_start_matches(['*', '_', '`'])
+        .strip_prefix("Phase ")?;
+    let end = after
+        .find(|c: char| !c.is_ascii_alphanumeric() && c != '.')
+        .unwrap_or(after.len());
+    let number = after[..end].trim_end_matches('.');
+    number
+        .starts_with(|c: char| c.is_ascii_digit())
+        .then_some(number)
+}
+
+/// The number of a `### Phase <n>` heading, `<n>` starting with a digit.
+fn heading_number(line: &str) -> Option<&str> {
+    let title = without_checkbox(line.strip_prefix("### ")?);
+    if !title.starts_with("Phase ") {
+        return None;
+    }
+    own_number(title)
+}
+
+/// A span that starts at line `at` and is still open.
+fn opened(label: String, at: usize) -> PhaseSpan {
+    PhaseSpan {
+        label,
+        paths: Vec::new(),
+        lines: at..usize::MAX,
+    }
 }
 
 fn scan(body: &str) -> Scan {
@@ -195,29 +255,46 @@ fn scan(body: &str) -> Scan {
     let mut misplaced: Vec<usize> = Vec::new();
     let mut steps_mask: Vec<bool> = Vec::new();
     let close = |out: &mut Vec<PhaseSpan>, at: usize| {
-        if let Some(last) = out.last_mut() {
-            if last.lines.end == usize::MAX {
-                last.lines.end = at;
-            }
+        for open in out.iter_mut().filter(|s| s.lines.end == usize::MAX) {
+            open.lines.end = at;
         }
     };
+    // The open `###` block (a phase or a decision heading) and, in a phase
+    // block, the open `- 🧑` bullet. Both index `out`.
+    let mut block: Option<usize> = None;
+    let mut nested: Option<usize> = None;
+    // Whether a phase heading was read: only then is `### 🧑` a decision.
+    let mut headed = false;
+    // The numbers phases gave themselves so far, to know a repeat.
+    let mut numbers: Vec<&str> = Vec::new();
+    let mut has_text = false;
     let mut count = 0;
     for (i, line) in body.lines().enumerate() {
         count = i + 1;
         steps_mask.push(false);
         let prose = fence.prose(line);
+        if let Some(decision) = nested {
+            if !line.trim().is_empty() && !line.starts_with([' ', '\t']) {
+                out[decision].lines.end = i;
+                nested = None;
+            }
+        }
         if let Some(title) = prose.and_then(|t| t.strip_prefix("## ")) {
             if inside {
                 close(&mut out, i);
             }
             inside = title.trim().trim_end_matches('#').trim_end() == "Phases";
             in_steps = false;
+            (block, nested, headed) = (None, None, false);
             continue;
         }
+        let text = line.trim();
+        has_text |= inside && !text.is_empty() && !text.starts_with("<!--");
         if let Some(t) = prose {
             if t.trim_end() == STEPS_HEADING {
                 if inside {
                     close(&mut out, i);
+                    (block, nested) = (None, None);
                     in_steps = true;
                     steps_mask[i] = true;
                 } else {
@@ -253,29 +330,46 @@ fn scan(body: &str) -> Scan {
             }
             in_steps = false;
         }
-        if top {
+        let phase_heading = prose
+            .and_then(heading_number)
+            // A repeated number is a detail section or a record, not a phase.
+            .filter(|number| !numbers.contains(number));
+        let decision_heading = headed && prose.is_some_and(|t| t.starts_with("### 🧑"));
+        if phase_heading.is_some() || decision_heading {
+            close(&mut out, i);
+            headed = true;
+            nested = None;
+            block = Some(out.len());
+            numbers.extend(phase_heading);
+            let label = phase_heading.map(|number| format!("Phase {number}"));
+            out.push(opened(label.unwrap_or_default(), i));
+        } else if let Some(heading) = block {
+            // A bullet under a heading is its text, a `- 🧑` under a phase
+            // excepted.
+            if top && !out[heading].label.is_empty() && item_text(line).starts_with('🧑') {
+                nested = Some(out.len());
+                out.push(opened(String::new(), i));
+            }
+        } else if top {
             close(&mut out, i);
             let item_text = item_text(line);
+            numbers.extend(own_number(item_text));
             let label = if item_text.starts_with('🧑') {
                 // A decision for the person ends the phase before it.
                 String::new()
-            } else if let Some(after) = item_text.strip_prefix("Phase ") {
-                let number: String = after
-                    .chars()
-                    .take_while(|c| c.is_ascii_alphanumeric())
-                    .collect();
-                format!("Phase {number}")
             } else {
-                let place = out.iter().filter(|p| !p.label.is_empty()).count() + 1;
-                format!("phase {place}")
+                own_label(item_text).unwrap_or_else(|| {
+                    let place = out.iter().filter(|p| !p.label.is_empty()).count() + 1;
+                    format!("phase {place}")
+                })
             };
-            out.push(PhaseSpan {
-                label,
-                paths: Vec::new(),
-                lines: i..usize::MAX,
-            });
+            out.push(opened(label, i));
         }
-        if let Some(current) = out.last_mut().filter(|c| c.lines.end == usize::MAX) {
+        let current = match nested.or(block) {
+            Some(open) => out.get_mut(open),
+            None => out.last_mut().filter(|c| c.lines.end == usize::MAX),
+        };
+        if let Some(current) = current {
             for span in spans(line) {
                 if let Some(p) = path_in_span(span) {
                     if !current.paths.contains(&p) {
@@ -291,6 +385,7 @@ fn scan(body: &str) -> Scan {
         steps,
         misplaced,
         steps_mask,
+        has_text,
     }
 }
 
@@ -639,5 +734,139 @@ mod misplaced_steps_tests {
         let spans = phase_spans(plan);
         let last = spans.last().expect("one phase");
         assert_eq!(last.lines.end, 4, "the span ends at the heading: {last:?}");
+    }
+}
+
+#[cfg(test)]
+mod heading_tests {
+    use super::*;
+
+    /// (label, paths) of every span, decisions with an empty label.
+    fn read(phases: &str) -> Vec<(String, Vec<String>)> {
+        phase_spans(&format!("## Phases\n\n{phases}"))
+            .into_iter()
+            .map(|s| (s.label, s.paths))
+            .collect()
+    }
+
+    fn span(label: &str, paths: &[&str]) -> (String, Vec<String>) {
+        (
+            label.to_string(),
+            paths.iter().map(|p| p.to_string()).collect(),
+        )
+    }
+
+    #[test]
+    fn bullets_and_the_heading_itself_belong_to_the_phase() {
+        assert_eq!(
+            read("### Phase 1: `a.rs`\n- do `b.rs`\n* and `c.rs`\n### [x] Phase 2\n- `d.rs`\n"),
+            vec![
+                span("Phase 1", &["a.rs", "b.rs", "c.rs"]),
+                span("Phase 2", &["d.rs"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn another_heading_is_the_phases_text() {
+        assert_eq!(
+            read("### Phase 1\n`a.rs`\n### Tests\n- `t.rs`\n#### Detail\n`u.rs`\n"),
+            vec![span("Phase 1", &["a.rs", "t.rs", "u.rs"])]
+        );
+    }
+
+    #[test]
+    fn a_decision_bullet_nests_and_the_phase_takes_the_later_paths() {
+        let body = "## Phases\n### Phase 1\n`a.rs`\n- \u{1f9d1} which `d.rs`?\n  or `e.rs`\n\n- then `b.rs`\n";
+        let spans = phase_spans(body);
+        assert_eq!(spans.len(), 2);
+        assert_eq!(spans[0].paths, vec!["a.rs", "b.rs"]);
+        assert_eq!(spans[0].lines, 1..7);
+        assert_eq!(spans[1].label, "");
+        assert_eq!(spans[1].paths, vec!["d.rs", "e.rs"]);
+        assert_eq!(spans[1].lines, 3..6);
+    }
+
+    #[test]
+    fn a_decision_heading_holds_its_option_bullets() {
+        assert_eq!(
+            read("### Phase 1\n`a.rs`\n### \u{1f9d1} which?\n- one `b.rs`\n- \u{1f9d1} two\n### Options\n`c.rs`\n### Phase 2\n`d.rs`\n"),
+            vec![
+                span("Phase 1", &["a.rs"]),
+                span("", &["b.rs", "c.rs"]),
+                span("Phase 2", &["d.rs"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_steps_block_ends_the_phase_until_the_next_heading() {
+        let body = "## Phases\n### Phase 1\n`a.rs`\n### \u{1f9d1} Your steps\n- cut `x.rs`\n- Phase 4 `y.rs`\n### Phase 2\n- `b.rs`\n";
+        assert_eq!(steps(body), vec!["cut `x.rs`"]);
+        let got: Vec<_> = phases(body).into_iter().map(|p| p.label).collect();
+        assert_eq!(got, vec!["Phase 1", "Phase 4", "Phase 2"]);
+        assert_eq!(named_paths(body), vec!["a.rs", "y.rs", "b.rs"]);
+    }
+
+    #[test]
+    fn a_fenced_heading_and_a_heading_without_a_number_open_nothing() {
+        assert_eq!(
+            read("### Phase 1\n```\n### Phase 9\n`x.rs`\n```\n### Phase two\n`a.rs`\n"),
+            vec![span("Phase 1", &["a.rs"])]
+        );
+    }
+
+    #[test]
+    fn a_heading_phase_may_name_no_file() {
+        let body = "## Phases\n### Phase 1\n`a.rs`\n### Phase 2: release\n- install\n";
+        assert_eq!(phases_without_paths(body), vec!["Phase 2"]);
+    }
+
+    #[test]
+    fn a_repeated_number_opens_nothing() {
+        // After an item: read as today, the item's text.
+        assert_eq!(
+            read("- Phase 1 `a.rs`\n### Phase 1 record\n`b.rs`\n"),
+            vec![span("Phase 1", &["a.rs", "b.rs"])]
+        );
+        // After a heading: the text of the heading phase it sits in.
+        assert_eq!(
+            read("### Phase 1\n`a.rs`\n### Phase 2\n### Phase 1 record\n- `b.rs`\n"),
+            vec![span("Phase 1", &["a.rs"]), span("Phase 2", &["b.rs"])]
+        );
+        // After a bold item, which keeps its place label.
+        assert_eq!(
+            read("- [ ] **Phase 1** `a.rs`\n### Phase 1 record\n`b.rs`\n"),
+            vec![span("phase 1", &["a.rs", "b.rs"])]
+        );
+    }
+
+    #[test]
+    fn a_dotted_number_is_its_own_phase() {
+        assert_eq!(
+            read("### Phase 1.1: x\n`a.rs`\n### Phase 1.2\n`b.rs`\n### Phase 2.\n`c.rs`\n"),
+            vec![
+                span("Phase 1.1", &["a.rs"]),
+                span("Phase 1.2", &["b.rs"]),
+                span("Phase 2", &["c.rs"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn text_with_no_phase_is_no_phase_read_decisions_or_not() {
+        assert!(no_phase_read("## Phases\n\n1. build `a.rs`\n"));
+        assert!(no_phase_read(
+            "## Phases\n\n1. build `a.rs`\n- \u{1f9d1} which?\n"
+        ));
+        assert!(!no_phase_read("## Phases\n\n<!-- panel: repos=r -->\n"));
+    }
+
+    #[test]
+    fn a_place_label_is_not_a_repeat() {
+        assert_eq!(
+            read("- the intro `i.rs`\n### Phase 1\n- `a.rs`\n"),
+            vec![span("phase 1", &["i.rs"]), span("Phase 1", &["a.rs"])]
+        );
     }
 }

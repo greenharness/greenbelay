@@ -46,6 +46,14 @@ too, and the advice names each phase without one (`Phase 5 names no file`).
 On the review ledger, plans seated from the files of only some phases had
 dropped seats that made 95 accepted serious findings.
 
+A phase is read in two forms: a top-level `- ` or `* ` item under
+`## Phases`, or a `### Phase <n>` heading there (`<n>` starting with a digit),
+which holds everything under it, its bullets included, up to the next
+`### Phase <n>` or `### 🧑` heading. A heading that repeats an earlier
+phase's number is not a new phase but ordinary text. A numbered list (`1. …`) is not read as
+phases. When `## Phases` has text and no phase is read, the advice names those
+two forms instead.
+
 | area (when no file is named) | reviewers |
 |---|---|
 | always | `language` for each language, and `backend` |
@@ -118,7 +126,7 @@ and agent lines still start on line 2. Readers take keys by name. A new key
 goes before `merge-candidates`, which stays the last comma field:
 
 - `repos`: the machine comment's list;
-- `phases`: the phases under `## Phases`;
+- `phases`: the phases under `## Phases`, items and `### Phase <n>` headings;
 - `prs`: the repositories the machine comment declares;
 - `releases`: phases naming a version file (`Cargo.toml`, `package.json`,
   `plugin.json`, `pyproject.toml`, `greenharness.toml`) or the word

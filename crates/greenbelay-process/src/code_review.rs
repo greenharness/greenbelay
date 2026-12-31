@@ -253,7 +253,7 @@ pub fn proposal(plan_text: &str) -> Result<String, String> {
     for repo in &seated.repos {
         let proposed = match seated.source {
             SeatSource::Paths => proposed_for_paths(&repo.paths, &repo.areas, &machine.adds),
-            SeatSource::Areas { .. } => match proposed(&repo.areas) {
+            SeatSource::Areas(_) => match proposed(&repo.areas) {
                 profiles if profiles.is_empty() => {
                     Proposal::NoReview(NoReviewReason::NoLanguageArea)
                 }
