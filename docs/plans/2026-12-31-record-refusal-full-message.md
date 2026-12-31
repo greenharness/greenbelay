@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f479-greenbelay-record-refusal-test-prefix
 repos: [greenbelay]
 adrs: []
@@ -49,7 +49,7 @@ written as that literal plus the trailing newline, and keeps its other assertion
 so the equality also covers sorting and dedup.
 
 ## Phases
-- [ ] Phase 1 — assert the full refusal line: `tests/plan_apply.rs`
+- [x] Phase 1 — assert the full refusal line: `tests/plan_apply.rs`
 
 ## Decision log
 - 2026-12-31 — Exact equality, not a longer `contains`, so added or removed text
@@ -59,6 +59,18 @@ so the equality also covers sorting and dedup.
 - Phase 1: run the one test → it passes on the current code. On a throwaway edit,
   change `resolve_role`'s list separator from `", "` to `" or "` → the old
   `contains` assertion still passes and the new equality fails.
+
+Observed 2026-12-31:
+- current code: `record_with_one_bad_role` → 1 passed, 0 failed.
+- separator `" or "`: new equality fails (stderr "one of `backend` or `unix`", exit 101);
+  the old `contains` test passes. Production file restored; only the test is changed.
+
+## Implementation review
+- implementation-review: approve-with-changes; both findings (observed results, tick and done) fixed here; 83k, 31 s.
+- lang:rust: approve, no findings; 35k, 11 s.
+
+## Outcome
+The test asserts the whole stderr line. No production change.
 
 ## Full reviews (reference)
 - backend: round 1 approve-with-changes (mutation high, literal low), 45k, 70 s; round 2 approve-with-changes (Picture bracket low), 29k, 27 s.
