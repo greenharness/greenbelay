@@ -123,4 +123,11 @@ In the brief a path a feature owns is matched before this filter, so an owned co
 - 2026-12-31: a reviewer is resumed by agent id only: none of 2,128 recorded launches carried a name, so a `to` that is a name is not judged.
 - 2026-12-31: the first relais run was cancelled at its wall time with its candidate kept (its worker had finished); the successor run-663e47b43bba6-eef1 was accepted.
 
+## Implementation review
+
+- implementation-review (opus): round 1 approve-with-changes, 6 fixed; Delta, 1 blocker and 1 low fixed; confirming Delta approve. 276k tokens, 171 s.
+- backend (sonnet): round 1, 4 low fixed; Delta, 1 low fixed; confirming Delta approve. 111k tokens, 111 s.
+- lang:rust (sonnet): round 1, 3 low fixed; Delta approve. 124k tokens, 75 s.
+- unix (sonnet): round 1, 2 low fixed; Delta approve. 93k tokens, 67 s.
+
 <!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=14e88d2af0ce -->
