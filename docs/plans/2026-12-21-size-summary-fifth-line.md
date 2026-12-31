@@ -28,3 +28,9 @@ says so, because the cap still guards against a broken greenspotter.
 `cargo test size_summary` and `cargo test --test hook size`.
 
 Observed after the last change: `cargo test size_summary` ok (unit tests incl. `five_lines_are_kept_and_a_cut_is_marked`, `one_cut_line_is_marked`); `cargo test --test hook size` ok (incl. the six-line `the_size_summary_is_cut_to_five_lines_of_at_most_200_characters`).
+
+Counts on origin/main `ae7622bf7` (recorded for f505, 2026-12-31):
+
+- `cargo test size_summary`: unit tests `test result: ok. 6 passed; 0 failed`; `tests/hook.rs` `test result: ok. 2 passed; 0 failed`.
+- `cargo test --test hook size`: `test result: ok. 12 passed; 0 failed`.
+- Full `cargo test`: 64 test binaries, every one `ok`; 1478 passed, 0 failed, 1 ignored in all.
