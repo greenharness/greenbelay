@@ -24,7 +24,7 @@ const BRIEF_TITLE: &[u8] = b"# Implementation review ";
 const FILE_CAP: u64 = 1 << 20;
 /// Named files read per message.
 const MAX_FILES: usize = 32;
-/// Names listed in each of the refusal's two lists.
+/// Names listed in each of the refusal's lists.
 const MAX_LISTED: usize = 3;
 /// Claude Code's agent id: `a` and sixteen hex digits.
 const AGENT_ID_LEN: usize = 17;

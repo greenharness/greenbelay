@@ -3076,7 +3076,16 @@ fn on_launch(op: &crate::payload::AgentLaunch) -> Decision {
     };
     let other_rule = match features {
         Decision::Deny(_) => OtherRule::Refuses,
-        _ => OtherRule::Allows,
+        Decision::Silent
+        | Decision::Advise(_)
+        | Decision::Ask(_)
+        | Decision::Rewrite { .. }
+        | Decision::Context(_)
+        | Decision::Assert(_)
+        | Decision::AssertAfterFailure(_)
+        | Decision::Continue(_)
+        | Decision::UserNote(_)
+        | Decision::PromptContext { .. } => OtherRule::Allows,
     };
     match (features, on_agent(op, other_rule)) {
         (Decision::Silent, model) => model,

@@ -6694,6 +6694,20 @@ fn an_absolute_brief_is_found_past_the_file_cap() {
     assert_eq!(reply.stdout, "");
 }
 
+#[test]
+fn a_relative_brief_past_the_file_cap_is_not_read() {
+    let world = Reviewed::new("rwf00013");
+    world.file("brief.md", &format!("{HEADING_LINE}\n"));
+    let names: Vec<String> = (0..32).map(|n| format!("f{n}.rs")).collect();
+    for name in &names {
+        world.file(name, "x\n");
+    }
+    let within = format!("changed: {} brief.md", names[1..].join(" "));
+    assert_eq!(world.launch(&within).stdout, "");
+    let past = format!("changed: {} brief.md", names.join(" "));
+    features_refusal(&world.launch(&past));
+}
+
 #[cfg(unix)]
 #[test]
 fn a_named_fifo_is_not_opened_and_an_unreadable_file_is_listed() {
