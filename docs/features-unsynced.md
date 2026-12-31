@@ -23,8 +23,10 @@ merge-base with the remote's default branch and writes one journal line:
 | `unverifiable` | greencrag failed or took over 5 s, git could not list the changes, or the pushed commit is not the checkout's `HEAD` (greencrag reads the working tree's map); the line ends `cause=<why>` |
 
 No line is written when the repository has no map. Product paths leave out `docs/`, `changes/`,
-`.adr/` and test code, as the review brief's features block does. Every
-outcome lets the push through.
+`.adr/`, test code, the map and tool directories (`features/`, `.github/`, `.forgejo/`, `.gitea/`,
+`.circleci/`, `.cargo/`, `.claude/`) and build or repository configuration files (`Makefile`,
+manifests, lockfiles and the like), as the review brief's features block does. Every outcome lets
+the push through.
 
 Each line's excerpt starts `repo=<name> branch=<branch> tree=<id>`; a
 `watched` line adds `features=<ids> paths=<n>` (at most 8 ids, then

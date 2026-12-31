@@ -86,12 +86,12 @@ In the brief a path a feature owns is matched before this filter, so an owned co
 
 ### Phase 1: the rule, the block and the filter, one pull request
 
-- [ ] `crates/greenbelay-process/src/features_block.rs`: the filter; a degraded block for changed paths git could not list; the heading as one public constant.
-- [ ] `crates/greenbelay-process/src/review_brief.rs`: the delta brief writes that degraded block.
-- [ ] `crates/greenbelay-guard/src/rules/review_without_features.rs`: the `RULE` (as `plan_review_panel` has its own in the guard); `crates/greenbelay-process/src/features_launch.rs`: the judgement.
-- [ ] `crates/greenbelay-guard/src/payload.rs`: `transcript` on the agent launch, and a `SendMessage` event; `crates/greenbelay-guard/src/settings.rs`: the `SendMessage` install target.
-- [ ] `src/hook.rs`, `src/rule_table.rs`, `crates/greenbelay-guard/src/rollup.rs`, `crates/greenbelay-guard/src/backtest.rs`, `crates/greenbelay-guard/src/corpus.rs`: dispatch and registration.
-- [ ] `docs/rules.md`, `docs/stances.md`, `CHANGELOG.md`.
+- [x] `crates/greenbelay-process/src/features_block.rs`: the filter; a degraded block for changed paths git could not list; the heading as one public constant.
+- [x] `crates/greenbelay-process/src/review_brief.rs`: the delta brief writes that degraded block.
+- [x] `crates/greenbelay-guard/src/rules/review_without_features.rs`: the `RULE` (as `plan_review_panel` has its own in the guard); `crates/greenbelay-process/src/features_launch.rs`: the judgement.
+- [x] `crates/greenbelay-guard/src/payload.rs`: `transcript` on the agent launch, and a `SendMessage` event; `crates/greenbelay-guard/src/settings.rs`: the `SendMessage` install target.
+- [x] `src/hook.rs`, `src/rule_table.rs`, `crates/greenbelay-guard/src/rollup.rs`, `crates/greenbelay-guard/src/backtest.rs`, `crates/greenbelay-guard/src/corpus.rs`: dispatch and registration.
+- [x] `docs/rules.md`, `docs/stances.md`, `CHANGELOG.md`.
 
 ### Phase 2: release and install
 
@@ -101,19 +101,24 @@ In the brief a path a feature owns is matched before this filter, so an owned co
 
 | Check | Expected | Observed |
 |---|---|---|
-| launch on a mapped repository, hand-written message (hook test) | deny, names `greenbelay review-brief` | |
-| same, block inline; block in a named file (bare, backticked, `key=/path`, `@/path`); repository with no `features/`; another agent type | silent | |
-| message names a brief without the block, or a file that does not exist | deny | |
-| session in another repository, TREE names the mapped one | deny | |
-| `SendMessage` resume with a TREE block and no features block; then with one; then to another agent type | deny; silent; silent | |
-| launch that also lacks its preferred model | one deny with both texts, no `fixed` line | |
-| the same with the new rule at `advise` | model set, both texts | |
-| `review-brief --interdiff` on a mapped repository: on top, rebased, with greencrag absent, for a profile | the heading each time | |
-| the delta brief's block function given a git error (unit) | degraded block and notice | |
-| `features/x.md`, `Makefile`, `.github/workflows/ci.yaml`, `crates/a/Cargo.toml`, `src/a.rs` unmatched | only `src/a.rs` is `unmapped:`, `excluded 4` | |
-| near misses `src/features/a.rs`, `src/Makefile.rs`, `src/cargo/x.rs` | `unmapped:` | |
-| `features-unsynced`, a branch changing only `Makefile` and `Cargo.toml` | `unowned` | |
-| replay over the relais reviews of the last 9 days, inline and still-existing briefs | no refusal of one that had the block; those without it refused; both counts recorded | |
-| installed binary, a real relais tree | refusal seen, then a `review-brief` launch passes; a real `SendMessage` resume of that reviewer without the block is refused, with it delivered | |
+| launch on a mapped repository, hand-written message (hook test) | deny, names `greenbelay review-brief` | as expected (hook test) |
+| same, block inline; block in a named file (bare, backticked, `key=/path`, `@/path`); repository with no `features/`; another agent type | silent | silent, each form |
+| message names a brief without the block, or a file that does not exist | deny | deny, both files listed |
+| session in another repository, TREE names the mapped one | deny | deny |
+| `SendMessage` resume with a TREE block and no features block; then with one; then to another agent type | deny; silent; silent | deny; silent; silent |
+| launch that also lacks its preferred model | one deny with both texts, no `fixed` line | one deny, both texts, `fix-dropped` |
+| the same with the new rule at `advise` | model set, both texts | model set, both texts; at `observe` only the model note |
+| `review-brief --interdiff` on a mapped repository: on top, rebased, with greencrag absent, for a profile | the heading each time | heading each time |
+| the delta brief's block function given a git error (unit) | degraded block and notice | degraded block and notice |
+| `features/x.md`, `Makefile`, `.github/workflows/ci.yaml`, `crates/a/Cargo.toml`, `src/a.rs` unmatched | only `src/a.rs` is `unmapped:`, `excluded 4` | `unmapped 1; excluded 4` |
+| near misses `src/features/a.rs`, `src/Makefile.rs`, `src/cargo/x.rs` | `unmapped:` | not excluded |
+| `features-unsynced`, a branch changing only `Makefile` and `Cargo.toml` | `unowned` | `unowned`, with a stub that owns both |
+| replay over the relais reviews of the last 9 days, inline and still-existing briefs | no refusal of one that had the block; those without it refused; both counts recorded | 0 of 208 with the block refused; 463 of 463 others on relais refused (206 name a brief since deleted), 20 more with a malformed TREE line, all relais; 0 of 1,100 on other repositories refused |
+| installed binary, a real relais tree | refusal seen, then a `review-brief` launch passes; a real `SendMessage` resume of that reviewer without the block is refused, with it delivered | built binary on relais `origin/main`: refused, then full and delta briefs pass; the installed one is Phase 2 |
+
+## Decision log
+
+- 2026-12-31: a message with no TREE block takes the repository from a named brief's TREE line before the working directory. The replay showed that a review of another repository, sent from a relais session, could otherwise never pass.
+- 2026-12-31: the first relais run was cancelled at its wall time with its candidate kept (its worker had finished); the successor run-663e47b43bba6-eef1 was accepted.
 
 <!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=14e88d2af0ce -->

@@ -257,7 +257,8 @@ fn decide(raw: &str) -> Decision {
         Event::PreGrep(op) => on_grep(&op),
         Event::PreScreenshot(op) => on_screenshot(&op),
         Event::PreRelaisRun(op) => on_relais_run(&op),
-        Event::PreAgent(op) => on_agent(&op),
+        Event::PreAgent(op) => on_launch(&op),
+        Event::PreSend(op) => on_send(&op),
         Event::PostLsp(call) => on_post_lsp(&call),
         Event::PostFile(op) => on_post_file(&op),
         Event::PostWrite(op) => on_post_write(&op),
@@ -3049,9 +3050,124 @@ fn agent_project(cwd: &std::path::Path) -> std::path::PathBuf {
         .unwrap_or_else(|| cwd.to_path_buf())
 }
 
+/// An `Agent` or `Task` launch: `review-without-features` first, so that a
+/// model correction it refuses is not journalled as made, then
+/// `agent-preferred-model`; their texts are joined.
+fn on_launch(op: &crate::payload::AgentLaunch) -> Decision {
+    use greenbelay_process::features_launch as launch;
+    let features = if op.subagent_type == launch::AGENT {
+        features_round(&Sent {
+            message: &op.prompt,
+            cwd: &op.cwd,
+            session: &op.session,
+            permission_mode: &op.permission_mode,
+            round: launch::Round::Launch,
+        })
+    } else {
+        Decision::Silent
+    };
+    let refused = matches!(features, Decision::Deny(_));
+    match (features, on_agent(op, refused)) {
+        (Decision::Silent, model) => model,
+        (
+            Decision::Advise(text),
+            Decision::Rewrite {
+                input,
+                note,
+                permission,
+            },
+        ) => Decision::Rewrite {
+            input,
+            note: format!("{note}\n\n{text}"),
+            permission,
+        },
+        (features, model) => combine([features, model]),
+    }
+}
+
+/// A resumed reviewer is judged like a launched one.
+fn on_send(op: &crate::payload::SendMessage) -> Decision {
+    use greenbelay_process::features_launch as launch;
+    let sent = Sent {
+        message: &op.message,
+        cwd: &op.cwd,
+        session: &op.session,
+        permission_mode: &op.permission_mode,
+        round: launch::Round::Resume,
+    };
+    match launch::recipient(op.transcript.as_deref(), &op.to, &op.message) {
+        launch::Recipient::Reviewer => features_round(&sent),
+        launch::Recipient::Unknown => {
+            let rule = &rules::review_without_features::RULE;
+            sent.journal(
+                crate::stance::resolve(rule),
+                "silent",
+                &repo_name(&op.cwd),
+                &format!("agent_unknown {}", op.to),
+            );
+            Decision::Silent
+        }
+        launch::Recipient::Other => Decision::Silent,
+    }
+}
+
+/// A message on its way to an implementation reviewer.
+struct Sent<'a> {
+    message: &'a str,
+    cwd: &'a std::path::Path,
+    session: &'a str,
+    permission_mode: &'a str,
+    round: greenbelay_process::features_launch::Round,
+}
+
+impl Sent<'_> {
+    fn journal(&self, stance: Stance, outcome: &str, repo: &str, excerpt: &str) {
+        journal::record(&journal::Entry {
+            rule: rules::review_without_features::RULE.id,
+            stance: stance.as_str(),
+            outcome,
+            session: self.session,
+            repo,
+            mode: self.permission_mode,
+            excerpt,
+        });
+    }
+}
+
+/// `review-without-features` on one message: silent, advice or a refusal.
+fn features_round(sent: &Sent) -> Decision {
+    use greenbelay_process::features_launch as launch;
+    let rule = &rules::review_without_features::RULE;
+    let stance = crate::stance::resolve(rule);
+    let judgement = launch::judge(sent.message, sent.cwd, sent.round);
+    for name in &judgement.unresolved {
+        sent.journal(stance, "silent", name, &format!("repo_not_found {name}"));
+    }
+    let Some(refusal) = judgement.refusal else {
+        return Decision::Silent;
+    };
+    let what = match sent.round {
+        launch::Round::Launch => "launch",
+        launch::Round::Resume => "resume",
+    };
+    sent.journal(
+        stance,
+        outcome_of(stance),
+        &refusal.repo,
+        &format!("{what} without the features block"),
+    );
+    let text = decision::phrase(rule.id, &refusal.why, &refusal.remedy);
+    match stance {
+        Stance::Observe => Decision::Silent,
+        Stance::Advise => Decision::Advise(text),
+        Stance::Deny | Stance::Fix => Decision::Deny(text),
+    }
+}
+
 /// An `Agent` or `Task` launch whose definition prefers a model the call does
-/// not name.
-fn on_agent(op: &crate::payload::AgentLaunch) -> Decision {
+/// not name. `refused` says another rule refuses the launch, so a correction
+/// would not run.
+fn on_agent(op: &crate::payload::AgentLaunch, refused: bool) -> Decision {
     use rules::agent_preferred_model as apm;
     let rule = &apm::RULE;
     let stance = crate::stance::resolve(rule);
@@ -3112,6 +3228,10 @@ fn on_agent(op: &crate::payload::AgentLaunch) -> Decision {
     });
     match stance {
         Stance::Fix => match rewritten {
+            Some(_) if refused => {
+                journal_at(Stance::Fix, journal::outcome::FIX_DROPPED, &excerpt);
+                Decision::Deny(text)
+            }
             Some((model, input)) => {
                 if decision::RewritePermission::for_mode(&op.permission_mode)
                     == decision::RewritePermission::Refuse

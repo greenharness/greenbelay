@@ -171,6 +171,7 @@ pub const NOT_SHELL: &[&str] = &[
     rules::screenshot_in_main_session::RULE.id,
     rules::relais_run_forks::RULE.id,
     rules::agent_preferred_model::RULE.id,
+    rules::review_without_features::RULE.id,
     rules::lint_suppression_added::RULE.id,
     rules::agent_guidance_written::RULE.id,
     rules::agent_guidance_shape::RULE.id,

@@ -28,6 +28,10 @@ precedence, stated once:
   fallback launch the note describes is never rewritten back.
 - An explicit `deny`, and `denyAgents`, stay refusals: they are never
   rewritten.
+- `review-without-features` ships at `deny` and has no rewriter, so `fix` is
+  `deny`. At `advise` its text joins the launch's other advice or
+  `agent-preferred-model`'s fix note; at `observe` it only journals. A launch
+  it refuses drops that rule's correction, journalled `fix-dropped`.
 - The corrected command is sent as `updatedInput`, which Claude Code honours
   only beside a `permissionDecision`. In `bypassPermissions` mode that is
   `allow` (prompts are already off); in every other mode it is `ask`, so a

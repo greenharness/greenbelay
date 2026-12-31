@@ -1611,6 +1611,7 @@ fn send_in_project(
         .arg("hook")
         .env("CLAUDE_CONFIG_DIR", &dir)
         .env_remove("XDG_STATE_HOME")
+        .env_remove("GREENBELAY_PLAN_ROOT")
         .env("GIT_CONFIG_GLOBAL", &cfg)
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .env("SHELL", "/bin/zsh")
@@ -6463,4 +6464,318 @@ fn an_agent_launch_journals_would_fix_below_fix_and_fixed_at_fix() {
         journal_count("agent-preferred-model", "fix", "fixed"),
         before + 1
     );
+}
+
+// review-without-features
+
+const HEADING_LINE: &str = "# Features for the changed paths";
+const REVIEWER_ID: &str = "a0123456789abcdef";
+const OTHER_ID: &str = "afedcba9876543210";
+
+/// A mapped repository, an unmapped one and a place for briefs, side by side
+/// in the test's own scratch home.
+struct Reviewed {
+    root: PathBuf,
+    mapped: PathBuf,
+    plain: PathBuf,
+    session: &'static str,
+}
+
+impl Reviewed {
+    fn new(session: &'static str) -> Reviewed {
+        let root = home().join(format!("rwf-{session}"));
+        let _ = std::fs::remove_dir_all(&root); // a leftover of an earlier run, or none
+        let (mapped, plain) = (root.join("mapped"), root.join("plain"));
+        for dir in [&mapped, &plain] {
+            std::fs::create_dir_all(dir).expect("repository dir");
+            let out = Command::new("git")
+                .args(["init", "-q", "--template="])
+                .arg(dir)
+                .output()
+                .expect("git init");
+            assert!(out.status.success(), "{out:?}");
+        }
+        std::fs::create_dir_all(mapped.join("features")).expect("features");
+        Reviewed {
+            root,
+            mapped,
+            plain,
+            session,
+        }
+    }
+
+    fn file(&self, name: &str, body: &str) -> PathBuf {
+        let path = self.mapped.join(name);
+        std::fs::write(&path, body).expect("brief");
+        path
+    }
+
+    fn payload(&self, tool: &str, input: serde_json::Value, cwd: &std::path::Path) -> String {
+        serde_json::json!({
+            "hook_event_name": "PreToolUse",
+            "tool_name": tool,
+            "tool_input": input,
+            "session_id": self.session,
+            "permission_mode": "bypassPermissions",
+            "transcript_path": self.root.join(format!("{}.jsonl", self.session)),
+            "cwd": cwd,
+        })
+        .to_string()
+    }
+
+    fn launch_as(
+        &self,
+        subagent_type: &str,
+        prompt: &str,
+        cwd: &std::path::Path,
+        global: &str,
+    ) -> Reply {
+        let input = serde_json::json!({
+            "description": "review",
+            "subagent_type": subagent_type,
+            "prompt": prompt,
+        });
+        send_with_global(&self.payload("Agent", input, cwd), global)
+    }
+
+    fn launch(&self, prompt: &str) -> Reply {
+        self.launch_as("implementation-review", prompt, &self.mapped, "")
+    }
+
+    fn agent_meta(&self, id: &str, agent_type: &str) {
+        let dir = self.root.join(self.session).join("subagents");
+        std::fs::create_dir_all(&dir).expect("subagents");
+        std::fs::write(
+            dir.join(format!("agent-{id}.meta.json")),
+            serde_json::json!({ "agentType": agent_type }).to_string(),
+        )
+        .expect("meta");
+    }
+
+    fn resume(&self, to: &str, message: &str) -> Reply {
+        let input = serde_json::json!({"to": to, "message": message, "summary": "round"});
+        send_with_global(&self.payload("SendMessage", input, &self.mapped), "")
+    }
+
+    fn rows(&self) -> Vec<String> {
+        journal_rows(self.session)
+            .into_iter()
+            .filter(|row| row.contains("review-without-features"))
+            .collect()
+    }
+}
+
+fn tree_block(repo: &str) -> String {
+    format!("<<<TREE repo={repo} sha={}>>>", "0".repeat(64))
+}
+
+/// The refusal's text.
+fn features_refusal(reply: &Reply) -> String {
+    assert_eq!(reply.code, 0);
+    assert_eq!(
+        reply.decision().as_deref(),
+        Some("deny"),
+        "{}",
+        reply.stdout
+    );
+    let reason = reply.reason();
+    assert!(
+        reason.starts_with(
+            "greenbelay/review-without-features: this implementation review of mapped carries \
+             no features block: neither the message nor a file it names has the line `# Features \
+             for the changed paths`"
+        ),
+        "{reason}"
+    );
+    reason
+}
+
+#[test]
+fn a_hand_written_review_launch_on_a_mapped_repository_is_refused() {
+    let world = Reviewed::new("rwf00001");
+    let reason = features_refusal(&world.launch("Review the branch against its plan."));
+    assert!(
+        reason.contains(
+            "paths`. Run `greenbelay review-brief -C <worktree under review> > <file>`, then \
+             send the review again with the file's absolute path in the message. Add `--plan \
+             <plan file>` when the branch does not change its plan."
+        ),
+        "{reason}"
+    );
+    assert!(!reason.contains("--interdiff"), "{reason}");
+    let rows = world.rows();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].contains("denied"), "{rows:?}");
+}
+
+#[test]
+fn a_review_that_carries_the_block_inline_or_in_a_named_file_is_silent() {
+    let world = Reviewed::new("rwf00002");
+    let brief = world.file("brief.md", &format!("# Brief\n\n{HEADING_LINE}\n\nx\n"));
+    let brief = brief.display();
+    for prompt in [
+        format!("round 1\n{HEADING_LINE}\nrest"),
+        format!("read {brief} first"),
+        format!("read `{brief}`."),
+        format!("brief={brief}"),
+        format!("read @{brief}"),
+        "read (brief.md)".to_string(),
+    ] {
+        assert_eq!(world.launch(&prompt).stdout, "", "{prompt}");
+    }
+}
+
+#[test]
+fn an_unmapped_repository_and_another_agent_type_are_not_judged() {
+    let world = Reviewed::new("rwf00003");
+    let reply = world.launch_as("implementation-review", "review it", &world.plain, "");
+    assert_eq!(reply.stdout, "");
+    let reply = world.launch_as("code-review-backend", "review it", &world.mapped, "");
+    assert_eq!(reply.stdout, "");
+    // A TREE block names the repository under review, whatever the session's.
+    let reply = world.launch(&format!("{}\nreview it", tree_block("plain")));
+    assert_eq!(reply.stdout, "");
+    let reply = world.launch(&format!("{}\nreview it", tree_block("nowhere")));
+    assert_eq!(reply.stdout, "");
+    // With no TREE block in the message, the brief's own names it.
+    let brief = world.file("plain.md", &format!("# Brief\n{}\n", tree_block("plain")));
+    let reply = world.launch(&format!("read {}", brief.display()));
+    assert_eq!(reply.stdout, "");
+    let rows = world.rows();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].contains("repo_not_found nowhere"), "{rows:?}");
+}
+
+#[test]
+fn a_named_brief_without_the_block_or_missing_is_refused_and_listed() {
+    let world = Reviewed::new("rwf00004");
+    let bare = world.file(
+        "bare.md",
+        "# Brief\nmentions # Features for the changed paths\n",
+    );
+    let gone = world.mapped.join("gone.md");
+    let reason = features_refusal(&world.launch(&format!(
+        "read bare.md and {} and {} then some/relative.md",
+        gone.display(),
+        bare.display()
+    )));
+    assert!(
+        reason.contains(&format!(
+            "paths` (read without it: `{}`, `bare.md`; not found: `{}`).",
+            bare.display(),
+            gone.display()
+        )),
+        "{reason}"
+    );
+}
+
+#[test]
+fn a_session_in_another_repository_is_judged_on_the_tree_blocks_repository() {
+    let world = Reviewed::new("rwf00005");
+    let prompt = format!("{}\nreview it", tree_block("mapped"));
+    features_refusal(&world.launch_as("implementation-review", &prompt, &world.plain, ""));
+}
+
+#[test]
+fn a_resumed_reviewer_is_refused_without_the_block_and_others_are_not_judged() {
+    let world = Reviewed::new("rwf00006");
+    world.agent_meta(REVIEWER_ID, "implementation-review");
+    world.agent_meta(OTHER_ID, "code-review-backend");
+    let round = format!("{}\nround 2", tree_block("mapped"));
+
+    let reason = features_refusal(&world.resume(REVIEWER_ID, &round));
+    assert!(
+        reason.contains(
+            "`greenbelay review-brief -C <worktree under review> --interdiff <reviewed head> > \
+             <file>`"
+        ),
+        "{reason}"
+    );
+    assert!(
+        reason.contains("the full brief (no `--interdiff`) serves"),
+        "{reason}"
+    );
+    let with_block = format!("{round}\n{HEADING_LINE}\n");
+    assert_eq!(world.resume(REVIEWER_ID, &with_block).stdout, "");
+    assert_eq!(world.resume(OTHER_ID, &round).stdout, "");
+    assert_eq!(world.resume(REVIEWER_ID, "thanks, stop here").stdout, "");
+    assert_eq!(world.resume("main", &round).stdout, "");
+    assert_eq!(world.resume("a00000000000000ff", &round).stdout, "");
+    let rows = world.rows();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(
+        rows[1].contains("agent_unknown a00000000000000ff"),
+        "{rows:?}"
+    );
+}
+
+/// A reviewer launched without its preferred model and without the block.
+#[cfg(unix)]
+fn model_and_features(world: &Reviewed, model_stance: &str, features_stance: &str) -> Reply {
+    // The repository's own definition: the scratch home is shared by every
+    // test when they run on one thread.
+    preferred_definition(
+        &world.mapped.join(".claude"),
+        "implementation-review",
+        "---\nmodel: inherit\npreferred-model: opus\n---\n",
+    );
+    world.launch_as(
+        "implementation-review",
+        "review it",
+        &world.mapped,
+        &format!(
+            "[greenbelay \"agent-preferred-model\"]\n\tstance = {model_stance}\n\
+             [greenbelay \"review-without-features\"]\n\tstance = {features_stance}\n"
+        ),
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn a_refused_launch_joins_both_texts_and_journals_no_fixed_model() {
+    for (session, model_stance) in [("rwf00007", "deny"), ("rwf00008", "fix")] {
+        let world = Reviewed::new(session);
+        let fixed = journal_count("agent-preferred-model", "fix", " fixed ");
+        let reason = features_refusal(&model_and_features(&world, model_stance, "deny"));
+        assert!(
+            reason.contains("\n\ngreenbelay/agent-preferred-model: implementation-review"),
+            "{reason}"
+        );
+        assert_eq!(
+            journal_count("agent-preferred-model", "fix", " fixed "),
+            fixed
+        );
+        if model_stance == "fix" {
+            let rows = journal_rows(session);
+            assert!(
+                rows.iter().any(|row| row.contains("fix-dropped")),
+                "{rows:?}"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn below_deny_the_model_is_set_and_only_advice_is_joined_to_its_note() {
+    for (session, features_stance, joined) in
+        [("rwf00009", "advise", true), ("rwf00010", "observe", false)]
+    {
+        let world = Reviewed::new(session);
+        let reply = model_and_features(&world, "fix", features_stance);
+        assert_eq!(
+            reply.decision().as_deref(),
+            Some("allow"),
+            "{}",
+            reply.stdout
+        );
+        assert_eq!(updated_input(&reply)["model"], "opus");
+        let note = reply.reason();
+        assert!(
+            note.contains("greenbelay fixed (agent-preferred-model)"),
+            "{note}"
+        );
+        assert_eq!(note.contains("review-without-features"), joined, "{note}");
+        assert_eq!(world.rows().len(), 1, "{:?}", world.rows());
+    }
 }

@@ -698,6 +698,7 @@ const RULE_TOOLS: &[(&str, Tool)] = &[
     ("screenshot-in-main-session", Tool::AnyTool),
     ("relais-run-forks", Tool::AnyTool),
     ("agent-preferred-model", Tool::Named("Agent")),
+    ("review-without-features", Tool::AnyTool),
     ("lint-suppression-added", Tool::AnyTool),
     ("agent-guidance-written", Tool::AnyTool),
     ("agent-guidance-shape", Tool::AnyTool),

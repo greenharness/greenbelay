@@ -125,6 +125,7 @@ fn the_rules_that_refuse_by_default() {
             "pkill-option-after-pattern",
             "plan-phases-open",
             "plan-review-panel",
+            "review-without-features",
             "suppressions-override",
             "survey-trimmed",
             "workspace-root-write"

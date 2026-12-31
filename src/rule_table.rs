@@ -56,6 +56,7 @@ pub const RULES: &[Rule] = &[
     crate::rules::screenshot_in_main_session::RULE,
     crate::rules::relais_run_forks::RULE,
     crate::rules::agent_preferred_model::RULE,
+    crate::rules::review_without_features::RULE,
     crate::rules::lint_suppression_added::RULE,
     crate::rules::agent_guidance_written::RULE,
     crate::rules::agent_guidance_shape::RULE,
@@ -227,12 +228,12 @@ mod tests {
         }
     }
 
-    /// The table holds every rule, in its place: 63 rules, which are the 46
+    /// The table holds every rule, in its place: 65 rules, which are the 46
     /// left after the workspace split and the observe-rule retirements, plus
     /// `relais-run-forks`, `screenshot-in-main-session`, `work-overlap`,
     /// `ask-unopened-page`, `suppressions-override`, `plan-names-no-paths`,
     /// `chain-with-and`, `block-reinstate`, `land-detached`, `secret-read`,
-    /// `push-browser-check`, `agent-preferred-model`,
+    /// `push-browser-check`, `agent-preferred-model`, `review-without-features`,
     /// `pkill-option-after-pattern`, `bot-token-reach`, `features-unsynced` and
     /// `handoff-claims` (after `clear-at-boundary`), with `push-preview`
     /// between `push-preflight` and `plan-review-panel`,
@@ -243,7 +244,7 @@ mod tests {
     #[test]
     fn the_table_holds_every_rule_in_its_place() {
         let ids: Vec<&str> = RULES.iter().map(|r| r.id).collect();
-        assert_eq!(ids.len(), 64, "{ids:?}");
+        assert_eq!(ids.len(), 65, "{ids:?}");
         let at = |id: &str| {
             ids.iter()
                 .position(|x| *x == id)

@@ -492,7 +492,7 @@ pub fn build(request: &BriefRequest) -> Result<Brief, BriefError> {
     // read reaches it (t10: a block at line 1751 went unread). It needs
     // greencrag, not greentopo, and a repository with no `features/` sees no
     // change at all.
-    if let Some((block, notice)) = features_section(&repo, &changed) {
+    if let Some((block, notice)) = features_section(&repo, Ok(&changed)) {
         brief.push_str(separator_before(&brief));
         brief.push_str(&block);
         notices.extend(notice);
@@ -664,11 +664,14 @@ pub fn build(request: &BriefRequest) -> Result<Brief, BriefError> {
 /// else `None`. The block opens with a heading, so it goes after a brief's
 /// header lines, never between them: the push check reads the header up to
 /// its first heading.
-fn features_section(repo: &Path, changed: &[Vec<u8>]) -> Option<(String, Option<String>)> {
+fn features_section(
+    repo: &Path,
+    listed: Result<&[Vec<u8>], String>,
+) -> Option<(String, Option<String>)> {
     if !crate::features_block::applies(repo) {
         return None;
     }
-    let features = crate::features_block::features(repo, changed);
+    let features = crate::features_block::features_of_listing(repo, listed);
     let mut block = features.text;
     if !block.ends_with('\n') {
         block.push('\n');
@@ -1038,25 +1041,22 @@ fn interdiff_brief(delta: &Delta) -> Result<Brief, BriefError> {
     }
     // A delta round classes drift too, and drift is classed per pull
     // request: the block reads the whole branch, not only what changed since.
-    // A git error here leaves the block out with a notice, as a greencrag
-    // failure degrades it: the delta itself is still worth reading.
+    // A git error here degrades the block, as a greencrag failure does:
+    // `review-without-features` refuses a brief that lacks it.
     if crate::features_block::applies(repo) {
-        match changed_names(repo, &format!("{merge_base}..HEAD")) {
-            Ok(changed) => {
-                if let Some((block, notice)) = features_section(repo, &changed) {
-                    brief.push_str(separator_before(&brief));
-                    brief.push_str(&block);
-                    notices.extend(notice);
-                }
-                // Profile seats owe no drift lines (the plan's Non-goals).
-                if profile.is_none() {
-                    brief.push_str(
-                        "The features block classes the whole branch: on this Delta your drift lines still \
-                         answer for every finding on it, those the interdiff leaves unchanged included.\n\n",
-                    );
-                }
-            }
-            Err(e) => notices.push(format!("features block left out: {e}")),
+        let listed = changed_names(repo, &format!("{merge_base}..HEAD"));
+        let listed = listed.as_deref().map_err(|e| e.to_string());
+        if let Some((block, notice)) = features_section(repo, listed) {
+            brief.push_str(separator_before(&brief));
+            brief.push_str(&block);
+            notices.extend(notice);
+        }
+        // Profile seats owe no drift lines (the plan's Non-goals).
+        if profile.is_none() {
+            brief.push_str(
+                "The features block classes the whole branch: on this Delta your drift lines still \
+                 answer for every finding on it, those the interdiff leaves unchanged included.\n\n",
+            );
         }
     }
     let left_out = match profile {
@@ -1479,6 +1479,29 @@ mod tests {
     use super::*;
 
     const SHA: &str = "6066ad987edfbbb3a514b6d9247b126a77a316db2e1350c226ffd14593a0ba35";
+
+    #[test]
+    fn changed_paths_git_cannot_list_give_the_degraded_block_and_a_notice() {
+        let repo = std::env::temp_dir().join(format!("greenbelay-unlisted-{}", std::process::id()));
+        std::fs::create_dir_all(repo.join("features")).unwrap();
+        let (block, notice) =
+            features_section(&repo, Err("`git diff` failed".to_string())).unwrap();
+        let _ = std::fs::remove_dir_all(&repo); // temp-dir cleanup: a leftover dir only costs disk
+        assert!(
+            block.starts_with("# Features for the changed paths\n"),
+            "{block}"
+        );
+        assert!(
+            block.contains(
+                "drift | unverifiable | none | all changed paths | git could not list the changed paths: `git diff` failed\n"
+            ),
+            "{block}"
+        );
+        assert_eq!(
+            notice.as_deref(),
+            Some("features block unverifiable: `git diff` failed")
+        );
+    }
 
     #[test]
     fn a_run_that_cannot_start_is_a_greentopo_failure_with_the_run_error_text() {
