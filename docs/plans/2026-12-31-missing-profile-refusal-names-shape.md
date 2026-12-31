@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f453-greenbelay-code-review-briefs-as-files-unrecognised
 repos: [greenbelay]
 adrs: [ADR-0052]
@@ -80,7 +80,7 @@ Nothing else changes: which runs count, the excerpt, the journal.
 
 ## Phases
 
-- [ ] Phase 1: add the sentence in
+- [x] Phase 1: add the sentence in
   `crates/greenbelay-process/src/implementation_review.rs`, quote it in
   `docs/implementation-review.md`, add the note to `CHANGELOG.md`, and test in
   `tests/implementation_review.rs` (the push-hook harness, isolated store).
@@ -92,5 +92,31 @@ Nothing else changes: which runs count, the excerpt, the journal.
 | push after a `code-review-backend` run whose prompt has the TREE and `Profile: backend` lines, then names a brief file | the profile passes |
 | push after each of the two greengate#784 prompt shapes | refused, naming the profile as missing |
 | push with no profile run | refused; the text ends with the new sentence |
+
+## Observed
+
+On tree of `c489253fd`, `greengate slot run -- cargo test --workspace --no-fail-fast`: exit 0, 70 `test result: ok` lines.
+
+| check | observed |
+|---|---|
+| file brief under the TREE and `Profile: backend` lines | push silent, profile pass file written |
+| the two greengate#784 prompt shapes | refused, `code-review-backend` named missing |
+| no profile run | refused, ends with the sentence |
+| `rework` with no delta | refused, names `--profile backend`, sentence once, at the end |
+
+A first run through `slot run --detach` failed four signal tests of `tests/worktree.rs` (a detached job ignores SIGINT); they pass in the foreground.
+
+## Decision log
+
+- The `rework` line also names its `--profile` role: that refusal lists no brief, so the sentence had no value to point at (plan panel, carried).
+- The sentence ends with "A `SendMessage` delta opens the same way; it may leave the `Profile:` line out." (code review: a delta is normally a resume).
+- No counted target cause (ADR-0079): exempt as a fix to the guidance itself, a refusal that omitted the prompt shape.
+- The check itself is unchanged: a brief kept in a file already counts. decided-by: agent (ADR-0080).
+
+## Implementation review
+
+- implementation-review: approve-with-changes; plan not yet recorded (fixed here), rework line and ADR-0079 (logged above). 95k 49s, 44k 29s.
+- backend: approve-with-changes, delta approve; `SendMessage` clause added. 42k 33s, 21k 12s.
+- lang:rust: approve; no findings. 46k 18s.
 
 <!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=915a9c101f0f -->
