@@ -165,10 +165,11 @@ pub fn misplaced_steps_headings(body: &str) -> Vec<usize> {
     scan(body).misplaced
 }
 
-/// Whether `## Phases` holds any text, the panel marker aside: with no phase
-/// read from it, the plan wrote its phases in a form that is not one.
-pub fn phases_section_has_text(body: &str) -> bool {
-    scan(body).has_text
+/// Whether `## Phases` holds text, comment lines aside, and neither a phase
+/// nor a decision is read from it: its phases are in a form that is not one.
+pub(crate) fn no_phase_read(body: &str) -> bool {
+    let read = scan(body);
+    read.has_text && read.spans.is_empty()
 }
 
 /// One flag per line of `body`: true for the lines of a steps block (its
@@ -212,14 +213,28 @@ fn own_label(text: &str) -> Option<String> {
     Some(format!("Phase {number}"))
 }
 
-/// The label of a `### Phase <n>` heading, `<n>` starting with a digit.
-fn heading_label(line: &str) -> Option<String> {
-    let title = without_checkbox(line.strip_prefix("### ")?);
-    let number = title.strip_prefix("Phase ")?;
+/// The number a phase gives itself, dots kept (`1.2`), emphasis around it
+/// ignored (`**Phase 1**`). `None` for text that starts with no `Phase <n>`.
+fn own_number(text: &str) -> Option<&str> {
+    let after = text
+        .trim_start_matches(['*', '_', '`'])
+        .strip_prefix("Phase ")?;
+    let end = after
+        .find(|c: char| !c.is_ascii_alphanumeric() && c != '.')
+        .unwrap_or(after.len());
+    let number = after[..end].trim_end_matches('.');
     number
         .starts_with(|c: char| c.is_ascii_digit())
-        .then_some(())?;
-    own_label(title)
+        .then_some(number)
+}
+
+/// The number of a `### Phase <n>` heading, `<n>` starting with a digit.
+fn heading_number(line: &str) -> Option<&str> {
+    let title = without_checkbox(line.strip_prefix("### ")?);
+    if !title.starts_with("Phase ") {
+        return None;
+    }
+    own_number(title)
 }
 
 /// A span that starts at line `at` and is still open.
@@ -250,6 +265,8 @@ fn scan(body: &str) -> Scan {
     let mut nested: Option<usize> = None;
     // Whether a phase heading was read: only then is `### 🧑` a decision.
     let mut headed = false;
+    // The numbers phases gave themselves so far, to know a repeat.
+    let mut numbers: Vec<&str> = Vec::new();
     let mut has_text = false;
     let mut count = 0;
     for (i, line) in body.lines().enumerate() {
@@ -314,16 +331,18 @@ fn scan(body: &str) -> Scan {
             in_steps = false;
         }
         let phase_heading = prose
-            .and_then(heading_label)
+            .and_then(heading_number)
             // A repeated number is a detail section or a record, not a phase.
-            .filter(|label| !out.iter().any(|p| p.label == *label));
+            .filter(|number| !numbers.contains(number));
         let decision_heading = headed && prose.is_some_and(|t| t.starts_with("### 🧑"));
         if phase_heading.is_some() || decision_heading {
             close(&mut out, i);
             headed = true;
             nested = None;
             block = Some(out.len());
-            out.push(opened(phase_heading.unwrap_or_default(), i));
+            numbers.extend(phase_heading);
+            let label = phase_heading.map(|number| format!("Phase {number}"));
+            out.push(opened(label.unwrap_or_default(), i));
         } else if let Some(heading) = block {
             // A bullet under a heading is its text, a `- 🧑` under a phase
             // excepted.
@@ -334,6 +353,7 @@ fn scan(body: &str) -> Scan {
         } else if top {
             close(&mut out, i);
             let item_text = item_text(line);
+            numbers.extend(own_number(item_text));
             let label = if item_text.starts_with('🧑') {
                 // A decision for the person ends the phase before it.
                 String::new()
@@ -814,6 +834,30 @@ mod heading_tests {
             read("### Phase 1\n`a.rs`\n### Phase 2\n### Phase 1 record\n- `b.rs`\n"),
             vec![span("Phase 1", &["a.rs"]), span("Phase 2", &["b.rs"])]
         );
+        // After a bold item, which keeps its place label.
+        assert_eq!(
+            read("- [ ] **Phase 1** `a.rs`\n### Phase 1 record\n`b.rs`\n"),
+            vec![span("phase 1", &["a.rs", "b.rs"])]
+        );
+    }
+
+    #[test]
+    fn a_dotted_number_is_its_own_phase() {
+        assert_eq!(
+            read("### Phase 1.1: x\n`a.rs`\n### Phase 1.2\n`b.rs`\n### Phase 2.\n`c.rs`\n"),
+            vec![
+                span("Phase 1.1", &["a.rs"]),
+                span("Phase 1.2", &["b.rs"]),
+                span("Phase 2", &["c.rs"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn text_with_no_phase_or_decision_is_no_phase_read() {
+        assert!(no_phase_read("## Phases\n\n1. build `a.rs`\n"));
+        assert!(!no_phase_read("## Phases\n\n- \u{1f9d1} which?\n"));
+        assert!(!no_phase_read("## Phases\n\n<!-- panel: repos=r -->\n"));
     }
 
     #[test]

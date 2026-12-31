@@ -2116,13 +2116,19 @@ pub enum SeatSource {
     /// The file types of the paths the plan's Phases name, every phase
     /// naming one.
     Paths,
-    /// Every area of the plan's repositories: the Phases name no path, or
-    /// the `unnamed` phases name none while others do. `no_phase_read`:
-    /// `## Phases` has text and none of it is a phase.
-    Areas {
-        unnamed: Vec<String>,
-        no_phase_read: bool,
-    },
+    /// Every area of the plan's repositories, and why.
+    Areas(Unseated),
+}
+
+/// Why a plan's Phases did not seat its panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unseated {
+    /// `## Phases` has text and none of it is a phase or a decision.
+    NoPhaseRead,
+    /// No phase names a path.
+    NoPathNamed,
+    /// These phases name none while others do.
+    Unnamed(Vec<String>),
 }
 
 impl SeatSource {
@@ -2130,7 +2136,7 @@ impl SeatSource {
     pub fn as_str(&self) -> &'static str {
         match self {
             SeatSource::Paths => "paths",
-            SeatSource::Areas { .. } => "areas",
+            SeatSource::Areas(_) => "areas",
         }
     }
 }
@@ -2167,37 +2173,32 @@ pub const NAME_THE_FILES: &str = "name the files each phase touches in backticks
 
 /// Said in place of [`NAME_THE_FILES`] when `## Phases` has text and no phase
 /// is read from it: the form is what is wrong.
-pub const NAME_THE_PHASES: &str = "no phase read under ## Phases; write each as a \"- \" item or a \"### Phase <n>\" heading, with its files in backticks";
+const NAME_THE_PHASES: &str = "no phase read under ## Phases; write each as a \"- \" item or a \"### Phase <n>\" heading, with its files in backticks";
 
 impl Seating {
     /// The advice whenever the seats came from areas: naming each phase
     /// that names no file, when others do.
     pub fn advice(&self) -> Option<Advice> {
-        let SeatSource::Areas {
-            unnamed,
-            no_phase_read,
-        } = &self.source
-        else {
+        let SeatSource::Areas(why) = &self.source else {
             return None;
         };
-        let remedy = if *no_phase_read {
-            NAME_THE_PHASES
-        } else {
-            NAME_THE_FILES
-        };
-        let tail = format!("{remedy}; this panel was seated from the repositories' areas");
-        Some(match unnamed.as_slice() {
-            [] => Advice {
-                text: tail,
+        let tail = "this panel was seated from the repositories' areas";
+        Some(match why {
+            Unseated::NoPhaseRead => Advice {
+                text: format!("{NAME_THE_PHASES}; {tail}"),
                 excerpt: "seats=areas".into(),
             },
-            unnamed => Advice {
+            Unseated::NoPathNamed => Advice {
+                text: format!("{NAME_THE_FILES}; {tail}"),
+                excerpt: "seats=areas".into(),
+            },
+            Unseated::Unnamed(phases) => Advice {
                 text: format!(
-                    "{} {} no file; {tail}",
-                    unnamed.join(", "),
-                    if unnamed.len() == 1 { "names" } else { "name" }
+                    "{} {} no file; {NAME_THE_FILES}; {tail}",
+                    phases.join(", "),
+                    if phases.len() == 1 { "names" } else { "name" }
                 ),
-                excerpt: format!("seats=areas unnamed={}", unnamed.len()),
+                excerpt: format!("seats=areas unnamed={}", phases.len()),
             },
         })
     }
@@ -2238,12 +2239,16 @@ pub fn seat(machine: &Meta, body: &str, trees: Vec<(String, RepoTree)>) -> Seati
             .collect()
     };
     if named.is_empty() || !unnamed.is_empty() {
+        let why = if !unnamed.is_empty() {
+            Unseated::Unnamed(unnamed)
+        } else if file_types::no_phase_read(body) {
+            Unseated::NoPhaseRead
+        } else {
+            Unseated::NoPathNamed
+        };
         return Seating {
             classes: in_todays_names(areas.iter().cloned()),
-            source: SeatSource::Areas {
-                unnamed,
-                no_phase_read: phases.is_empty() && file_types::phases_section_has_text(body),
-            },
+            source: SeatSource::Areas(why),
             areas,
             repos: trees
                 .into_iter()

@@ -49,7 +49,8 @@ dropped seats that made 95 accepted serious findings.
 A phase is read in two forms: a top-level `- ` or `* ` item under
 `## Phases`, or a `### Phase <n>` heading there (`<n>` starting with a digit),
 which holds everything under it, its bullets included, up to the next
-`### Phase <n>` or `### 🧑` heading. A numbered list (`1. …`) is not read as
+`### Phase <n>` or `### 🧑` heading. A heading that repeats an earlier
+phase's number is not a new phase but ordinary text. A numbered list (`1. …`) is not read as
 phases. When `## Phases` has text and no phase is read, the advice names those
 two forms instead.
 
