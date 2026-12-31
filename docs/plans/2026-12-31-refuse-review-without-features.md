@@ -89,7 +89,7 @@ In the brief a path a feature owns is matched before this filter, so an owned co
 - [x] `crates/greenbelay-process/src/features_block.rs`: the filter; a degraded block for changed paths git could not list; the heading as one public constant.
 - [x] `crates/greenbelay-process/src/review_brief.rs`: the delta brief writes that degraded block.
 - [x] `crates/greenbelay-guard/src/rules/review_without_features.rs`: the `RULE` (as `plan_review_panel` has its own in the guard); `crates/greenbelay-process/src/features_launch.rs`: the judgement.
-- [x] `crates/greenbelay-guard/src/payload.rs`: `transcript` on the agent launch, and a `SendMessage` event; `crates/greenbelay-guard/src/settings.rs`: the `SendMessage` install target.
+- [x] `crates/greenbelay-guard/src/payload.rs`: a `SendMessage` event with the session's `transcript`; `crates/greenbelay-guard/src/settings.rs`: the `SendMessage` install target.
 - [x] `src/hook.rs`, `src/rule_table.rs`, `crates/greenbelay-guard/src/rollup.rs`, `crates/greenbelay-guard/src/backtest.rs`, `crates/greenbelay-guard/src/corpus.rs`: dispatch and registration.
 - [x] `docs/rules.md`, `docs/stances.md`, `CHANGELOG.md`.
 
@@ -109,7 +109,7 @@ In the brief a path a feature owns is matched before this filter, so an owned co
 | launch that also lacks its preferred model | one deny with both texts, no `fixed` line | one deny, both texts, `fix-dropped` |
 | the same with the new rule at `advise` | model set, both texts | model set, both texts; at `observe` only the model note |
 | `review-brief --interdiff` on a mapped repository: on top, rebased, with greencrag absent, for a profile | the heading each time | heading each time |
-| the delta brief's block function given a git error (unit) | degraded block and notice | degraded block and notice |
+| the delta brief's block function given a git error (unit) | degraded block and notice | degraded block and notice; also through the binary, with a `git` that fails to list |
 | `features/x.md`, `Makefile`, `.github/workflows/ci.yaml`, `crates/a/Cargo.toml`, `src/a.rs` unmatched | only `src/a.rs` is `unmapped:`, `excluded 4` | `unmapped 1; excluded 4` |
 | near misses `src/features/a.rs`, `src/Makefile.rs`, `src/cargo/x.rs` | `unmapped:` | not excluded |
 | `features-unsynced`, a branch changing only `Makefile` and `Cargo.toml` | `unowned` | `unowned`, with a stub that owns both |
@@ -119,6 +119,8 @@ In the brief a path a feature owns is matched before this filter, so an owned co
 ## Decision log
 
 - 2026-12-31: a message with no TREE block takes the repository from a named brief's TREE line before the working directory. The replay showed that a review of another repository, sent from a relais session, could otherwise never pass.
+- 2026-12-31: the refusal also says to add `--plan <plan file>` when the branch does not change its plan (panel, backend round 2), that the path holds no space, and lists files that could not be read.
+- 2026-12-31: a reviewer is resumed by agent id only: none of 2,128 recorded launches carried a name, so a `to` that is a name is not judged.
 - 2026-12-31: the first relais run was cancelled at its wall time with its candidate kept (its worker had finished); the successor run-663e47b43bba6-eef1 was accepted.
 
 <!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=14e88d2af0ce -->

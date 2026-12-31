@@ -572,7 +572,7 @@ fn id_line(feature: &ForFeature) -> String {
 }
 
 /// The line that opens the block. `review-without-features` looks for it.
-pub const HEADING: &str = "# Features for the changed paths";
+pub(crate) const HEADING: &str = "# Features for the changed paths";
 
 fn closing(matched: usize, unmapped: usize, excluded: usize, state: &str) -> String {
     format!(
@@ -669,7 +669,10 @@ pub fn features(repo: &Path, paths: &[Vec<u8>]) -> FeaturesBlock {
 /// [`features`] over what listing the changed paths answered. A git error
 /// still writes the block, degraded: a brief of a repository with a map never
 /// lacks it.
-pub fn features_of_listing(repo: &Path, listed: Result<&[Vec<u8>], String>) -> FeaturesBlock {
+pub(crate) fn features_of_listing(
+    repo: &Path,
+    listed: Result<&[Vec<u8>], String>,
+) -> FeaturesBlock {
     match listed {
         Ok(paths) => features(repo, paths),
         Err(error) => {
@@ -723,7 +726,8 @@ pub(crate) fn features_with(
 }
 
 /// The product paths among `paths` (as git printed them): what
-/// [`is_excluded`] leaves. Documents and test code are not product code.
+/// [`is_excluded`] leaves. Documents, the map, configuration and test code are not product
+/// code.
 pub(crate) fn product_paths(paths: &[Vec<u8>]) -> Vec<Vec<u8>> {
     paths
         .iter()
@@ -953,7 +957,7 @@ mod tests {
     }
 
     #[test]
-    fn is_excluded_takes_documents_and_test_code_only() {
+    fn documents_and_test_code_are_excluded_and_near_misses_are_not() {
         for (path, excluded) in [
             ("docs/a.md", true),
             ("tests/a.rs", true),

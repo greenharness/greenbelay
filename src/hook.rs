@@ -3050,6 +3050,14 @@ fn agent_project(cwd: &std::path::Path) -> std::path::PathBuf {
         .unwrap_or_else(|| cwd.to_path_buf())
 }
 
+/// What `review-without-features` decided about the launch
+/// `agent-preferred-model` judges next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OtherRule {
+    Allows,
+    Refuses,
+}
+
 /// An `Agent` or `Task` launch: `review-without-features` first, so that a
 /// model correction it refuses is not journalled as made, then
 /// `agent-preferred-model`; their texts are joined.
@@ -3066,8 +3074,11 @@ fn on_launch(op: &crate::payload::AgentLaunch) -> Decision {
     } else {
         Decision::Silent
     };
-    let refused = matches!(features, Decision::Deny(_));
-    match (features, on_agent(op, refused)) {
+    let other_rule = match features {
+        Decision::Deny(_) => OtherRule::Refuses,
+        _ => OtherRule::Allows,
+    };
+    match (features, on_agent(op, other_rule)) {
         (Decision::Silent, model) => model,
         (
             Decision::Advise(text),
@@ -3165,9 +3176,9 @@ fn features_round(sent: &Sent) -> Decision {
 }
 
 /// An `Agent` or `Task` launch whose definition prefers a model the call does
-/// not name. `refused` says another rule refuses the launch, so a correction
-/// would not run.
-fn on_agent(op: &crate::payload::AgentLaunch, refused: bool) -> Decision {
+/// not name. `other_rule` says whether another rule refuses the launch, so
+/// that a correction would not run.
+fn on_agent(op: &crate::payload::AgentLaunch, other_rule: OtherRule) -> Decision {
     use rules::agent_preferred_model as apm;
     let rule = &apm::RULE;
     let stance = crate::stance::resolve(rule);
@@ -3228,7 +3239,7 @@ fn on_agent(op: &crate::payload::AgentLaunch, refused: bool) -> Decision {
     });
     match stance {
         Stance::Fix => match rewritten {
-            Some(_) if refused => {
+            Some(_) if other_rule == OtherRule::Refuses => {
                 journal_at(Stance::Fix, journal::outcome::FIX_DROPPED, &excerpt);
                 Decision::Deny(text)
             }

@@ -2763,3 +2763,45 @@ fn an_interdiff_of_a_mapped_repository_always_carries_the_features_heading() {
     assert!(text.contains("between its branch patch"), "{text}");
     assert!(text.contains(heading), "{text}");
 }
+
+/// Git cannot list the changed paths: the delta brief still carries the
+/// block, degraded, and says why on stderr.
+#[cfg(unix)]
+#[test]
+fn an_interdiff_whose_changed_paths_git_cannot_list_carries_the_degraded_block() {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = scratch("interdiff-unlisted-bin");
+    fake_greentopo(&bin, BRIEF_GREENTOPO);
+    let (repo, reviewed) = delta_repo(
+        "interdiff-unlisted",
+        &[("features/a.md", "# A\n"), ("a.txt", "three\n")],
+    );
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let real = std::env::split_paths(&inherited)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .expect("git on PATH");
+    let git = bin.join("git");
+    std::fs::write(
+        &git,
+        format!(
+            "#!/bin/sh\ncase \" $* \" in *\" --name-only \"*) echo 'no list' >&2; exit 128;; esac\nexec '{}' \"$@\"\n",
+            real.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = interdiff(&bin, &repo, &reviewed);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        text.contains("\n# Features for the changed paths\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("drift | unverifiable | none | all changed paths | git could not list the changed paths: "),
+        "{text}"
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("features block unverifiable: "), "{err}");
+}

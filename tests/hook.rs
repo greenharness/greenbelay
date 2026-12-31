@@ -6597,7 +6597,7 @@ fn a_hand_written_review_launch_on_a_mapped_repository_is_refused() {
     assert!(
         reason.contains(
             "paths`. Run `greenbelay review-brief -C <worktree under review> > <file>`, then \
-             send the review again with the file's absolute path in the message. Add `--plan \
+             send the review again with the file's absolute path (no space in it) in the message. Add `--plan \
              <plan file>` when the branch does not change its plan."
         ),
         "{reason}"
@@ -6638,11 +6638,18 @@ fn an_unmapped_repository_and_another_agent_type_are_not_judged() {
     let reply = world.launch(&format!("{}\nreview it", tree_block("nowhere")));
     assert_eq!(reply.stdout, "");
     // With no TREE block in the message, the brief's own names it.
-    let brief = world.file("plain.md", &format!("# Brief\n{}\n", tree_block("plain")));
+    let tree = tree_block("plain");
+    let brief = world.file(
+        "plain.md",
+        &format!("# Implementation review brief\n\n{tree}\n"),
+    );
     let reply = world.launch(&format!("read {}", brief.display()));
     assert_eq!(reply.stdout, "");
+    // A TREE line in any other file says nothing about this review.
+    let note = world.file("note.md", &format!("# Note\n{tree}\n"));
+    features_refusal(&world.launch(&format!("read {}", note.display())));
     let rows = world.rows();
-    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows.len(), 2, "{rows:?}");
     assert!(rows[0].contains("repo_not_found nowhere"), "{rows:?}");
 }
 
@@ -6665,6 +6672,46 @@ fn a_named_brief_without_the_block_or_missing_is_refused_and_listed() {
             bare.display(),
             gone.display()
         )),
+        "{reason}"
+    );
+}
+
+/// The brief's absolute path is searched before the relative words, however
+/// many files those name.
+#[test]
+fn an_absolute_brief_is_found_past_the_file_cap() {
+    let world = Reviewed::new("rwf00011");
+    let names: Vec<String> = (0..33).map(|n| format!("f{n}.rs")).collect();
+    for name in &names {
+        world.file(name, "x\n");
+    }
+    let brief = world.file("brief.md", &format!("{HEADING_LINE}\n"));
+    let reply = world.launch(&format!(
+        "changed: {}\n{}",
+        names.join(" "),
+        brief.display()
+    ));
+    assert_eq!(reply.stdout, "");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_named_fifo_is_not_opened_and_an_unreadable_file_is_listed() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = Reviewed::new("rwf00012");
+    let pipe = world.mapped.join("pipe");
+    let made = Command::new("mkfifo").arg(&pipe).status().expect("mkfifo");
+    assert!(made.success());
+    features_refusal(&world.launch(&format!("read {}", pipe.display())));
+
+    let locked = world.file("locked.md", &format!("{HEADING_LINE}\n"));
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    if std::fs::File::open(&locked).is_ok() {
+        return; // root reads it whatever its mode
+    }
+    let reason = features_refusal(&world.launch(&format!("read {}", locked.display())));
+    assert!(
+        reason.contains(&format!("(could not be read: `{}`)", locked.display())),
         "{reason}"
     );
 }
