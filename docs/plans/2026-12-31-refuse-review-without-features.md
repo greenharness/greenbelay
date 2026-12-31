@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/feature-map/navy-ant-refuse-a-features-review-sent-without-the-block
 repos: [greenbelay]
 adrs: [ADR-0093, ADR-0099]
@@ -95,7 +95,7 @@ In the brief a path a feature owns is matched before this filter, so an owned co
 
 ### Phase 2: release and install
 
-- [ ] `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`: release the next minor with `tag-release`; upgrade greenbelay on this machine, run `greenbelay install --write` (adds the `SendMessage` block), then close the ticket in decisions with the observed refusal.
+- [x] `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`: release the next minor with `tag-release`; upgrade greenbelay on this machine, run `greenbelay install --write` (adds the `SendMessage` block), then close the ticket in decisions with the observed refusal.
 
 ## Verification
 
@@ -114,7 +114,7 @@ In the brief a path a feature owns is matched before this filter, so an owned co
 | near misses `src/features/a.rs`, `src/Makefile.rs`, `src/cargo/x.rs` | `unmapped:` | not excluded |
 | `features-unsynced`, a branch changing only `Makefile` and `Cargo.toml` | `unowned` | `unowned`, with a stub that owns both |
 | replay over the relais reviews of the last 9 days, inline and still-existing briefs | no refusal of one that had the block; those without it refused; both counts recorded | 0 of 208 with the block refused; 463 of 463 others on relais refused (206 name a brief since deleted), 20 more with a malformed TREE line, all relais; 0 of 1,100 on other repositories refused |
-| installed binary, a real relais tree | refusal seen, then a `review-brief` launch passes; a real `SendMessage` resume of that reviewer without the block is refused, with it delivered | built binary on relais `origin/main`: refused, then full and delta briefs pass; the installed one is Phase 2 |
+| installed binary, a real relais tree | refusal seen, then a `review-brief` launch passes; a real `SendMessage` resume of that reviewer without the block is refused, with it delivered | built binary on relais `origin/main`: refused, then full and delta briefs pass; installed 6.40.0, live hook: launch refused, then passed with the brief; `SendMessage` resume refused, then delivered with it |
 
 ## Decision log
 
@@ -122,6 +122,10 @@ In the brief a path a feature owns is matched before this filter, so an owned co
 - 2026-12-31: the refusal also says to add `--plan <plan file>` when the branch does not change its plan (panel, backend round 2), that the path holds no space, and lists files that could not be read.
 - 2026-12-31: a reviewer is resumed by agent id only: none of 2,128 recorded launches carried a name, so a `to` that is a name is not judged.
 - 2026-12-31: the first relais run was cancelled at its wall time with its candidate kept (its worker had finished); the successor run-663e47b43bba6-eef1 was accepted.
+
+## Outcome
+
+Released in v6.40.0 and installed on this machine on 2026-12-31. On a real relais tree the live hook refused a launch and a resume without the block and let both through once they named the brief; the full and the delta brief carried the block, and `unmapped` left out the two `features/` files that tree changed. It changed no configuration file, so that half rests on the tests.
 
 ## Implementation review
 
