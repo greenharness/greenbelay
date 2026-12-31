@@ -3967,7 +3967,7 @@ fn an_agent_labelled_with_another_profile_or_two_labels_count_for_nothing() {
 }
 
 /// How every per-profile refusal ends.
-const LAUNCH_PROMPT_SHAPE: &str = "Start each launch prompt with its brief's `<<<TREE …>>>` line, its `<<<RULES …>>>` line if it has one, and exactly one `Profile: <role>` line (`<role>` is the brief's `--profile` value), copied above any heading, fence or diff (the brief itself opens with a heading); the rest of the brief may be a file the prompt names.";
+const LAUNCH_PROMPT_SHAPE: &str = "Start each launch prompt with its brief's `<<<TREE …>>>` line, its `<<<RULES …>>>` line if it has one, and exactly one `Profile: <role>` line (`<role>` is the brief's `--profile` value), copied above any heading, fence or diff (the brief itself opens with a heading); the rest of the brief may be a file the prompt names. A `SendMessage` delta opens the same way; it may leave the `Profile:` line out.";
 
 /// An approved implementation review, and a `code-review-backend` run
 /// launched with `prompt` when there is one.

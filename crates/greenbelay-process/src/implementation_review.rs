@@ -2185,7 +2185,7 @@ impl ProfileGate<'_> {
 
 /// The end of every per-profile refusal: what a launch prompt must carry for
 /// the run to count, so a brief kept in a file still binds.
-const LAUNCH_PROMPT_SHAPE: &str = "Start each launch prompt with its brief's `<<<TREE …>>>` line, its `<<<RULES …>>>` line if it has one, and exactly one `Profile: <role>` line (`<role>` is the brief's `--profile` value), copied above any heading, fence or diff (the brief itself opens with a heading); the rest of the brief may be a file the prompt names.";
+const LAUNCH_PROMPT_SHAPE: &str = "Start each launch prompt with its brief's `<<<TREE …>>>` line, its `<<<RULES …>>>` line if it has one, and exactly one `Profile: <role>` line (`<role>` is the brief's `--profile` value), copied above any heading, fence or diff (the brief itself opens with a heading); the rest of the brief may be a file the prompt names. A `SendMessage` delta opens the same way; it may leave the `Profile:` line out.";
 
 /// The start of a `none —` reason that claims the change copies a registered
 /// block.
