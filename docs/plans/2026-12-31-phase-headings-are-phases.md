@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f442-plan-panel-phases-heading-seats-full-panel
 repos: [greenbelay]
 adrs: []
@@ -172,17 +172,12 @@ See the reviews file linked above.
 - code-review lang:rust: approve-with-changes (66k), delta approve; `deliberate:` the state of `scan` stays in commented locals, to leave the item path as it was.
 - code-review tui: approve-with-changes (46k), delta approve; advice and doc wording fixed.
 
-### Handoff
+## Outcome
 
-2026-12-31, held: relais run-663e6a315497f-15ca7 ended blocked (baseline_unrunnable).
-
-- Phase 1 is implemented, committed and pushed on this branch.
-- The run's full test suite passed its 1200 s wall limit twice on the candidate
-  and also on the base, on a loaded host (load 22 to 47). The logs up to the
-  cut show no failing test; its fmt, clippy and other checks passed. No full
-  suite run has finished.
-- Next: a relais `verify` run or a full `cargo test` when the load is low, then
-  the pull request, the merge, and the ticket's Resolution on the decisions
-  branch. The ticket is open and no pull request exists.
+Merged in #676 on 2026-12-31 (merge commit 5499da621). On the merged head,
+`cargo test -p greenbelay-process` and `cargo test --test plan_review` passed,
+and `greensummit/push-gate` was green. The full workspace suite was not run
+locally: the repository is in `rnd` mode, so main runs it after the merge. The
+ticket's Resolution on the decisions branch is still open.
 
 <!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=aeac9dbbb1ae -->
