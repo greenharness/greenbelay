@@ -102,7 +102,7 @@ no edit and `plan-panel` can print `panel=delta`; the release note says so.
 
 ## Phases
 
-- [ ] Phase 1 — read the headings, with tests, the doc line (which forms are
+- [x] Phase 1 — read the headings, with tests, the doc line (which forms are
   read as a phase: a top-level item or a `### Phase <n>` heading; a numbered
   list is not) and the release note: `tests/plan_review.rs`,
   `crates/greenbelay-process/src/file_types.rs`,
@@ -135,6 +135,29 @@ no edit and `plan-panel` can print `panel=delta`; the release note says so.
   number counts twice, and no plan goes from `seats=paths` to `seats=areas`
   unless one of its heading phases names no file.
 
+### Observed (2026-12-31)
+
+- `cargo test -p greenbelay-process --lib` and `--test plan_review` pass; they
+  hold the f276-shaped `seat` test and every unit case listed above.
+- The f276 plan: `seats=paths`, `phases:2`, four seats, no architect or po.
+- 6.40.0 against this tree, on copies of 1,466 plans. The 1,308 without a phase
+  heading give the same stdout and exit status; 19 also get the new advice. Of
+  the 158 with one: 45 go from areas to paths, 77 stay on paths, 5 stay on areas,
+  none goes from paths to areas, and 31 exit 1 in both (20 have no machine
+  comment, 11 name a repository that is not there). No `phases:` is over the
+  distinct `<n>` plus the unnumbered items. The 116 differing lines are in
+  `attestations/f442-phase-headings/heading-diff.txt`.
+- The pinned slice sha is what 6.40.0 prints for that plan.
+
+## Decision log
+
+- 2026-12-31 — the advice says `"### Phase 1" heading (numbered in digits)`
+  instead of `"### Phase <n>" heading`, because `### Phase two` is not read.
+- 2026-12-31 — a dotted number (`Phase 1.2`) is a phase of its own, because it
+  would have folded into `Phase 1`.
+- 2026-12-31 — the branch also refreshes the vendored decisions pack, which
+  worktree-task's Start asks of every task branch.
+
 ## Full reviews (reference)
 
 See the reviews file linked above.
@@ -143,23 +166,13 @@ See the reviews file linked above.
 
 2026-12-31, held: relais run-663e6a315497f-15ca7 ended blocked (baseline_unrunnable).
 
-- Phase 1 is implemented and committed (`fix: read phase headings as plan phases`).
+- Phase 1 is implemented, committed and pushed on this branch.
 - The run's full test suite passed its 1200 s wall limit twice on the candidate
   and also on the base, on a loaded host (load 22 to 47). The logs up to the
-  cut show no failing test; the fmt, clippy and other checks passed.
-- Observed by hand: the `file_types`, `plan_text`, `plan_review`, `plan_time`
-  and `plan_phases` unit tests and `--test plan_review` (68 passed) are green.
-- Observed: the f276 plan prints `seats=paths`, `phases:2` and four seats, with
-  no architect or po.
-- Observed, 6.40.0 against this tree on copies of 1,465 plans: of 1,307 without
-  a phase heading, all have the same stdout and exit status, 19 differ only by
-  the new advice. Of 158 with one, 45 go from areas to paths, 77 stay on paths,
-  5 stay on areas, 31 exit 1 in both binaries (cause not checked), and none
-  goes from paths to areas.
-- Not done: the bound on `phases:` against distinct numbers was not computed; no
-  implementation review ran; no pull request is open; the ticket is open.
-- Next: a relais `verify` run on this candidate when the load is low (or accept
-  the hand checks), then F4b with backend, lang:rust and tui, `amont land`, the
-  pull request, merge, and the ticket's Resolution on the decisions branch.
+  cut show no failing test; its fmt, clippy and other checks passed. No full
+  suite run has finished.
+- Next: a relais `verify` run or a full `cargo test` when the load is low, then
+  the pull request, the merge, and the ticket's Resolution on the decisions
+  branch. The ticket is open and no pull request exists.
 
 <!-- panel: repos=greenbelay adds= reviewers=backend,lang:rust,tui,unix body-sha=aeac9dbbb1ae -->
