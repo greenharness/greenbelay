@@ -62,7 +62,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
-          DEFERRED_TO_MAIN: "cargo fmt, cargo clippy, the release script tests, greenspotter sync, msrv, cargo audit, shell-oracle, beacon-schema, cargo test on three platforms"
+          DEFERRED_TO_MAIN: "cargo fmt, cargo clippy, the release script tests, greenspotter sync, greenspotter cli-probe, msrv, cargo audit, shell-oracle, beacon-schema, cargo test on three platforms"
         run: |
           set -euo pipefail
           # >>> greengate project mode (keep every copy identical)
@@ -204,7 +204,7 @@ jobs:
       # reasonless `#[allow]` are still in Cargo.toml (ADR-0044). CI only,
       # not `make lint`: a contributor need not install greenspotter, and clippy
       # already refuses an `#[allow]`. The tarball is pinned by its checksum.
-      - name: greenspotter sync --check
+      - name: greenspotter sync --check and cli-probe
         env:
           GH_TOKEN: ${{ github.token }}
           GREENSPOTTER: "0.20.0"
@@ -226,6 +226,11 @@ jobs:
           echo "$GREENSPOTTER_SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/$name/greenspotter" sync --check
+          # greengate.conf runs `greenspotter-cli-probe` at pre-push, and a busy
+          # host defers it to CI: this is the CI run it defers to (f570).
+          # It builds target/debug/greenbelay and checks -h, --help,
+          # --bogus --help, --version and an unknown flag.
+          env -u GH_TOKEN "$RUNNER_TEMP/$name/greenspotter" cli-probe
 
   # The floor `rust-version` claims, compiled against.
   #
