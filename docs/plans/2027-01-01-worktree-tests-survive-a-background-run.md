@@ -34,6 +34,11 @@ signal ignored is its contract.
 Verify: `cargo test --test worktree` in the foreground, and again as
 `sh -c 'cargo test --test worktree &'`-style background job, all green.
 
+Verified (2027-01-01): before the fix, `sh -c 'cargo test --test worktree &
+wait'` → `test result: FAILED. 34 passed; 4 failed` (the four named above). After:
+the same background form → `test result: ok. 38 passed; 0 failed`; the
+foreground run → `test result: ok. 38 passed`.
+
 ## Code review
 
 lang:rust, unix
