@@ -879,7 +879,9 @@ fn interrupted_start(
         ),
     );
     git(&world.repo, &["push", "-q", "origin", "main"]);
-    let mut child = Command::new(BIN)
+    let mut command = Command::new(BIN);
+    default_sigint(&mut command);
+    let mut child = command
         .current_dir(&world.root)
         .args([
             "worktree", "start", "app", "t1", "--branch", "feat/int", "--json",
@@ -1006,6 +1008,27 @@ fn fake_fetching_git(world: &World) -> PathBuf {
 }
 
 extern "C" {
+    fn signal(signum: i32, handler: usize) -> usize;
+}
+
+/// Restores SIGINT's default in the spawned binary. A shell that starts a job
+/// with `&` or `nohup` hands SIGINT down as ignored, and the binary keeps an
+/// inherited-ignored signal ignored on purpose, so a test that sends it
+/// `kill -INT` would see the run carry on. The tests own that disposition.
+#[cfg(unix)]
+fn default_sigint(command: &mut Command) -> &mut Command {
+    use std::os::unix::process::CommandExt as _;
+    // SAFETY: the closure only calls `signal(2)`, which is async-signal-safe.
+    unsafe {
+        command.pre_exec(|| {
+            signal(2, 0);
+            Ok(())
+        });
+    }
+    command
+}
+
+extern "C" {
     fn kill(pid: i32, signal: i32) -> i32;
 }
 
@@ -1026,7 +1049,9 @@ fn interrupted_fetch(
         bin.display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    let mut child = Command::new(BIN)
+    let mut command = Command::new(BIN);
+    default_sigint(&mut command);
+    let mut child = command
         .current_dir(cwd)
         .arg("worktree")
         .args(args)
