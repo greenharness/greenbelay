@@ -18,8 +18,13 @@ ticket: decisions:follow-ups/portly-sail-greenbelay-preview-reads-name-only-path
 ## Phase 1
 
 - `published`: add `-z` to the `diff` and `log` listings; split on NUL.
-- `mockup_screens`: same.
-- `tests/preview.rs`: two cases (diff base, log base) pushing `app/routes/café.tsx`; both fail on the old listing.
+- `mockup_screens`: `-z` on the `diff` and on `has_artboards`' `ls-tree`; split on NUL.
+- `tests/preview.rs`: three cases: `café.tsx` from the diff base, from the log base, and a `Café.dc.html` artboard staying in mockup mode.
+
+## Verification
+
+- The three new cases fail with the old listings (observed: both `published` cases and the mockup case FAILED) and pass with `-z`.
+- `cargo test --test preview`: 123 passed.
 
 ## Code review
 
