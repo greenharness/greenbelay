@@ -583,6 +583,43 @@ fn a_report_that_reached_no_page_is_not_a_check() {
 }
 
 #[test]
+fn a_report_that_stopped_at_a_login_is_not_a_check_until_an_open_route_is_checked() {
+    let world = World::new("login");
+    let repo = world.ui_repo("app");
+    let block = world.block(&repo);
+    let tree = world.tree(&repo);
+    let mut session = Transcript::default();
+    session.check(
+        &world,
+        &block,
+        "browser: playwright\nurl: http://localhost:3000/login\n\
+         not checked: login required (http://localhost:3000/settings); run chrome-pilot",
+    );
+    let transcript = world.transcript("t", &session);
+    let said = world.push(&repo, Some(&transcript));
+    let text = advised(&said);
+    assert!(text.contains("unchecked behind a login"), "{text}");
+    assert!(
+        text.lines().any(|l| l == block),
+        "{block} alone on a line: {text}"
+    );
+    assert!(!world.pass_file("app", &tree).exists());
+    assert!(
+        world
+            .journal("push-browser-check")
+            .last()
+            .is_some_and(|l| l.contains("check=login")),
+        "{:?}",
+        world.journal("push-browser-check")
+    );
+
+    session.check(&world, &block, GOOD_REPORT);
+    let transcript = world.transcript("t", &session);
+    assert_eq!(world.push(&repo, Some(&transcript)), Said::Silent);
+    assert!(world.pass_file("app", &tree).is_file());
+}
+
+#[test]
 fn a_push_that_changes_no_interface_is_silent() {
     let world = World::new("non-ui");
     let repo = world.repo("app", &[("docs/notes.md", "notes\n")]);
