@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f511-greenbelay-push-browser-check-login-required
 repos: [greenbelay, decisions]
 adrs: []
@@ -56,7 +56,7 @@ In `crates/greenbelay-process/src/push_browser_check.rs`:
   `not checked:` prefix, list markers and backticks stripped. So the agent's
   prescribed line matches, in a list too, and `no login required` does not.
   A `hand-off:` line whose value contains `chrome-pilot` or `login required`
-  (same stripping and case rule) is login required too, so a reworded `not checked:` entry such as
+  (same stripping and case rule), and does not start with `none`, is login required too, so a reworded `not checked:` entry such as
   `/admin — login required` is still caught.
   Known limit: a paraphrase with `hand-off: none` (`anything behind the
   sign-in`) still passes.
@@ -100,5 +100,17 @@ redirect's URL does not name itself a login page, so it would be a guess.
 
 - greenbelay: none — one rule's report parsing, covered by tests
 - decisions: none — markdown only
+
+## Verification results
+
+- `cargo test -p greenbelay-process push_browser_check`: 8 passed. `cargo test --test push_browser_check`: 19 passed. The full suite passed in the relais run `run-663f6a1002138-4614`.
+- Real input, login page (`/settings` redirects to `/login`), built binary: journal `advise advised … tree=ee49d2b336c8 check=login`, advice with the TREE block alone, no pass file. The installed 6.40.0 on the same run: `bound`, pass file written.
+- The agent's real report paraphrased `not checked:` ("the settings page itself could not be reached without signing in"); its `hand-off:` line `chrome-pilot with this brief (login required: /settings)` is what matched.
+- Real input, open page `/` on the same tree, run after: journal `bound`, silent, pass file written.
+
+## Implementation review
+
+- implementation-review round 1: approve-with-changes; `value` renamed `hand_off`, doc comment fixed, `hand-off: none` excluded (95k, 32 s).
+- Delta: approve-with-changes; results recorded above, Design's `none` exception added here, no new blocker (30k, 22 s).
 
 <!-- panel: repos=greenbelay,decisions adds= reviewers=backend,lang:rust,tui,unix body-sha=d2b95bd8ce9e -->
