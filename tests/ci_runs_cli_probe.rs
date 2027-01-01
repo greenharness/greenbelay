@@ -33,14 +33,15 @@ fn ci_rust_job_runs_the_cli_probe_the_gate_defers() {
     assert!(
         read("greengate.conf")
             .lines()
-            .any(|l| !l.trim_start().starts_with('#') && l.contains("greenspotter-cli-probe")),
+            .any(|line| !line.trim_start().starts_with('#')
+                && line.contains("greenspotter-cli-probe")),
         "greengate.conf no longer declares the probe: drop this test with it"
     );
     // Without a program the probe exits 0 having checked nothing.
     assert!(
         read("greenspotter.toml")
             .lines()
-            .any(|l| l.trim() == "[[cli.programs]]"),
+            .any(|line| line.trim() == "[[cli.programs]]"),
         "greenspotter.toml declares no [[cli.programs]]: the probe would check nothing"
     );
     let ci = read(".github/workflows/ci.yaml");
@@ -48,8 +49,8 @@ fn ci_rust_job_runs_the_cli_probe_the_gate_defers() {
     assert!(!job.is_empty(), "no `rust:` job found in ci.yaml");
     let runs: Vec<&&str> = job
         .iter()
-        .filter(|l| !l.trim_start().starts_with('#'))
-        .filter(|l| l.trim_end().ends_with("/greenspotter\" cli-probe"))
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .filter(|line| line.trim_end().ends_with("/greenspotter\" cli-probe"))
         .collect();
     assert_eq!(
         runs.len(),
@@ -58,7 +59,7 @@ fn ci_rust_job_runs_the_cli_probe_the_gate_defers() {
     );
     let note = ci
         .lines()
-        .find(|l| l.trim_start().starts_with("DEFERRED_TO_MAIN:"))
+        .find(|line| line.trim_start().starts_with("DEFERRED_TO_MAIN:"))
         .expect("DEFERRED_TO_MAIN note");
     assert!(
         note.contains("greenspotter cli-probe"),
