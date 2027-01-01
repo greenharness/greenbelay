@@ -323,8 +323,8 @@ fn say(cause: &str, repo: &Path, name: &str, pushed: &str, tree: &str) -> String
     )
 }
 
-/// The advice for a tree whose only check left a route behind a login: a
-/// second check scoped to the open routes, or the plan's declaration. The
+/// The advice for a tree with no bound check, where one left a route behind a
+/// login: a second check scoped to the open routes, or the plan's declaration. The
 /// TREE block stands alone on its own line, as in [`say`].
 fn say_login(repo: &Path, name: &str, pushed: &str, tree: &str) -> String {
     format!(
@@ -502,7 +502,7 @@ fn read_report(report: &str) -> Reading {
 
 /// Whether a report says a login stood in the way: an entry that starts with
 /// `login required` at or after the `not checked:` line, or a `hand-off:` line
-/// that names `chrome-pilot` or `login required`. An entry is a line, or a
+/// that names `chrome-pilot` or `login required` and does not say `none`. An entry is a line, or a
 /// `;`-separated part of one. ASCII case, list markers and backticks are
 /// ignored.
 // holds-until: the agent words a login some other way with `hand-off: none`
@@ -513,8 +513,10 @@ fn reports_a_login(report: &str) -> bool {
     report.lines().any(|line| {
         let line = line.replace('`', "").to_ascii_lowercase();
         let line = unmarked(&line);
-        if let Some(value) = line.strip_prefix("hand-off:") {
-            if value.contains("chrome-pilot") || value.contains("login required") {
+        if let Some(hand_off) = line.strip_prefix("hand-off:").map(str::trim) {
+            if !hand_off.starts_with("none")
+                && (hand_off.contains("chrome-pilot") || hand_off.contains("login required"))
+            {
                 return true;
             }
         }
@@ -710,6 +712,7 @@ mod tests {
             "not checked: no login required",
             "not checked: anything behind the sign-in\nhand-off: none",
             "not checked: none\nhand-off: none",
+            "not checked: none\nhand-off: none (chrome-pilot not needed)",
         ] {
             assert_eq!(reading(rest), Reading::Page, "{rest}");
         }

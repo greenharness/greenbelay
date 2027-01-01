@@ -53,7 +53,8 @@ holds:
   An entry is a line, or a `;`-separated part of one, without the `not checked:`
   prefix, list markers and backticks; ASCII case is ignored. So
   `not checked: login required (<url>)` matches and `no login required` does not;
-- a `hand-off:` line contains `chrome-pilot` or `login required`.
+- a `hand-off:` line contains `chrome-pilot` or `login required` and its value
+  does not start with `none`.
 
 This holds even when the report also checked other routes: the rule cannot tell
 how much was checked. Any one check of the same tree without these still binds
