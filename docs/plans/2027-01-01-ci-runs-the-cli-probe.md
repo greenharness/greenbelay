@@ -1,5 +1,5 @@
 ---
-status: active
+status: done
 branch: prog/follow-ups/f570-greengate-probe-gate-defers-to-no-ci
 repos: [greenbelay]
 adrs: []
@@ -14,7 +14,6 @@ plan-id: p-01MB8R5ZJMN7AWWSXWAC8CRV45
 **Changed by review:** the test is scoped to the `rust` job and checks the probe has a program; the step name shows the probe; `GH_TOKEN` is dropped for it; a post-merge log check is added.
 📍 greenbelay · 1 phase · 388 words · next: implement Phase 1 and land. Panel: backend, lang:rust, platform, tui, unix (sonnet-5-6).
 **Verdicts:** 3 approve, 2 approve-with-changes; 1 carried; words 264 → 388 (×1.47).
-pending
 
 ## Goal
 
@@ -27,7 +26,7 @@ pending
 
 ## Code review
 
-- greenbelay: backend, platform (lang:rust, unix, tui left out: a 25-line test that reads two files, a CI step, no output change)
+- greenbelay: backend, platform (lang:rust, unix, tui left out: a small test that reads committed configuration files, a CI step, no output change)
 
 ## Behaviour
 
@@ -37,13 +36,19 @@ pending
 
 ## Phases
 
-- [ ] Phase 1 — CI step and its test: `.github/workflows/ci.yaml`, `tests/ci_runs_cli_probe.rs`
+- [x] Phase 1 — CI step and its test: `.github/workflows/ci.yaml`, `tests/ci_runs_cli_probe.rs`
 
 ## Verification
 
-- `greenspotter cli-probe` in this worktree exits 0 with five PASS lines.
-- `cargo test --test ci_runs_cli_probe` passes; removing the probe line, or moving it to another job, makes it fail.
-- After the merge, main's `rust` job log (pinned greenspotter 0.20.0; an `rnd` pull request skips that job) shows the five PASS lines and the job concludes success within its 15-minute limit; a green job without the lines does not count.
+- Observed: `greenspotter cli-probe` in this worktree, exit 0, five PASS lines (`-h`, `--help`, `--bogus --help`, `--version` exit 0; `--bogus-flag-for-probe` exit 2).
+- Observed: `cargo test --test ci_runs_cli_probe` passes. With the probe line moved from `rust` to `audit` it fails with `the `rust` job must run `greenspotter cli-probe` on exactly one line: []` (exit 101); with the line replaced it fails the same way.
+- Read after the merge, in the pull request: main's `rust` job log (pinned greenspotter 0.20.0; an `rnd` pull request skips that job) shows the five PASS lines and the job succeeds within 15 minutes.
+
+## Implementation review
+
+- implementation-review (opus): approve-with-changes; verification recorded, plan closed, wording fixed, merge-time check moved to the pull request; the `continue-on-error` hole is deliberate: not pinned by the test, low, a later edit would show in review. 79k, 29 s.
+- code-review backend (sonnet): approve-with-changes, one low (the same hole), deliberate as above. 50k, 23 s.
+- code-review platform (sonnet): approve-with-changes, one low (debug build may miss the cache): deliberate: the post-merge log shows the duration, and a key change is filed if it nears 15 minutes. 43k, 22 s.
 
 ## Full reviews (reference)
 
