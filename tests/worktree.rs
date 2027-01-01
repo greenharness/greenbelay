@@ -1015,16 +1015,19 @@ extern "C" {
 }
 
 /// Restores SIGINT's default in the spawned binary. A shell that starts a job
-/// with `&` or `nohup` hands SIGINT down as ignored, and the binary keeps an
-/// inherited-ignored signal ignored on purpose, so a test that sends it
-/// `kill -INT` would see the run carry on. The tests own that disposition.
+/// with `&` (a non-interactive shell, no job control) hands SIGINT down as
+/// ignored, and the binary keeps an inherited-ignored signal ignored on
+/// purpose, so a test that sends it `kill -INT` would see the run carry on.
+/// The tests own that disposition.
 #[cfg(unix)]
 fn default_sigint(command: &mut Command) {
     use std::os::unix::process::CommandExt as _;
     // SAFETY: the closure only calls `signal(2)`, which is async-signal-safe.
     unsafe {
         command.pre_exec(|| {
-            signal(SIGINT, SIG_DFL);
+            if signal(SIGINT, SIG_DFL) == usize::MAX {
+                return Err(std::io::Error::last_os_error());
+            }
             Ok(())
         });
     }

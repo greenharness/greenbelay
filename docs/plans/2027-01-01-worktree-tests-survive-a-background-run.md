@@ -11,7 +11,7 @@ ticket: decisions:follow-ups/pearly-rain-greenbelay-worktree-tests-red-in-a-back
 
 Four `tests/worktree.rs` tests were red in a full run started in the
 background (f565). Cause, reproduced: a shell that starts a job with `&`
-(or `nohup`) passes it SIGINT as *ignored*, and every child inherits that. The
+(a non-interactive shell, no job control) passes it SIGINT as *ignored*, and every child inherits that. The
 binary keeps an inherited-ignored signal ignored on purpose
 (`interrupt::install`, `install_interrupt_handler`), so the tests that send
 `kill -INT` to the spawned binary see it carry on: exit 0 or a 60 s fetch
