@@ -807,9 +807,17 @@ pub fn mockup_screens(repo: &Path, commit: &str) -> Result<Vec<String>, String> 
     let has_artboards = |tree_path: &str| {
         git(
             repo,
-            &["ls-tree", "-r", "--name-only", commit, "--", tree_path],
+            &[
+                "ls-tree",
+                "-r",
+                "--name-only",
+                "-z",
+                commit,
+                "--",
+                tree_path,
+            ],
         )
-        .is_some_and(|l| l.lines().any(|f| f.ends_with(".dc.html")))
+        .is_some_and(|l| l.split('\0').any(|f| f.ends_with(".dc.html")))
     };
     if !has_artboards(&dir) {
         return Ok(Vec::new());

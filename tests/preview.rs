@@ -1432,6 +1432,16 @@ fn guide_with_images(w: &World, text: &str, images: &[&str]) -> PathBuf {
 }
 
 #[test]
+fn a_mockup_screen_with_a_non_ascii_artboard_name_is_still_in_mockup_mode() {
+    let w = World::new("mockup-utf8");
+    w.commit("docs/mockups/pill/Café.dc.html", "<x-dc></x-dc>\n");
+    w.commit("app/routes/home.tsx", "1\n");
+    let (code, _out, err) = w.register_cli("http://localhost:1/", &w.guide());
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("mockup mode"), "{err}");
+}
+
+#[test]
 fn a_mockup_branch_without_the_side_by_side_is_refused() {
     // Seen 2026-09-29 (PR #302): the build diverged from the picked
     // artboard, and the preview went up without the two side by side.
