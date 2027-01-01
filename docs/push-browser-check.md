@@ -39,9 +39,31 @@ transcripts (`<session>/subagents/*.jsonl`, where a fork runs its checks), and
   `playwright` or `claude-in-chrome`, and a line starting `url: `.
 
 A report that stops on `unreachable: <url>`, or names a browser and no page, is
-not a check. The report's other content is not judged. Another session's
-transcript never counts, and neither does a check of an older tree: a rebase
-onto a moved base can change what renders, so there is no carry-over by patch.
+not a check. Neither is one that stopped at a login (below). The report's other
+content is not judged. Another session's transcript never counts, and neither
+does a check of an older tree: a rebase onto a moved base can change what
+renders, so there is no carry-over by patch.
+
+### Login required
+
+A report with a `browser:` and a `url:` line is still not a check when either
+holds:
+
+- at or after its `not checked:` line, an entry starts with `login required`.
+  An entry is a line, or a `;`-separated part of one, without the `not checked:`
+  prefix, list markers and backticks; ASCII case is ignored. So
+  `not checked: login required (<url>)` matches and `no login required` does not;
+- a `hand-off:` line contains `chrome-pilot` or `login required`.
+
+This holds even when the report also checked other routes: the rule cannot tell
+how much was checked. Any one check of the same tree without these still binds
+it. There are two ways through: when the changed routes render without a login,
+a new `browser-check` whose brief names only those and mentions neither the
+gated ones nor a login; otherwise the plan's declaration below. A `chrome-pilot`
+run can look at the gated route but does not clear the rule.
+
+Known limit: a report that words the login another way and says `hand-off: none`
+(`anything behind the sign-in`) still passes.
 
 On a pass the hook remembers the tree in
 `~/.claude/greenbelay/push-browser-check/by-tree/<repo>/<id>.json`. Only the
@@ -83,7 +105,7 @@ A push run with `git -C <worktree>` names that worktree's tree.
 ## Measuring
 
 The backtester never runs `confirm`, so it cannot measure this rule. The journal
-carries `tree=<12> check=missing|stale|unreachable|gap|unknown` per advice and
+carries `tree=<12> check=missing|stale|unreachable|login|gap|unknown` per advice and
 `declared` per escape; the 7-day count of `Seen` lines decides graduation
 (`greenbelay graduate push-browser-check --to deny`, gated on the reviewed corpus)
 or demotion (`greenbelay demote push-browser-check`).

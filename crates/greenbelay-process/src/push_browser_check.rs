@@ -25,7 +25,9 @@
 //! (`<session>/subagents/*.jsonl`, where a fork runs its checks) holds a
 //! completed `browser-check` agent whose prompt carries the pushed tree's
 //! `<<<TREE repo=… sha=…>>>` block and whose result has a `browser: ` line and
-//! a `url: ` line. A report that stops on `unreachable:` is not a check.
+//! a `url: ` line. A report that stops on `unreachable:` is not a check, nor
+//! is one that lists `login required` under `not checked:` or hands off to
+//! `chrome-pilot`: it may have reached only a login page ([`read_report`]).
 //!
 //! A pass is remembered in `<journal>/push-browser-check/by-tree/<repo>/<id>.json`,
 //! written by the hook alone (`crate::implementation_review::guards_path`).
@@ -160,6 +162,8 @@ fn confirm_judged(judged: Judged) -> Confirmed {
 enum Standing {
     /// A completed check of this tree reached a page.
     Bound,
+    /// A completed check of this tree left a route unchecked behind a login.
+    LoginRequired,
     /// A completed check of this tree reached no page.
     Unreachable,
     /// A check of this session that reached a page read another tree.
@@ -266,6 +270,12 @@ fn judge_target(context: &Context, repo: &Path, target: &push_target::Target) ->
             }
             return Judged::Decline("bound");
         }
+        Standing::LoginRequired => {
+            return Judged::Say {
+                reason: say_login(repo, &name, pushed, &tree),
+                excerpt: format!("tree={} check=login", short(&tree)),
+            };
+        }
         Standing::Unreachable => (
             format!("the browser check of {} reached no page", short(&tree)),
             "unreachable",
@@ -307,6 +317,31 @@ fn say(cause: &str, repo: &Path, name: &str, pushed: &str, tree: &str) -> String
              `## Browser check` section whose first line is `none: <reason>`."
         ),
         cause = cause,
+        block = review::block(name, tree),
+        path = shell_word(&repo.to_string_lossy()),
+        rev = shell_word(pushed),
+    )
+}
+
+/// The advice for a tree whose only check left a route behind a login: a
+/// second check scoped to the open routes, or the plan's declaration. The
+/// TREE block stands alone on its own line, as in [`say`].
+fn say_login(repo: &Path, name: &str, pushed: &str, tree: &str) -> String {
+    format!(
+        concat!(
+            "This push changes the interface and the browser check of {short} left a route \
+             unchecked behind a login. When the changed routes render without a login, launch \
+             a new `browser-check` whose brief names only those, mentions neither the gated \
+             ones nor a login, and carries this line on a line of its own:\n",
+            "{block}\n",
+            "then push again. (`",
+            greenbelay_guard::bin!(),
+            " tree-sha --block -C {path} {rev}` prints the line.) Otherwise declare it in the \
+             plan: a `## Browser check` section whose first line is `none: <reason>`, which \
+             counts only from a landed, approved plan. `chrome-pilot` can look at the gated \
+             route, but its run does not clear this rule."
+        ),
+        short = short(tree),
         block = review::block(name, tree),
         path = shell_word(&repo.to_string_lossy()),
         rev = shell_word(pushed),
@@ -387,6 +422,7 @@ fn short(sha: &str) -> &str {
 /// the first bound check. An unreadable main transcript is an error; an
 /// unreadable side transcript is skipped, since it is only more evidence.
 fn standing_in(transcript: &Path, name: &str, tree: &str) -> Result<Standing, String> {
+    let mut login = false;
     let mut unreachable = false;
     let mut older: Option<String> = None;
     let files: Vec<PathBuf> = std::iter::once(transcript.to_path_buf())
@@ -404,15 +440,18 @@ fn standing_in(transcript: &Path, name: &str, tree: &str) -> Result<Standing, St
             Err(_) => continue,
         };
         for check in checks {
-            match (check.tree == tree, check.reached_a_page) {
-                (true, true) => return Ok(Standing::Bound),
-                (true, false) => unreachable = true,
-                (false, true) => older = Some(check.tree),
-                (false, false) => {}
+            match (check.tree == tree, check.reading) {
+                (true, Reading::Page) => return Ok(Standing::Bound),
+                (true, Reading::LoginRequired) => login = true,
+                (true, Reading::NoPage) => unreachable = true,
+                (false, Reading::Page | Reading::LoginRequired) => older = Some(check.tree),
+                (false, Reading::NoPage) => {}
             }
         }
     }
-    Ok(if unreachable {
+    Ok(if login {
+        Standing::LoginRequired
+    } else if unreachable {
         Standing::Unreachable
     } else {
         older.map_or(Standing::Missing, Standing::Older)
@@ -422,7 +461,7 @@ fn standing_in(transcript: &Path, name: &str, tree: &str) -> Result<Standing, St
 /// One completed `browser-check` run bound to a tree of the repository.
 struct Check {
     tree: String,
-    reached_a_page: bool,
+    reading: Reading,
 }
 
 fn checks_in(transcript: &Path, name: &str) -> std::io::Result<Vec<Check>> {
@@ -431,19 +470,83 @@ fn checks_in(transcript: &Path, name: &str) -> std::io::Result<Vec<Check>> {
         .into_iter()
         .filter(|c| c.agent == AGENT)
         .flat_map(|c| {
-            let reached_a_page = report_reached_a_page(&c.result);
+            let reading = read_report(&c.result);
             review::parse_blocks(&c.prompt)
                 .into_iter()
                 .filter(|(repo, _)| repo == name)
-                .map(move |(_, tree)| Check {
-                    tree,
-                    reached_a_page,
-                })
+                .map(move |(_, tree)| Check { tree, reading })
         })
         .collect())
 }
 
-/// Whether a report is a check: a `browser: ` line whose first word names
+/// What one report shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    /// A check: it reached a page and reports no login in the way.
+    Page,
+    /// It reached a page and says a route stayed behind a login.
+    LoginRequired,
+    /// It reached no page.
+    NoPage,
+}
+
+fn read_report(report: &str) -> Reading {
+    if !report_reached_a_page(report) {
+        Reading::NoPage
+    } else if reports_a_login(report) {
+        Reading::LoginRequired
+    } else {
+        Reading::Page
+    }
+}
+
+/// Whether a report says a login stood in the way: an entry that starts with
+/// `login required` at or after the `not checked:` line, or a `hand-off:` line
+/// that names `chrome-pilot` or `login required`. An entry is a line, or a
+/// `;`-separated part of one. ASCII case, list markers and backticks are
+/// ignored.
+// holds-until: the agent words a login some other way with `hand-off: none`
+// (`anything behind the sign-in`); such a report passes, and the report would
+// then need a field of its own for it.
+fn reports_a_login(report: &str) -> bool {
+    let mut listing = false;
+    report.lines().any(|line| {
+        let line = line.replace('`', "").to_ascii_lowercase();
+        let line = unmarked(&line);
+        if let Some(value) = line.strip_prefix("hand-off:") {
+            if value.contains("chrome-pilot") || value.contains("login required") {
+                return true;
+            }
+        }
+        listing |= line.starts_with("not checked:");
+        listing
+            && line.split(';').any(|part| {
+                let part = unmarked(part);
+                unmarked(part.strip_prefix("not checked:").unwrap_or(part))
+                    .starts_with("login required")
+            })
+    })
+}
+
+/// `text` without the space around it and a leading list marker.
+fn unmarked(text: &str) -> &str {
+    let text = text.trim();
+    let numbered = text.trim_start_matches(|c: char| c.is_ascii_digit());
+    let after_number = (numbered.len() < text.len())
+        .then(|| {
+            numbered
+                .strip_prefix(". ")
+                .or_else(|| numbered.strip_prefix(") "))
+        })
+        .flatten();
+    ["- ", "* ", "+ "]
+        .iter()
+        .find_map(|marker| text.strip_prefix(marker))
+        .or(after_number)
+        .map_or(text, str::trim_start)
+}
+
+/// Whether a report reached a page: a `browser: ` line whose first word names
 /// one of [`BROWSERS`] (the agent writes `browser: playwright   profile:
 /// isolated` on one line) and a `url: ` line whose page is a real one.
 /// `unreachable: <url>` alone, a browser named with no page, or a `url:`
@@ -573,6 +676,126 @@ mod tests {
         assert!(!report_reached_a_page(
             "browser: playwright   profile: isolated\nurl: about:blank   viewport: 1280x800"
         ));
+    }
+
+    const PAGE: &str = "browser: playwright\nurl: http://localhost:3000/login\n";
+
+    fn reading(rest: &str) -> Reading {
+        read_report(&format!("{PAGE}{rest}"))
+    }
+
+    #[test]
+    fn a_report_that_lists_a_login_is_login_required() {
+        for rest in [
+            "not checked: login required (http://localhost:3000/admin)",
+            "not checked: login required (http://localhost:3000/admin); run chrome-pilot",
+            "not checked: dark theme; login required (http://x/admin)",
+            "not checked:\n  - `Login Required (http://x/admin)`",
+            "not checked:\n1. LOGIN REQUIRED (http://x/admin)",
+            "- not checked: `login required` (http://x/admin)",
+            "not checked: /admin \u{2014} login required\nhand-off: chrome-pilot with this brief (login required)",
+            "not checked: /admin \u{2014} login required\nhand-off: chrome-pilot with this brief",
+            "not checked: /admin\n- `hand-off:` Login required",
+            // A checked route does not outweigh the one left behind.
+            "answers:\n  - q: the settings page renders\nnot checked: login required (http://x/admin)",
+        ] {
+            assert_eq!(reading(rest), Reading::LoginRequired, "{rest}");
+        }
+    }
+
+    #[test]
+    fn a_report_that_lists_no_login_stays_a_check() {
+        for rest in [
+            "answers:\n  - login required (quoted from the page)\nnot checked: none",
+            "not checked: no login required",
+            "not checked: anything behind the sign-in\nhand-off: none",
+            "not checked: none\nhand-off: none",
+        ] {
+            assert_eq!(reading(rest), Reading::Page, "{rest}");
+        }
+        assert_eq!(
+            read_report("unreachable: http://x/\nhand-off: chrome-pilot"),
+            Reading::NoPage
+        );
+    }
+
+    #[test]
+    fn a_bound_check_wins_over_a_login_which_wins_over_the_rest() {
+        let tree = "ab".repeat(32);
+        let other = "cd".repeat(32);
+        let login = format!("{PAGE}not checked: login required (http://x/)");
+        let bound = format!("{PAGE}not checked: none");
+        let unreachable = "unreachable: http://x/".to_string();
+        let standing = |name: &str, checks: &[(&String, &String)]| {
+            let file = std::env::temp_dir().join(format!(
+                "greenbelay-standing-{name}-{}.jsonl",
+                std::process::id()
+            ));
+            std::fs::write(&file, transcript_of(checks)).unwrap();
+            let standing = standing_in(&file, "app", &tree);
+            std::fs::remove_file(&file).unwrap();
+            standing.unwrap()
+        };
+        assert_eq!(
+            standing("login-first", &[(&tree, &login), (&tree, &bound)]),
+            Standing::Bound
+        );
+        assert_eq!(
+            standing("bound-first", &[(&tree, &bound), (&tree, &login)]),
+            Standing::Bound
+        );
+        assert_eq!(
+            standing(
+                "login-over",
+                &[(&other, &bound), (&tree, &unreachable), (&tree, &login)]
+            ),
+            Standing::LoginRequired
+        );
+        assert_eq!(
+            standing("other-tree", &[(&other, &login)]),
+            Standing::Older(other.clone())
+        );
+    }
+
+    /// A transcript of completed `browser-check` runs of `app`'s trees.
+    fn transcript_of(checks: &[(&String, &String)]) -> String {
+        checks
+            .iter()
+            .enumerate()
+            .map(|(index, (tree, report))| {
+                let id = format!("toolu_{index}");
+                let launch = serde_json::json!({
+                    "type": "assistant",
+                    "message": {"role": "assistant", "content": [{
+                        "type": "tool_use", "id": id, "name": "Agent",
+                        "input": {"subagent_type": AGENT, "prompt": review::block("app", tree)}
+                    }]}
+                });
+                let done = serde_json::json!({
+                    "type": "user",
+                    "message": {"role": "user", "content": [{
+                        "type": "tool_result", "tool_use_id": id,
+                        "content": [{"type": "text", "text": report}]
+                    }]},
+                    "toolUseResult": {"status": "completed", "agentType": AGENT, "content": []}
+                });
+                format!("{launch}\n{done}\n")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_login_advice_gives_both_ways_through_and_carries_the_block() {
+        let tree = "ab".repeat(32);
+        let text = say_login(Path::new("/work/app"), "app", "feat/x", &tree);
+        let block = review::block("app", &tree);
+        assert!(text.lines().any(|l| l == block), "{text}");
+        assert!(text.contains("tree-sha --block -C /work/app feat/x"));
+        assert!(text.contains("unchecked behind a login"));
+        assert!(text.contains("none: <reason>"));
+        assert!(text.contains("landed, approved plan"));
+        assert!(text.contains("does not clear this rule"));
+        assert!(!text.contains('?'));
     }
 
     #[test]
