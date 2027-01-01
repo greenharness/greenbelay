@@ -495,6 +495,24 @@ fn a_comment_only_change_on_a_new_branch_is_judged_commit_by_commit() {
 const UI: &str = "app/routes/x.tsx";
 const SERVER: &str = "app/lib/x.server.tsx";
 
+const NON_ASCII_UI: &str = "app/routes/café.tsx";
+
+#[test]
+fn a_non_ascii_ui_path_is_advised_from_the_diff() {
+    let w = World::new("utf8-diff");
+    w.on_remote_branch("app/lib/seed.ts", "export const a = 1\n");
+    w.commit(NON_ASCII_UI, "export default 1\n");
+    assert!(w.push_advised("s"), "{}", w.journal());
+}
+
+#[test]
+fn a_non_ascii_ui_path_is_advised_from_the_log() {
+    let w = World::new("utf8-log");
+    w.on_remote_main("app/lib/seed.ts", "export const a = 1\n");
+    w.commit(NON_ASCII_UI, "export default 1\n");
+    assert!(w.push_advised("s"), "{}", w.journal());
+}
+
 #[test]
 fn renaming_a_ui_module_to_a_server_path_is_advised_from_the_diff() {
     let w = World::new("rename-diff");
