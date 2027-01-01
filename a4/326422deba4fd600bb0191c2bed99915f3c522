@@ -1,0 +1,16 @@
+greengate-provenance-v1
+commit a4326422deba4fd600bb0191c2bed99915f3c522
+tree 1b01e381eaabc5d33447c3eda06718e4dc2bdeb3
+canon 07f5825c1f2a8aa045162c68827b515c6af4ce7c
+patch cde4811c2ec6828120a2c9f980e8c41865b852ed
+plan docs/plans/2027-01-01-worktree-tests-survive-a-background-run.md 47f20426b284af1959967931622124dfd68494b056134136d5aba96513244271
+review by-patch f8b21e13c3b0c01359636c0b7bfc7014a636d4c9e06d2b3a6888ef5372c94aed
+preview not-required
+producer greenbelay 6.40.0
+
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg7UOvJ8myo4dhW907VFty7T/bUV
+RFQerK+MWJ4bjChwcAAAAUZ3JlZW5nYXRlLXByb3ZlbmFuY2UAAAAAAAAABnNoYTUxMgAA
+AFMAAAALc3NoLWVkMjU1MTkAAABAcmjNfxvRr/4GEyD/WlVy4ft6svpbKkO7smfcVpoCoY
+6NurcHY5VWCFbd2Xou74oOx57gLpdwO+4VunoJCLvgBw==
+-----END SSH SIGNATURE-----
