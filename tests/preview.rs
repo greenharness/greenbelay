@@ -495,6 +495,24 @@ fn a_comment_only_change_on_a_new_branch_is_judged_commit_by_commit() {
 const UI: &str = "app/routes/x.tsx";
 const SERVER: &str = "app/lib/x.server.tsx";
 
+const NON_ASCII_UI: &str = "app/routes/café.tsx";
+
+#[test]
+fn a_non_ascii_ui_path_is_advised_from_the_diff() {
+    let w = World::new("utf8-diff");
+    w.on_remote_branch("app/lib/seed.ts", "export const a = 1\n");
+    w.commit(NON_ASCII_UI, "export default 1\n");
+    assert!(w.push_advised("s"), "{}", w.journal());
+}
+
+#[test]
+fn a_non_ascii_ui_path_is_advised_from_the_log() {
+    let w = World::new("utf8-log");
+    w.on_remote_main("app/lib/seed.ts", "export const a = 1\n");
+    w.commit(NON_ASCII_UI, "export default 1\n");
+    assert!(w.push_advised("s"), "{}", w.journal());
+}
+
 #[test]
 fn renaming_a_ui_module_to_a_server_path_is_advised_from_the_diff() {
     let w = World::new("rename-diff");
@@ -1411,6 +1429,16 @@ fn guide_with_images(w: &World, text: &str, images: &[&str]) -> PathBuf {
         std::fs::write(g.parent().unwrap().join(i), b"png").unwrap();
     }
     g
+}
+
+#[test]
+fn a_mockup_screen_with_a_non_ascii_artboard_name_is_still_in_mockup_mode() {
+    let w = World::new("mockup-utf8");
+    w.commit("docs/mockups/pill/Café.dc.html", "<x-dc></x-dc>\n");
+    w.commit("app/routes/home.tsx", "1\n");
+    let (code, _out, err) = w.register_cli("http://localhost:1/", &w.guide());
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("mockup mode"), "{err}");
 }
 
 #[test]

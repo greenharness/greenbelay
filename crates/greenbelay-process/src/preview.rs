@@ -214,7 +214,9 @@ struct Published {
 /// The files a branch push would publish, or `None` when that cannot be
 /// established without guessing. A rename is listed as both its old and its
 /// new path (`--no-renames`, whatever `diff.renames` says): removing a module
-/// from its old place counts as a deletion of it does.
+/// from its old place counts as a deletion of it does. Both listings pass `-z`
+/// and split on NUL, so a non-ASCII path arrives as written, not quoted under
+/// `core.quotePath`.
 fn published(repo: &Path, t: &Target) -> Option<Published> {
     let short = t.dst.strip_prefix("refs/heads/")?;
     // Every commit already on some remote: nothing here is new to preview.
@@ -245,6 +247,7 @@ fn published(repo: &Path, t: &Target) -> Option<Published> {
             &[
                 "diff",
                 "--name-only",
+                "-z",
                 "--no-renames",
                 &format!("{b}..{}", t.src),
             ],
@@ -255,6 +258,7 @@ fn published(repo: &Path, t: &Target) -> Option<Published> {
                 "log",
                 "--format=",
                 "--name-only",
+                "-z",
                 "--no-renames",
                 &t.src,
                 "--not",
@@ -265,7 +269,7 @@ fn published(repo: &Path, t: &Target) -> Option<Published> {
     Some(Published {
         base,
         files: out
-            .lines()
+            .split('\0')
             .map(str::trim)
             .filter(|l| !l.is_empty())
             .map(str::to_string)
@@ -803,9 +807,17 @@ pub fn mockup_screens(repo: &Path, commit: &str) -> Result<Vec<String>, String> 
     let has_artboards = |tree_path: &str| {
         git(
             repo,
-            &["ls-tree", "-r", "--name-only", commit, "--", tree_path],
+            &[
+                "ls-tree",
+                "-r",
+                "--name-only",
+                "-z",
+                commit,
+                "--",
+                tree_path,
+            ],
         )
-        .is_some_and(|l| l.lines().any(|f| f.ends_with(".dc.html")))
+        .is_some_and(|l| l.split('\0').any(|f| f.ends_with(".dc.html")))
     };
     if !has_artboards(&dir) {
         return Ok(Vec::new());
@@ -827,12 +839,12 @@ pub fn mockup_screens(repo: &Path, commit: &str) -> Result<Vec<String>, String> 
     // default branch itself is tagged) is no screen, not a failure.
     let changed = greenbelay_guard::git::stdout_in(
         repo,
-        &["diff", "--name-only", &format!("{from}..{commit}")],
+        &["diff", "--name-only", "-z", &format!("{from}..{commit}")],
     )
     .ok_or_else(|| format!("`git diff {}..{}` failed", short(&from), short(commit)))?;
     let prefix = format!("{dir}/");
     let mut screens: Vec<String> = Vec::new();
-    for f in changed.lines() {
+    for f in changed.split('\0') {
         let Some(rest) = f.strip_prefix(&prefix) else {
             continue;
         };
